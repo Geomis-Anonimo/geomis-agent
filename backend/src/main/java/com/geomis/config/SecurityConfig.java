@@ -1,0 +1,79 @@
+package com.geomis.config;
+
+import com.geomis.auth.LoginService;
+import com.nimbusds.jose.jwk.source.ImmutableSecret;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.*;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
+import org.springframework.security.web.SecurityFilterChain;
+
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+
+/**
+ * Duas camadas em toda rota de API:
+ *  1. X-Service-Token (só o BFF tem) — ServiceTokenFilter
+ *  2. JWT do usuário com sessão ativa (jti não revogado)
+ * /auth/request-code e /auth/verify-code pedem só a camada 1 (é o próprio login).
+ * O webhook da Evolution usa o segredo dele; /internal/tools/execute usa o X-Agent-Token.
+ */
+@Configuration
+public class SecurityConfig {
+
+    @Bean
+    SecurityFilterChain securityFilterChain(HttpSecurity http, GeomisProperties props) throws Exception {
+        http
+            .csrf(csrf -> csrf.disable())
+            .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .addFilterBefore(new ServiceTokenFilter(props.serviceToken()), BearerTokenAuthenticationFilter.class)
+            .addFilterBefore(new AgentTokenFilter(props.agentToken()), BearerTokenAuthenticationFilter.class)
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers("/auth/request-code", "/auth/verify-code").permitAll()
+                .requestMatchers("/webhook/evolution/**").permitAll()
+                // servir sites: só X-Service-Token (visitante não tem JWT); acesso por site é checado no SiteService
+                .requestMatchers(org.springframework.http.HttpMethod.POST, "/sites-serve/resolve", "/sites-serve/password",
+                        "/sites-serve/sso").permitAll()
+                // autenticado pelo AgentTokenFilter (X-Agent-Token); sem JWT de usuário
+                .requestMatchers(org.springframework.http.HttpMethod.POST, "/internal/tools/execute").permitAll()
+                .requestMatchers("/api/**").authenticated()
+                .anyRequest().denyAll())
+            .oauth2ResourceServer(o -> o.jwt(jwt -> {}));
+        return http.build();
+    }
+
+    @Bean
+    SecretKey jwtKey(GeomisProperties props) throws NoSuchAlgorithmException {
+        // SHA-256 garante 256 bits para o HS256, independente do tamanho do segredo informado
+        byte[] digest = MessageDigest.getInstance("SHA-256")
+                .digest(props.jwtSecret().getBytes(StandardCharsets.UTF_8));
+        return new SecretKeySpec(digest, "HmacSHA256");
+    }
+
+    @Bean
+    JwtEncoder jwtEncoder(SecretKey jwtKey) {
+        return new NimbusJwtEncoder(new ImmutableSecret<>(jwtKey));
+    }
+
+    @Bean
+    JwtDecoder jwtDecoder(SecretKey jwtKey, ObjectProvider<LoginService> login) {
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(jwtKey).macAlgorithm(MacAlgorithm.HS256).build();
+        OAuth2TokenValidator<Jwt> issuer = JwtValidators.createDefaultWithIssuer("geomis");
+        OAuth2TokenValidator<Jwt> activeSession = jwt -> login.getObject().isSessionActive(jwt.getId())
+                ? OAuth2TokenValidatorResult.success()
+                : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Sessão encerrada", null));
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(issuer, activeSession));
+        return decoder;
+    }
+}

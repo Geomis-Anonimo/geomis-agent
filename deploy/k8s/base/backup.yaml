@@ -1,0 +1,64 @@
+# Backup diário do Postgres para fora da VPS (S3, Backblaze B2, Google Drive... via rclone).
+# Destino configurado pelas chaves RCLONE_CONFIG_* do Secret "geomis-backup" (ver deploy/README.md).
+# Use um remoto do tipo "crypt" no rclone para o arquivo já sair criptografado da VPS.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: geomis-backup
+spec:
+  schedule: "17 6 * * *"   # 03:17 em São Paulo (06:17 UTC)
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: { app: geomis-backup }
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            fsGroup: 70
+            seccompProfile: { type: RuntimeDefault }
+          initContainers:
+            - name: dump
+              image: postgres:16-alpine
+              command: ["sh", "-c"]
+              args:
+                - |
+                  set -e
+                  F=/backup/geomis-$(date -u +%Y%m%d-%H%M).dump
+                  pg_dump -h postgres -U "$PGUSER" -d geomis -Fc -f "$F"
+                  pg_dump -h postgres -U "$PGUSER" -d evolution -Fc -f "${F%.dump}-evolution.dump" || true
+                  ls -l /backup
+              env:
+                - { name: PGUSER, valueFrom: { secretKeyRef: { name: geomis-secrets, key: POSTGRES_USER } } }
+                - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: geomis-secrets, key: POSTGRES_PASSWORD } } }
+              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+              volumeMounts: [{ name: backup, mountPath: /backup }]
+          containers:
+            - name: upload
+              image: rclone/rclone:1.71
+              command: ["sh", "-c"]
+              args:
+                - |
+                  set -e
+                  rclone copy /backup "backup:${BACKUP_PATH}" --config /dev/null
+                  # mantém 30 dias
+                  rclone delete "backup:${BACKUP_PATH}" --min-age 30d --config /dev/null
+              env:
+                - { name: HOME, value: /tmp }
+                - { name: BACKUP_PATH, valueFrom: { secretKeyRef: { name: geomis-backup, key: BACKUP_PATH } } }
+              envFrom:
+                - secretRef: { name: geomis-backup }   # RCLONE_CONFIG_BACKUP_TYPE, ..._ACCESS_KEY_ID etc.
+              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+              volumeMounts:
+                - { name: backup, mountPath: /backup, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+          volumes:
+            - { name: backup, emptyDir: {} }
+            - { name: tmp, emptyDir: {} }

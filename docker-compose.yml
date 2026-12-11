@@ -1,0 +1,160 @@
+name: geomis
+
+# Segurança (REGRAS.md, seção 10):
+# - Só o "web" publica porta, e por padrão apenas em 127.0.0.1 (proxy HTTPS na frente).
+# - Duas redes: "edge" (web <-> backend) e "core" (backend <-> agente, Evolution, banco).
+#   O web não alcança banco, Evolution nem agente.
+# - Toda chamada entre serviços é autenticada (service token, internal token, apikey, senha do banco).
+# - Segredos obrigatórios: o compose não sobe se faltar algum (${VAR:?...}).
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    <<: *hardening
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?defina POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}
+      POSTGRES_DB: geomis
+      EVOLUTION_DB_PASSWORD: ${EVOLUTION_DB_PASSWORD:?defina EVOLUTION_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # mesmo script usado no Kubernetes (deploy/k8s/base)
+      - ./deploy/k8s/base/postgres-init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d geomis"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [core]
+
+  evolution:
+    # v2.3.7 = última estável. A 2.4 ainda é release candidate e exige ativação em servidor de licenças.
+    # CVE-2026-91997 (/metrics sem autenticação) é neutralizado: sem porta publicada e métricas desligadas.
+    image: evoapicloud/evolution-api:v2.3.7
+    <<: *hardening
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_URL: http://evolution:8080
+      AUTHENTICATION_TYPE: apikey
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:?defina EVOLUTION_API_KEY}
+      AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: "false"
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:${EVOLUTION_DB_PASSWORD}@postgres:5432/evolution?schema=public
+      DATABASE_CONNECTION_CLIENT_NAME: geomis
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "false"
+      DATABASE_SAVE_MESSAGE_UPDATE: "false"
+      DATABASE_SAVE_DATA_CONTACTS: "false"
+      DATABASE_SAVE_DATA_CHATS: "false"
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+      PROMETHEUS_METRICS: "false"
+      CONFIG_SESSION_PHONE_CLIENT: Geomis
+      LOG_LEVEL: ERROR,WARN,INFO
+    volumes:
+      - evolution_instances:/evolution/instances
+    networks: [core]
+
+  backend:
+    build: ./backend
+    <<: *hardening
+    cap_drop: [ALL]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/geomis
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET}
+      OTP_SECRET: ${OTP_SECRET:?defina OTP_SECRET}
+      SERVICE_TOKEN: ${SERVICE_TOKEN:?defina SERVICE_TOKEN}
+      ALLOWED_EMAILS: ${ALLOWED_EMAILS:?defina ALLOWED_EMAILS}
+      SMTP_USERNAME: ${SMTP_USERNAME:?defina SMTP_USERNAME}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?defina SMTP_PASSWORD}
+      MAIL_FROM: ${MAIL_FROM:-}
+      OWNER_NUMBER: ${OWNER_NUMBER:?defina OWNER_NUMBER}
+      EVOLUTION_URL: http://evolution:8080
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY}
+      EVOLUTION_INSTANCE: ${EVOLUTION_INSTANCE:-geomis}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?defina WEBHOOK_SECRET}
+      WEBHOOK_BASE_URL: http://backend:8080
+      AGENT_URL: http://agent:3001
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?defina INTERNAL_TOKEN}
+      AGENT_TOKEN: ${AGENT_TOKEN:?defina AGENT_TOKEN}
+      MCP_ENCRYPTION_KEY: ${MCP_ENCRYPTION_KEY:?defina MCP_ENCRYPTION_KEY}
+      AGENT_DEFAULT_MODEL: ${AGENT_DEFAULT_MODEL:-sonnet}
+      AGENT_FALLBACK_MODEL: ${AGENT_FALLBACK_MODEL:-}
+      # Versionamento dos sites na branch "sites" do monorepo (opcional)
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_REPO: ${GITHUB_REPO:-}
+      GITHUB_SITES_BRANCH: ${GITHUB_SITES_BRANCH:-sites}
+    healthcheck:
+      # Actuator só responde no localhost do próprio container (porta 8081)
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/actuator/health | grep -q UP"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    networks: [edge, core]
+
+  agent:
+    build: ./agent
+    <<: *hardening
+    cap_drop: [ALL]
+    restart: unless-stopped
+    environment:
+      PORT: 3001
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      # agente -> backend (só /internal/tools/execute). Ferramentas MCP passam SEMPRE pelo backend.
+      BACKEND_URL: http://backend:8080
+      AGENT_TOKEN: ${AGENT_TOKEN}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+    volumes:
+      - agent_home:/home/node/.claude
+    networks: [core]
+
+  web:
+    build: ./web
+    <<: *hardening
+    cap_drop: [ALL]
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      BACKEND_URL: http://backend:8080
+      SERVICE_TOKEN: ${SERVICE_TOKEN}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      # Painel e sites. Local: http://localhost:3000 e localhost:3000 (site-x.localhost:3000 funciona no Chrome/Firefox)
+      PANEL_ORIGIN: ${PANEL_ORIGIN:-http://localhost:3000}
+      SITES_DOMAIN: ${SITES_DOMAIN:-localhost:3000}
+      SITES_SCHEME: ${SITES_SCHEME:-}
+    ports:
+      # Padrão: só localhost. Exponha via Nginx/Caddy/Traefik com HTTPS.
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-3000}:3000"
+    networks: [edge]
+
+networks:
+  edge:
+  # Não é "internal: true" porque agente (API do Claude), Evolution (WhatsApp) e
+  # backend (Gmail) precisam sair para a internet. Nenhum serviço desta rede publica porta.
+  core:
+
+volumes:
+  pgdata:
+  evolution_instances:
+  agent_home:

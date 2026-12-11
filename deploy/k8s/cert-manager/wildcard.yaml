@@ -1,0 +1,29 @@
+# Certificado curinga (painel + todos os sites) via Let's Encrypt com desafio DNS-01 na Cloudflare.
+# Pré-requisitos: cert-manager instalado e o Secret "cloudflare-api-token" no namespace cert-manager
+# (token da Cloudflare com permissão Zone:DNS:Edit só nesta zona). Aplicar uma vez:
+#   kubectl apply -f deploy/k8s/cert-manager/wildcard.yaml
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-dns
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: troque@exemplo.com
+    privateKeySecretRef: { name: letsencrypt-dns-account }
+    solvers:
+      - dns01:
+          cloudflare:
+            apiTokenSecretRef: { name: cloudflare-api-token, key: api-token }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: geomis-wildcard
+  namespace: geomis
+spec:
+  secretName: geomis-wildcard-tls
+  issuerRef: { name: letsencrypt-dns, kind: ClusterIssuer }
+  dnsNames:
+    - "geomis-technologies.tech"
+    - "*.geomis-technologies.tech"

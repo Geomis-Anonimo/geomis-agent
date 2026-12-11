@@ -1,0 +1,298 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { api, fmt, STATE_LABEL, type Alert, type Group, type Rule, type Status } from "@/lib/api";
+import { useShareContext } from "@/lib/workspace";
+import { ViewHeader } from "@/components/ui";
+
+export function WhatsAppView() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [qr, setQr] = useState<string | null>(null);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [rules, setRules] = useState<Rule[]>([]);
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const connected = status?.state === "open";
+
+  useShareContext(
+    "WhatsApp",
+    `Conexão: ${status ? STATE_LABEL[status.state] ?? status.state : "?"}; grupo do agente: ${status?.agentGroupName ?? "não definido"}.\n`
+      + `Monitoramentos:\n${rules.map((r) => `#${r.id} ${r.chatName} (${r.keywords.join(", ") || "sem palavras"})`).join("\n") || "nenhum"}\n`
+      + `Avisos recentes:\n${alerts.slice(0, 10).map((a) => `${fmt(a.createdAt)} ${a.chatName} · ${a.sender}: ${a.excerpt}`).join("\n") || "nenhum"}`,
+  );
+
+  const refresh = useCallback(async () => {
+    const [s, r, a] = await Promise.all([api<Status>("whatsapp/status"), api<Rule[]>("monitor-rules"), api<Alert[]>("alerts?limit=20")]);
+    setStatus(s);
+    setRules(r);
+    setAlerts(a);
+    if (s.state === "open") {
+      setQr(null);
+      api<Group[]>("whatsapp/groups").then(setGroups).catch(() => setGroups([]));
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh().catch((e: Error) => setMsg({ kind: "err", text: e.message }));
+  }, [refresh]);
+
+  // Enquanto o QR estiver na tela, confere o status a cada 3s
+  useEffect(() => {
+    if (!qr) return;
+    const t = setInterval(() => refresh().catch(() => {}), 3000);
+    return () => clearInterval(t);
+  }, [qr, refresh]);
+
+  async function run(action: () => Promise<void>, okText?: string) {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await action();
+      if (okText) setMsg({ kind: "ok", text: okText });
+      await refresh();
+    } catch (e) {
+      setMsg({ kind: "err", text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <ViewHeader title="WhatsApp" subtitle="Conexão por QR Code, grupo do agente e monitoramentos" />
+
+      {msg && (
+        <p className={`whitespace-pre-line rounded-lg px-4 py-3 text-sm ${msg.kind === "ok" ? "bg-accent-soft text-accent" : "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-danger"}`}>
+          {msg.text}
+        </p>
+      )}
+
+      {/* Conexão */}
+      <section className="rounded-xl border border-line bg-panel p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold">Conexão</h2>
+            <p className="mt-1 flex items-center gap-2 text-sm text-muted">
+              <span className={`h-2 w-2 rounded-full ${connected ? "bg-accent" : "bg-amber-500"}`} />
+              {status ? STATE_LABEL[status.state] ?? status.state : "Carregando…"}
+            </p>
+          </div>
+          {connected ? (
+            <button
+              disabled={busy}
+              onClick={() => run(() => api("whatsapp/logout", { method: "POST" }), "WhatsApp desconectado.")}
+              className="rounded-lg border border-line px-4 py-2 text-sm hover:border-danger hover:text-danger disabled:opacity-60"
+            >
+              Desconectar
+            </button>
+          ) : (
+            <button
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  const res = await api<{ base64: string | null; pairingCode: string | null }>("whatsapp/connect", { method: "POST" });
+                  setQr(res.base64);
+                })
+              }
+              className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-ink hover:opacity-90 disabled:opacity-60"
+            >
+              {qr ? "Gerar novo QR Code" : "Conectar WhatsApp"}
+            </button>
+          )}
+        </div>
+
+        {qr && !connected && (
+          <div className="mt-6 flex flex-col items-center gap-3 border-t border-line pt-6 sm:flex-row sm:items-start sm:gap-8">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={qr} alt="QR Code do WhatsApp" className="h-56 w-56 rounded-lg border border-line" />
+            <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
+              <li>Abra o WhatsApp no celular.</li>
+              <li>Vá em <b>Aparelhos conectados</b> → <b>Conectar um aparelho</b>.</li>
+              <li>Aponte a câmera para o QR Code. Esta tela atualiza sozinha.</li>
+            </ol>
+          </div>
+        )}
+      </section>
+
+      {/* Grupo do agente */}
+      <section className="rounded-xl border border-line bg-panel p-5">
+        <h2 className="text-lg font-semibold">Grupo do agente</h2>
+        <p className="mt-1 text-sm text-muted">
+          Crie um grupo só com você. É por ele que você conversa com o Geomis. Você também pode enviar{" "}
+          <code className="rounded bg-ground px-1 font-mono">/definir-grupo-agente</code> dentro do grupo.
+        </p>
+        <p className="mt-4 text-sm">
+          Atual: <b>{status?.agentGroupName ?? "não definido"}</b>
+        </p>
+        {connected && groups.length > 0 && (
+          <AgentGroupPicker
+            groups={groups}
+            current={status?.agentGroupJid ?? ""}
+            busy={busy}
+            onSave={(g) =>
+              run(
+                () => api("whatsapp/agent-group", { method: "PUT", body: JSON.stringify({ jid: g.jid, name: g.name }) }),
+                `"${g.name}" agora é o grupo do agente.`,
+              )
+            }
+          />
+        )}
+      </section>
+
+      {/* Monitoramentos */}
+      <section className="space-y-4">
+        <h2 className="text-lg font-semibold">Monitoramentos</h2>
+        <RuleForm
+          busy={busy}
+          onCreate={(payload) =>
+            run(() => api("monitor-rules", { method: "POST", body: JSON.stringify(payload) }), "Monitoramento salvo.")
+          }
+        />
+        {rules.length === 0 ? (
+          <p className="text-sm text-muted">Nenhum monitoramento ativo.</p>
+        ) : (
+          <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
+            {rules.map((r) => (
+              <li key={r.id} className="flex items-center justify-between gap-4 px-5 py-4">
+                <div>
+                  <p className="font-medium">
+                    <span className="mr-2 font-mono text-xs text-muted">#{r.id}</span>
+                    {r.chatName}
+                    <span className="ml-2 rounded bg-ground px-1.5 py-0.5 text-xs text-muted">{r.isGroup ? "grupo" : "contato"}</span>
+                  </p>
+                  <p className="mt-1 text-sm text-muted">
+                    {r.keywords.length ? r.keywords.join(", ") : "sem palavras-chave"} · menções: {r.notifyMention ? "sim" : "não"}
+                  </p>
+                </div>
+                <button
+                  disabled={busy}
+                  onClick={() => run(() => api(`monitor-rules/${r.id}`, { method: "DELETE" }), `Monitoramento #${r.id} removido.`)}
+                  className="text-sm text-muted hover:text-danger disabled:opacity-60"
+                >
+                  Remover
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {/* Avisos */}
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold">Avisos recentes</h2>
+        {alerts.length === 0 ? (
+          <p className="text-sm text-muted">Nenhum aviso ainda.</p>
+        ) : (
+          <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel">
+            {alerts.map((a) => (
+              <li key={a.id} className="px-4 py-3 text-sm">
+                <p className="flex flex-wrap items-center gap-2">
+                  <b>{a.chatName}</b>
+                  <span className="text-xs text-faint">{fmt(a.createdAt)} · {a.reason}</span>
+                </p>
+                <p className="mt-1 text-muted"><span className="text-ink">{a.sender}:</span> {a.excerpt}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function AgentGroupPicker({
+  groups, current, busy, onSave,
+}: { groups: Group[]; current: string; busy: boolean; onSave: (g: Group) => void }) {
+  const [jid, setJid] = useState(current);
+  const selected = groups.find((g) => g.jid === jid);
+  return (
+    <div className="mt-4 flex flex-wrap gap-3">
+      <select
+        value={jid}
+        onChange={(e) => setJid(e.target.value)}
+        className="min-w-64 rounded-lg border border-line bg-ground px-3 py-2 text-sm"
+      >
+        <option value="">Escolha um grupo…</option>
+        {groups.map((g) => (
+          <option key={g.jid} value={g.jid}>{g.name}</option>
+        ))}
+      </select>
+      <button
+        disabled={busy || !selected || jid === current}
+        onClick={() => selected && onSave(selected)}
+        className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-ink hover:opacity-90 disabled:opacity-50"
+      >
+        Salvar
+      </button>
+    </div>
+  );
+}
+
+type RulePayload = { isGroup: boolean; target: string; keywords: string[]; notifyMention: boolean };
+
+function RuleForm({ busy, onCreate }: { busy: boolean; onCreate: (p: RulePayload) => void }) {
+  const [isGroup, setIsGroup] = useState(true);
+  const [target, setTarget] = useState("");
+  const [keywords, setKeywords] = useState("");
+  const [notifyMention, setNotifyMention] = useState(true);
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    onCreate({
+      isGroup,
+      target: target.trim(),
+      keywords: keywords.split(",").map((k) => k.trim()).filter(Boolean),
+      notifyMention,
+    });
+  }
+
+  const input = "mt-1 w-full rounded-lg border border-line bg-ground px-3 py-2 text-sm outline-none focus:border-accent";
+
+  return (
+    <form onSubmit={submit} className="grid gap-4 rounded-xl border border-line bg-panel p-5 sm:grid-cols-2">
+      <label className="block">
+        <span className="text-sm text-muted">Tipo</span>
+        <select value={isGroup ? "g" : "c"} onChange={(e) => setIsGroup(e.target.value === "g")} className={input}>
+          <option value="g">Grupo</option>
+          <option value="c">Contato</option>
+        </select>
+      </label>
+      <label className="block">
+        <span className="text-sm text-muted">{isGroup ? "Nome do grupo" : "Número com DDI e DDD"}</span>
+        <input
+          required
+          maxLength={120}
+          value={target}
+          onChange={(e) => setTarget(e.target.value)}
+          placeholder={isGroup ? "Time Backend" : "5511999999999"}
+          className={input}
+        />
+      </label>
+      <label className="block sm:col-span-2">
+        <span className="text-sm text-muted">Palavras-chave (separe por vírgula)</span>
+        <input
+          maxLength={500}
+          value={keywords}
+          onChange={(e) => setKeywords(e.target.value)}
+          placeholder="deploy, produção, urgente"
+          className={input}
+        />
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={notifyMention} onChange={(e) => setNotifyMention(e.target.checked)} className="accent-[var(--color-accent)]" />
+        Avisar quando me mencionarem
+      </label>
+      <div className="sm:text-right">
+        <button
+          type="submit"
+          disabled={busy}
+          className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-ink hover:opacity-90 disabled:opacity-60"
+        >
+          Adicionar monitoramento
+        </button>
+      </div>
+    </form>
+  );
+}

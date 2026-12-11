@@ -1,0 +1,22 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: geomis
+labels:
+  - pairs: { app.kubernetes.io/part-of: geomis }
+    includeSelectors: false
+resources:
+  - namespace.yaml
+  - config.yaml
+  - postgres.yaml
+  - evolution.yaml
+  - backend.yaml
+  - agent.yaml
+  - web.yaml
+  - networkpolicies.yaml
+  - ingress.yaml
+  - backup.yaml
+configMapGenerator:
+  - name: postgres-init
+    files: [init.sh=postgres-init.sh]
+generatorOptions:
+  disableNameSuffixHash: true

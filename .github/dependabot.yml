@@ -1,0 +1,21 @@
+# Abre PRs automáticos quando sair correção de segurança ou versão nova
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /agent
+    schedule: { interval: weekly }
+  - package-ecosystem: npm
+    directory: /web
+    schedule: { interval: weekly }
+  - package-ecosystem: maven
+    directory: /backend
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directories: [/backend, /agent, /web]
+    schedule: { interval: weekly }
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

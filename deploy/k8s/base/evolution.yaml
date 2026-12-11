@@ -1,0 +1,67 @@
+# Evolution API v2.3.7. CVE-2026-91997 (/metrics sem autenticação): métricas desligadas e
+# a NetworkPolicy só deixa o backend falar com ela. Nenhum Ingress aponta para cá.
+apiVersion: v1
+kind: Service
+metadata:
+  name: evolution
+spec:
+  selector: { app: evolution }
+  ports: [{ name: http, port: 8080 }]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: evolution-instances
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evolution
+spec:
+  replicas: 1
+  strategy: { type: Recreate }   # sessão do WhatsApp: nunca duas instâncias ao mesmo tempo
+  selector: { matchLabels: { app: evolution } }
+  template:
+    metadata:
+      labels: { app: evolution }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: evolution
+          image: evoapicloud/evolution-api:v2.3.7
+          ports: [{ containerPort: 8080, name: http }]
+          env:
+            - { name: SERVER_URL, value: "http://evolution:8080" }
+            - { name: AUTHENTICATION_TYPE, value: apikey }
+            - { name: AUTHENTICATION_API_KEY, valueFrom: { secretKeyRef: { name: geomis-secrets, key: EVOLUTION_API_KEY } } }
+            - { name: AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES, value: "false" }
+            - { name: EVOLUTION_DB_PASSWORD, valueFrom: { secretKeyRef: { name: geomis-secrets, key: EVOLUTION_DB_PASSWORD } } }
+            - { name: DATABASE_ENABLED, value: "true" }
+            - { name: DATABASE_PROVIDER, value: postgresql }
+            - { name: DATABASE_CONNECTION_URI, value: "postgresql://evolution:$(EVOLUTION_DB_PASSWORD)@postgres:5432/evolution?schema=public" }
+            - { name: DATABASE_CONNECTION_CLIENT_NAME, value: geomis }
+            - { name: DATABASE_SAVE_DATA_INSTANCE, value: "true" }
+            - { name: DATABASE_SAVE_DATA_NEW_MESSAGE, value: "false" }
+            - { name: DATABASE_SAVE_MESSAGE_UPDATE, value: "false" }
+            - { name: DATABASE_SAVE_DATA_CONTACTS, value: "false" }
+            - { name: DATABASE_SAVE_DATA_CHATS, value: "false" }
+            - { name: CACHE_REDIS_ENABLED, value: "false" }
+            - { name: CACHE_LOCAL_ENABLED, value: "true" }
+            - { name: PROMETHEUS_METRICS, value: "false" }
+            - { name: CONFIG_SESSION_PHONE_CLIENT, value: Geomis }
+            - { name: LOG_LEVEL, value: "ERROR,WARN,INFO" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: instances, mountPath: /evolution/instances }
+      volumes:
+        - name: instances
+          persistentVolumeClaim: { claimName: evolution-instances }

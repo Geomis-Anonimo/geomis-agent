@@ -1,0 +1,69 @@
+spring:
+  application:
+    name: geomis-backend
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/geomis}
+    username: ${DB_USER:geomis}
+    password: ${DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Schema é responsabilidade do Flyway
+      ddl-auto: none
+  flyway:
+    enabled: true
+  # Gmail: use uma "senha de app" (https://myaccount.google.com/apppasswords), nunca a senha da conta
+  mail:
+    host: ${SMTP_HOST:smtp.gmail.com}
+    port: ${SMTP_PORT:587}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
+      mail.smtp.starttls.required: true
+      mail.smtp.connectiontimeout: 10000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
+
+server:
+  port: 8080
+  error:
+    include-message: never
+    include-stacktrace: never
+
+# Actuator numa porta separada, presa ao localhost do container: ninguém na rede alcança
+management:
+  server:
+    port: 8081
+    address: 127.0.0.1
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+geomis:
+  jwt-secret: ${JWT_SECRET:}
+  allowed-emails: ${ALLOWED_EMAILS:}
+  otp-secret: ${OTP_SECRET:}
+  mail-from: ${MAIL_FROM:${SMTP_USERNAME:}}
+  service-token: ${SERVICE_TOKEN:}
+  owner-number: ${OWNER_NUMBER:}
+  internal-token: ${INTERNAL_TOKEN:}
+  agent-token: ${AGENT_TOKEN:}
+  mcp-encryption-key: ${MCP_ENCRYPTION_KEY:}
+  agent-url: ${AGENT_URL:http://localhost:3001}
+  agent-default-model: ${AGENT_DEFAULT_MODEL:sonnet}
+  agent-fallback-model: ${AGENT_FALLBACK_MODEL:}
+  github-token: ${GITHUB_TOKEN:}
+  github-repo: ${GITHUB_REPO:}
+  github-sites-branch: ${GITHUB_SITES_BRANCH:sites}
+  evolution:
+    url: ${EVOLUTION_URL:http://localhost:8081}
+    api-key: ${EVOLUTION_API_KEY:}
+    instance: ${EVOLUTION_INSTANCE:geomis}
+    webhook-secret: ${WEBHOOK_SECRET:}
+    webhook-base-url: ${WEBHOOK_BASE_URL:http://localhost:8080}

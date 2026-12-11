@@ -1,0 +1,167 @@
+import { NextResponse } from "next/server";
+import { backendFetch, sameOrigin } from "@/lib/backend";
+import { SESSION_COOKIE, cookieOptions, getToken } from "@/lib/session";
+
+type Method = "GET" | "POST" | "PUT" | "DELETE";
+
+const ID = String.raw`\d{1,12}`;
+const SLUG = String.raw`[a-z0-9-]{1,40}`;
+
+/** Lista fechada do que o navegador pode chamar no backend. Nada fora dela passa. */
+const ALLOWED: Array<[Method, RegExp]> = [
+  // sessão
+  ["GET", /^me$/],
+  ["GET", /^sessions$/],
+  ["POST", /^sessions\/revoke-all$/],
+  // agente
+  ["GET", /^agent\/models$/],
+  ["GET", /^agent\/model$/],
+  ["PUT", /^agent\/model$/],
+  ["POST", /^agent\/chat$/],
+  ["GET", /^agent\/messages$/],
+  ["POST", /^agent\/reset$/],
+  // WhatsApp e monitoramentos
+  ["GET", /^whatsapp\/status$/],
+  ["POST", /^whatsapp\/connect$/],
+  ["POST", /^whatsapp\/logout$/],
+  ["GET", /^whatsapp\/groups$/],
+  ["PUT", /^whatsapp\/agent-group$/],
+  ["GET", /^monitor-rules$/],
+  ["POST", /^monitor-rules$/],
+  ["DELETE", new RegExp(`^monitor-rules/${ID}$`)],
+  ["GET", /^alerts$/],
+  // MCPs, ferramentas, registro e aprovações
+  ["GET", /^mcp\/servers$/],
+  ["POST", /^mcp\/servers$/],
+  ["POST", new RegExp(`^mcp/servers/${ID}/refresh$`)],
+  ["PUT", new RegExp(`^mcp/servers/${ID}/(scope|credential)$`)],
+  ["DELETE", new RegExp(`^mcp/servers/${ID}$`)],
+  ["GET", /^tools$/],
+  ["PUT", /^tools\/[A-Za-z0-9_-]{1,50}\/permission$/],
+  ["GET", /^tools\/events$/],
+  ["GET", /^approvals$/],
+  ["POST", new RegExp(`^approvals/${ID}/(approve|deny)$`)],
+  // lembretes
+  ["GET", /^lembretes$/],
+  ["POST", /^lembretes$/],
+  ["GET", new RegExp(`^lembretes/${ID}$`)],
+  ["PUT", new RegExp(`^lembretes/${ID}(/ativo)?$`)],
+  ["DELETE", new RegExp(`^lembretes/${ID}$`)],
+  ["POST", new RegExp(`^lembretes/${ID}/testar$`)],
+  // tarefas
+  ["GET", /^(squads|projetos|tarefas)$/],
+  ["POST", /^(squads|projetos|tarefas)$/],
+  ["GET", new RegExp(`^tarefas/${ID}$`)],
+  ["PUT", new RegExp(`^(squads|projetos|tarefas)/${ID}$`)],
+  ["DELETE", new RegExp(`^(squads|projetos|tarefas)/${ID}$`)],
+  ["POST", new RegExp(`^tarefas/${ID}/mover$`)],
+  // documentos
+  ["GET", /^docs\/(tree|file|search)$/],
+  ["PUT", /^docs\/file$/],
+  ["POST", /^docs\/(folder|delete|move|import)$/],
+  // sites
+  ["GET", /^sites$/],
+  ["POST", /^sites$/],
+  ["DELETE", new RegExp(`^sites/${SLUG}$`)],
+  ["PUT", new RegExp(`^sites/${SLUG}/(titulo|acesso|file)$`)],
+  ["GET", new RegExp(`^sites/${SLUG}/(files|file)$`)],
+  ["POST", new RegExp(`^sites/${SLUG}/(file/delete|versao)$`)],
+  // notificações
+  ["GET", /^notifications$/],
+  ["PUT", /^notifications\/(rules|discord)$/],
+  ["POST", /^notifications\/test$/],
+  ["GET", /^notifications\/push\/(key|devices)$/],
+  ["POST", /^notifications\/push\/(subscribe|unsubscribe)$/],
+  ["DELETE", new RegExp(`^notifications/push/devices/${ID}$`)],
+];
+
+/** Corpo maior só onde precisa (arquivos de docs e sites, importação de pasta). */
+const BIG_BODY = /^(docs\/(file|import)|sites\/[a-z0-9-]{1,40}\/file)$/;
+const MAX_BODY = 64 * 1024;
+const MAX_BIG_BODY = 2 * 1024 * 1024;
+
+/** Chat e ações que podem chamar MCP/GitHub demoram mais. */
+const SLOW = /^(agent\/chat|approvals\/\d+\/approve|mcp\/servers(\/\d+\/refresh)?|sites\/[a-z0-9-]{1,40}\/versao|notifications\/test|lembretes\/\d+\/testar)$/;
+
+/** Parâmetros de query aceitos (qualquer outro é descartado). */
+const QUERY: Record<string, RegExp> = {
+  limit: /^\d{1,3}$/,
+  ativo: /^(true|false)$/,
+  incluirArquivados: /^(true|false)$/,
+  squadId: /^\d{1,12}$/,
+  projetoId: /^\d{1,12}$/,
+  status: /^(A_FAZER|FAZENDO|BLOQUEADO|FEITO)$/,
+  prioridade: /^(BAIXA|MEDIA|ALTA|URGENTE)$/,
+  tag: /^[^\s]{1,30}$/,
+  busca: /^[^\u0000-\u001f]{1,100}$/,
+  q: /^[^\u0000-\u001f]{1,100}$/,
+  path: /^[^\u0000-\u001f]{1,500}$/,
+};
+
+// Sem ".", "/" ou "%": nada de path traversal. "_" e maiúsculas por causa das chaves de ferramenta.
+const SEGMENT = /^[A-Za-z0-9_-]{1,50}$/;
+
+function buildQuery(url: string): string {
+  const out = new URLSearchParams();
+  for (const [k, v] of new URL(url).searchParams) {
+    const re = QUERY[k];
+    if (re && re.test(v)) out.append(k, v);
+  }
+  const s = out.toString();
+  return s ? `?${s}` : "";
+}
+
+async function handle(req: Request, method: Method, params: Promise<{ path: string[] }>) {
+  const { path } = await params;
+  if (!path.every((s) => SEGMENT.test(s))) {
+    return NextResponse.json({ message: "Rota inválida" }, { status: 400 });
+  }
+  const joined = path.join("/");
+  if (!ALLOWED.some(([m, re]) => m === method && re.test(joined))) {
+    return NextResponse.json({ message: "Rota não permitida" }, { status: 404 });
+  }
+  if (method !== "GET" && !sameOrigin(req)) {
+    return NextResponse.json({ message: "Origem inválida" }, { status: 403 });
+  }
+
+  const token = await getToken();
+  if (!token) return NextResponse.json({ message: "Sessão expirada" }, { status: 401 });
+
+  let body: string | undefined;
+  if (method === "POST" || method === "PUT") {
+    const text = await req.text();
+    const max = BIG_BODY.test(joined) ? MAX_BIG_BODY : MAX_BODY;
+    if (text.length > max) return NextResponse.json({ message: "Corpo grande demais" }, { status: 413 });
+    body = text || undefined;
+  }
+
+  try {
+    const res = await backendFetch(`/api/${joined}${buildQuery(req.url)}`, {
+      method,
+      body,
+      token,
+      timeoutMs: SLOW.test(joined) ? 300_000 : 30_000,
+    });
+    if (res.status === 204) return new NextResponse(null, { status: 204 });
+    if (res.status === 401) {
+      // Token expirado ou inválido: limpa o cookie para o navegador voltar ao /login
+      const out = NextResponse.json({ message: "Sessão expirada" }, { status: 401 });
+      out.cookies.set(SESSION_COOKIE, "", cookieOptions(new Date(0)));
+      return out;
+    }
+    const data = await res.text();
+    return new NextResponse(data, {
+      status: res.status,
+      headers: { "Content-Type": res.headers.get("content-type") ?? "application/json", "Cache-Control": "no-store" },
+    });
+  } catch {
+    return NextResponse.json({ message: "Backend indisponível" }, { status: 502 });
+  }
+}
+
+type Ctx = { params: Promise<{ path: string[] }> };
+
+export const GET = (req: Request, ctx: Ctx) => handle(req, "GET", ctx.params);
+export const POST = (req: Request, ctx: Ctx) => handle(req, "POST", ctx.params);
+export const PUT = (req: Request, ctx: Ctx) => handle(req, "PUT", ctx.params);
+export const DELETE = (req: Request, ctx: Ctx) => handle(req, "DELETE", ctx.params);

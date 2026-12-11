@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+/* Tokens do protótipo no Doop (Geomis Technologies: marinho + azul tech) */
+@theme {
+  --color-ground: #ecf0f5;
+  --color-panel: #ffffff;
+  --color-raised: #f4f7fb;
+  --color-line: #d8e0eb;
+  --color-ink: #142b4a;
+  --color-muted: #52627a;
+  --color-faint: #8592a6;
+  --color-accent: #0f72a6;
+  --color-accent-ink: #ffffff;
+  --color-accent-soft: #ddebf5;
+  --color-warn: #a6620b;
+  --color-danger: #b23a30;
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Source Serif 4", Georgia, serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+}
+
+/* Tema: data-theme="light" | "dark" no <html>; sem atributo, segue o sistema */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --color-ground: #08142a;
+    --color-panel: #0e1c33;
+    --color-raised: #142540;
+    --color-line: #1f3253;
+    --color-ink: #e6edf6;
+    --color-muted: #93a3bb;
+    --color-faint: #5e7090;
+    --color-accent: #3db4e2;
+    --color-accent-ink: #041322;
+    --color-accent-soft: #123354;
+    --color-warn: #e2a34b;
+    --color-danger: #ee7468;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+    --color-ground: #08142a;
+    --color-panel: #0e1c33;
+    --color-raised: #142540;
+    --color-line: #1f3253;
+    --color-ink: #e6edf6;
+    --color-muted: #93a3bb;
+    --color-faint: #5e7090;
+    --color-accent: #3db4e2;
+    --color-accent-ink: #041322;
+    --color-accent-soft: #123354;
+    --color-warn: #e2a34b;
+    --color-danger: #ee7468;
+    color-scheme: dark;
+}
+
+body {
+  background: var(--color-ground);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+/* Markdown dos Documentos */
+.md { line-height: 1.65; font-size: 14px; overflow-wrap: anywhere; }
+.md h1 { font-family: var(--font-display); font-size: 1.6em; font-weight: 600; margin: 0.2em 0 0.6em; }
+.md h2 { font-size: 1.25em; font-weight: 600; margin: 1.4em 0 0.5em; padding-bottom: 0.2em; border-bottom: 1px solid var(--color-line); }
+.md h3 { font-size: 1.08em; font-weight: 600; margin: 1.2em 0 0.4em; }
+.md h4, .md h5, .md h6 { font-weight: 600; margin: 1em 0 0.3em; }
+.md p { margin: 0.6em 0; }
+.md ul, .md ol { margin: 0.5em 0; padding-left: 1.4em; }
+.md ul { list-style: disc; } .md ol { list-style: decimal; }
+.md li { margin: 0.15em 0; }
+.md code { font-family: var(--font-mono); font-size: 0.88em; background: var(--color-raised); padding: 0.1em 0.35em; border-radius: 4px; }
+.md pre { background: var(--color-raised); border: 1px solid var(--color-line); border-radius: 8px; padding: 12px; overflow: auto; margin: 0.8em 0; }
+.md pre code { background: none; padding: 0; }
+.md blockquote { border-left: 3px solid var(--color-accent); padding-left: 12px; color: var(--color-muted); margin: 0.8em 0; }
+.md table { border-collapse: collapse; margin: 0.8em 0; display: block; overflow: auto; }
+.md th, .md td { border: 1px solid var(--color-line); padding: 5px 10px; text-align: left; }
+.md th { background: var(--color-raised); font-weight: 600; }
+.md hr { border: 0; border-top: 1px solid var(--color-line); margin: 1.4em 0; }
+.md a { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }
+
+/* Barra fina nos painéis */
+.thin-scroll { scrollbar-width: thin; scrollbar-color: var(--color-line) transparent; }

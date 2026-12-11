@@ -1,0 +1,120 @@
+"use client";
+
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+/** Chama o BFF do Next. Em 401, volta para o login. */
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`/api/bff/${path}`, {
+    ...init,
+    headers: { ...(init.body ? { "Content-Type": "application/json" } : {}), ...init.headers },
+  });
+  if (res.status === 401) {
+    window.location.href = "/login";
+    throw new ApiError(401, "Sessão expirada");
+  }
+  if (res.status === 204) return undefined as T;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, (data as { message?: string }).message ?? "Erro inesperado");
+  return data as T;
+}
+
+export type Status = { state: string; agentGroupJid: string | null; agentGroupName: string | null };
+export type Group = { jid: string; name: string };
+export type Rule = {
+  id: number;
+  chatJid: string;
+  chatName: string;
+  isGroup: boolean;
+  keywords: string[];
+  notifyMention: boolean;
+  createdAt: string;
+};
+export type Alert = {
+  id: number;
+  ruleId: number;
+  chatName: string;
+  sender: string;
+  excerpt: string;
+  reason: string;
+  createdAt: string;
+};
+
+export const STATE_LABEL: Record<string, string> = {
+  open: "Conectado",
+  connecting: "Aguardando leitura do QR Code",
+  close: "Desconectado",
+  not_created: "Não configurado",
+  unavailable: "Gateway indisponível",
+  unknown: "Desconhecido",
+};
+
+// ---------- agente ----------
+export type ModelOption = { alias: string; provider: string; model: string | null; label: string };
+export type CurrentModel = { alias: string; provider: string; model: string | null; fallback: string | null };
+export type ChatMessage = { id: number; role: "user" | "assistant"; content: string; provider: string | null; model: string | null; createdAt: string };
+export type Session = { id: string; userAgent: string | null; createdAt: string; expiresAt: string; current: boolean };
+
+// ---------- MCP e ferramentas ----------
+export type McpServer = {
+  id: number; slug: string; name: string; url: string; authType: "none" | "bearer" | "header"; authHeader: string | null;
+  credentialHint: string | null; enabledWeb: boolean; enabledWhatsapp: boolean; status: "ok" | "error";
+  lastError: string | null; lastUsedAt: string | null; toolCount: number;
+};
+export type Permission = "allow" | "ask" | "deny";
+export type Tool = { key: string; serverId: number | null; description: string | null; permission: Permission; destructive: boolean };
+export type ToolEvent = { id: number; conversationId: string; toolKey: string; args: string | null; result: string | null; status: string; provider: string | null; model: string | null; createdAt: string };
+export type Approval = { id: number; conversationId: string; toolKey: string; args: string; status: string; result: string | null; createdAt: string; expiresAt: string };
+
+// ---------- lembretes ----------
+export type Recorrencia = { tipo: "UNICA" | "DIARIA" | "SEMANAL" | "MENSAL"; dataHora?: string | null; hora?: string | null; diaSemana?: string | null; diaMes?: number | null };
+export type Participante = { nome: string; detalhe?: string | null };
+export type Lembrete = {
+  id: number; titulo: string; descricao: string | null; mensagem: string | null; recorrencia: Recorrencia; recorrenciaTexto: string;
+  antecedenciaMin: number; contextoMd: string | null; participantes: Participante[]; proximaOcorrencia: string | null;
+  proximoDisparo: string | null; ativo: boolean; criadoEm: string;
+};
+
+// ---------- tarefas ----------
+export type StatusTarefa = "A_FAZER" | "FAZENDO" | "BLOQUEADO" | "FEITO";
+export type Prioridade = "BAIXA" | "MEDIA" | "ALTA" | "URGENTE";
+export type Squad = { id: number; slug: string; nome: string; ordem: number; arquivado: boolean; contagem: Record<string, number> };
+export type Projeto = { id: number; squadId: number; slug: string; nome: string; descricao: string | null; contextoMd: string | null; arquivado: boolean; contagem: Record<string, number> };
+export type Tarefa = {
+  id: number; squadId: number; squadSlug: string | null; projetoId: number | null; projetoSlug: string | null; projetoNome: string | null;
+  titulo: string; descricao: string | null; status: StatusTarefa; prioridade: Prioridade; tags: string[]; link: string | null;
+  motivoBloqueio: string | null; ordem: number; criadaEm: string; atualizadaEm: string; concluidaEm: string | null;
+};
+export const COLUNAS: { status: StatusTarefa; label: string }[] = [
+  { status: "A_FAZER", label: "A fazer" },
+  { status: "FAZENDO", label: "Fazendo" },
+  { status: "BLOQUEADO", label: "Bloqueado" },
+  { status: "FEITO", label: "Feito" },
+];
+
+// ---------- documentos ----------
+export type DocEntry = { path: string; folder: boolean; size: number; updatedAt: string };
+export type DocFile = { path: string; content: string; updatedAt: string };
+export type DocHit = { path: string; snippet: string };
+
+// ---------- sites ----------
+export type Acesso = "publico" | "senha" | "login";
+export type Site = { id: number; slug: string; titulo: string; acesso: Acesso; ultimoCommit: string | null; sincronizadoEm: string | null; atualizadoEm: string; github: boolean };
+export type SiteFileInfo = { path: string; size: number; updatedAt: string };
+
+// ---------- notificações ----------
+export type NotifyRule = { event: "LEMBRETE" | "ALERTA" | "APROVACAO"; channel: "DISCORD" | "WHATSAPP" | "PUSH"; enabled: boolean };
+export type NotifySettings = { rules: NotifyRule[]; discordHint: string | null; whatsappReady: boolean; pushDevices: number };
+export type PushDevice = { id: number; label: string | null; service: string; createdAt: string };
+
+/** Data e hora curtas em pt-BR, no fuso de São Paulo. */
+export function fmt(iso: string | null | undefined, withYear = false): string {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString("pt-BR", {
+    timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", ...(withYear ? { year: "numeric" } : {}),
+    hour: "2-digit", minute: "2-digit",
+  });
+}

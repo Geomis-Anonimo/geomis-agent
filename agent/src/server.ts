@@ -1,0 +1,123 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { timingSafeEqual } from "node:crypto";
+import { runClaude } from "./providers/claude.js";
+import { runOpenAI } from "./providers/openai.js";
+import { parseTools, toolsConfigured } from "./tools.js";
+import type { ChatRequest, HistoryMessage, Provider } from "./types.js";
+
+const PORT = Number(process.env.PORT ?? 3001);
+const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN ?? "";
+const MAX_BODY_BYTES = 512 * 1024;
+const MAX_HISTORY = 40;
+const MAX_TEXT_CHARS = 8_000;
+
+if (INTERNAL_TOKEN.length < 32) {
+  console.error("INTERNAL_TOKEN ausente ou curto demais (mínimo 32 caracteres).");
+  process.exit(1);
+}
+if (!process.env.ANTHROPIC_API_KEY && !process.env.CLAUDE_CODE_OAUTH_TOKEN && !process.env.OPENAI_API_KEY) {
+  console.error("Defina ao menos um provedor: ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN ou OPENAI_API_KEY.");
+  process.exit(1);
+}
+if (!toolsConfigured()) {
+  console.warn("AGENT_TOKEN ausente ou curto: o agente vai rodar SEM ferramentas do Geomis/MCP.");
+}
+
+function tokenOk(given: string | undefined): boolean {
+  if (!given) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(INTERNAL_TOKEN);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function send(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > MAX_BODY_BYTES) throw new HttpError(413, "Corpo grande demais");
+    chunks.push(chunk as Buffer);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new HttpError(400, "JSON inválido");
+  }
+}
+
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+const SESSION_ID = /^[A-Za-z0-9-]{8,128}$/;
+const MODEL = /^[a-z0-9][a-z0-9.\-]{1,62}$/;
+const RUN_ID = /^[a-f0-9]{48}$/;
+const MAX_WORK_STATE = 8_000;
+
+/** Valida tudo que chega do backend: nada passa adiante sem formato conhecido. */
+function parseChatRequest(raw: unknown): ChatRequest {
+  const body = (raw ?? {}) as Record<string, unknown>;
+  if (typeof body.text !== "string" || !body.text.trim()) throw new HttpError(400, "text obrigatório");
+  if (body.text.length > MAX_TEXT_CHARS) throw new HttpError(400, "Mensagem longa demais");
+
+  const provider: Provider = body.provider === "openai" ? "openai" : "claude";
+  const model = typeof body.model === "string" && MODEL.test(body.model) ? body.model : undefined;
+  const sessionId =
+    typeof body.sessionId === "string" && SESSION_ID.test(body.sessionId) ? body.sessionId : undefined;
+
+  const history: HistoryMessage[] = [];
+  if (Array.isArray(body.history)) {
+    for (const item of body.history.slice(-MAX_HISTORY)) {
+      const m = item as Record<string, unknown>;
+      if ((m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim()) {
+        history.push({ role: m.role, content: m.content.slice(0, MAX_TEXT_CHARS) });
+      }
+    }
+  }
+  const runId = typeof body.runId === "string" && RUN_ID.test(body.runId) ? body.runId : undefined;
+  const tools = runId ? parseTools(body.tools) : [];
+  const workState = typeof body.workState === "string" ? body.workState.slice(0, MAX_WORK_STATE) : undefined;
+  return {
+    text: body.text,
+    provider,
+    model,
+    sessionId: provider === "claude" ? sessionId : undefined,
+    history,
+    runId,
+    tools,
+    workState,
+  };
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    // Toda rota exige o token, inclusive /health: nada fica aberto na rede interna
+    if (!tokenOk(req.headers["x-internal-token"] as string | undefined)) {
+      return send(res, 401, { message: "Não autorizado" });
+    }
+
+    if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true });
+
+    if (req.method === "POST" && req.url === "/v1/chat") {
+      const chat = parseChatRequest(await readJson(req));
+      const result = chat.provider === "openai" ? await runOpenAI(chat) : await runClaude(chat);
+      return send(res, 200, result);
+    }
+
+    send(res, 404, { message: "Não encontrado" });
+  } catch (e) {
+    if (e instanceof HttpError) return send(res, e.status, { message: e.message });
+    console.error("Erro no agente:", e);
+    send(res, 500, { message: "Erro interno" });
+  }
+});
+
+server.requestTimeout = 300_000;
+server.listen(PORT, "0.0.0.0", () => console.log(`Geomis agent runtime na porta ${PORT}`));

@@ -1,0 +1,34 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { PaneIdProvider, loadLocal, saveLocal } from "@/lib/workspace";
+import { Chat } from "./chat";
+import { Icon } from "./icons";
+import { MODULES, type ModuleId } from "./modules";
+
+/** Módulo em tela cheia, com o chat ao lado (a tela vira contexto do chat). */
+export function ModulePage({ id }: { id: ModuleId }) {
+  const [chat, setChat] = useState(false);
+  useEffect(() => setChat(loadLocal("geomis_page_chat", false) && window.innerWidth >= 1024), []);
+  const View = MODULES[id].View;
+  function toggle(v: boolean) { setChat(v); saveLocal("geomis_page_chat", v); }
+  return (
+    <div className="flex h-full">
+      <div className="thin-scroll min-w-0 flex-1 overflow-y-auto p-4 md:p-6">
+        <div className={id === "tarefas" || id === "docs" || id === "sites" ? "h-full" : "mx-auto max-w-5xl"}>
+          <PaneIdProvider id={`page-${id}`}><View /></PaneIdProvider>
+        </div>
+      </div>
+      {chat ? (
+        <div className="fixed inset-0 z-50 lg:static lg:inset-auto lg:z-auto lg:w-[380px] lg:shrink-0 lg:border-l lg:border-line">
+          <Chat onClose={() => toggle(false)} />
+        </div>
+      ) : (
+        <button onClick={() => toggle(true)} aria-label="Abrir chat"
+          className="fixed bottom-20 right-4 z-30 flex items-center gap-1.5 rounded-full bg-accent px-4 py-2.5 text-sm font-medium text-accent-ink shadow-lg md:bottom-6">
+          <Icon name="chat" /> Perguntar
+        </button>
+      )}
+    </div>
+  );
+}

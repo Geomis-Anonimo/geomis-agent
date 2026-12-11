@@ -1,0 +1,116 @@
+package com.geomis.whatsapp;
+
+import com.geomis.agent.AgentClient;
+import com.geomis.command.Command;
+import com.geomis.command.CommandResolver;
+import com.geomis.command.CommandService;
+import com.geomis.command.GeneralCommands;
+import com.geomis.command.TemplateHandler;
+import com.geomis.monitor.MonitorWatcher;
+import com.geomis.settings.SettingsService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.Executor;
+
+/** Decide o destino de cada mensagem recebida. Ver REGRAS.md, seção 4.4. */
+@Component
+public class MessageRouter {
+    private static final Logger log = LoggerFactory.getLogger(MessageRouter.class);
+
+    private final AgentMessenger messenger;
+    private final SettingsService settings;
+    private final CommandService commands;
+    private final List<TemplateHandler> templates;
+    private final MonitorWatcher watcher;
+    private final AgentClient agent;
+    private final Executor webhookExecutor;
+    private final Executor agentExecutor;
+
+    public MessageRouter(AgentMessenger messenger, SettingsService settings, CommandService commands,
+                         List<TemplateHandler> templates, MonitorWatcher watcher, AgentClient agent,
+                         @Qualifier("webhookExecutor") Executor webhookExecutor,
+                         @Qualifier("agentExecutor") Executor agentExecutor) {
+        this.messenger = messenger;
+        this.settings = settings;
+        this.commands = commands;
+        this.templates = templates;
+        this.watcher = watcher;
+        this.agent = agent;
+        this.webhookExecutor = webhookExecutor;
+        this.agentExecutor = agentExecutor;
+    }
+
+    /** Chamado pelo webhook. Retorna na hora; o processamento é assíncrono. */
+    public void dispatch(IncomingMessage msg) {
+        webhookExecutor.execute(() -> safely(() -> route(msg)));
+    }
+
+    void route(IncomingMessage msg) {
+        if (messenger.wasSentByAgent(msg.id())) return;
+
+        String text = msg.text().strip();
+
+        // /definir-grupo-agente funciona em qualquer grupo, desde que enviado por mim
+        if (msg.fromMe() && msg.isGroup() && firstWord(text).equals(GeneralCommands.DEFINIR_GRUPO)) {
+            String reply = commands.run(GeneralCommands.DEFINIR_GRUPO, new Command.Context(msg.chatJid(), ""));
+            messenger.send(msg.chatJid(), reply);
+            return;
+        }
+
+        Optional<String> agentGroup = settings.agentGroupJid();
+        if (agentGroup.isPresent() && agentGroup.get().equals(msg.chatJid())) {
+            if (!msg.fromMe() || text.startsWith(AgentMessenger.PREFIX)) return;
+            // fila de uma thread: mantém a ordem da conversa com o agente
+            agentExecutor.execute(() -> safely(() -> handleOwner(msg.chatJid(), text)));
+            return;
+        }
+
+        watcher.check(msg);
+    }
+
+    void handleOwner(String chatJid, String text) {
+        CommandResolver.Resolution res = commands.resolve(text);
+
+        switch (res) {
+            case CommandResolver.Match m ->
+                    messenger.send(chatJid, commands.run(m.name(), new Command.Context(chatJid, m.args())));
+            case CommandResolver.Typo t ->
+                    messenger.send(chatJid, CommandService.typoMessage(t));
+            case CommandResolver.NotCommand n -> {
+                // Modelo preenchido (monitoramento, tarefa, lembrete): o Java salva, sem IA
+                Optional<TemplateHandler> template = templates.stream().filter(t -> t.matches(text)).findFirst();
+                if (template.isPresent()) {
+                    messenger.send(chatJid, template.get().handle(text));
+                } else {
+                    askAgent(chatJid, text);
+                }
+            }
+        }
+    }
+
+    private void askAgent(String chatJid, String text) {
+        try {
+            messenger.send(chatJid, agent.chat(chatJid, text));
+        } catch (Exception e) {
+            log.error("Falha ao falar com o agente", e);
+            messenger.send(chatJid, "⚠️ Não consegui falar com o agente agora. Tente de novo em instantes.");
+        }
+    }
+
+    private static String firstWord(String text) {
+        return text.split("\\s+", 2)[0].toLowerCase();
+    }
+
+    private static void safely(Runnable r) {
+        try {
+            r.run();
+        } catch (Exception e) {
+            log.error("Erro ao processar mensagem", e);
+        }
+    }
+}

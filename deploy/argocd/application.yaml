@@ -1,0 +1,19 @@
+# Opcional (GitOps): o Argo CD no cluster acompanha deploy/k8s/overlays/producao.
+# Se a VPS cair: reinstale o k3s + Argo CD, recrie os Secrets e aplique este arquivo. Tudo volta.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: geomis
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/OWNER/geomis-agent.git
+    targetRevision: main
+    path: deploy/k8s/overlays/producao
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: geomis
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true]

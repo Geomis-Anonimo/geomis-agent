@@ -1,0 +1,466 @@
+# Geomis Agent — Regras do projeto
+
+Documento vivo com as decisões tomadas até agora. Toda mudança de regra entra aqui primeiro.
+
+---
+
+## 1. Visão geral
+
+O Geomis Agent é um agente pessoal que se conecta ao WhatsApp do dono, monitora conversas
+escolhidas e conversa com ele por um grupo dedicado.
+
+- O Geomis é **pessoal**. Pode ser repassado para outra pessoa, mas cada instalação é independente
+  e usa a **própria conta/credencial** de quem instalou.
+- Ele **não** é o produto comercial (o app de controle de presenças é outro projeto).
+
+## 2. Arquitetura
+
+| Camada | Tecnologia | Exposta? | Papel |
+|---|---|---|---|
+| `web/` | Next.js (React) | **Sim, a única** | Painel (PWA) + BFF + servidor dos sites (subdomínios) |
+| `backend/` | Java 21 + Spring Boot 4.2 | Não | Regras de negócio, comandos, monitoramento, auth, webhook |
+| `agent/` | TypeScript + Claude Agent SDK | Não | Conversa com o dono (só quando a mensagem não é comando) |
+| `evolution` | Evolution API v2 | Não | Gateway do WhatsApp (QR Code, webhook, envio) |
+| `postgres` | PostgreSQL 16 | Não | Banco do backend e da Evolution (bancos separados) |
+
+Regras:
+
+- O navegador **só fala com o Next.js**. O backend nunca é chamado direto pelo browser.
+- O token de sessão fica em **cookie httpOnly** no Next; o Next repassa como `Bearer` para o backend.
+- Backend, agente, Evolution e banco ficam **só na rede interna** (Docker local; NetworkPolicy no Kubernetes).
+- Local: `docker compose`. Produção: Kubernetes na VPS (`deploy/`, ver seção 17).
+
+## 3. Autenticação com o Claude
+
+- **Uso pessoal (dono):** pode usar a assinatura (`CLAUDE_CODE_OAUTH_TOKEN`, gerado com `claude setup-token`).
+- **Qualquer outra pessoa:** usa a **própria chave de API** (`ANTHROPIC_API_KEY`), criada no Console da Anthropic.
+- O Geomis **não** oferece "login com conta Claude" para terceiros (regra da Anthropic para produtos
+  feitos com o Agent SDK).
+- Nome do produto: "Geomis Agent". Nunca se apresentar como "Claude Code".
+
+## 4. WhatsApp
+
+### 4.1 Conexão
+- Conexão via **QR Code** exibido na tela de WhatsApp do front.
+- Usa API não oficial (Evolution/Baileys) → **risco de banimento**. Para reduzir:
+  - o agente **só envia mensagens no grupo do agente**;
+  - nunca responde sozinho em conversas/grupos de terceiros;
+  - de preferência, testar antes com um número secundário.
+
+### 4.2 Grupo do agente
+- Um grupo em que o dono é o único membro. É o canal de conversa com o agente.
+- Definido pelo comando `/definir-grupo-agente`, enviado **dentro do grupo**, ou pela tela do front.
+- Só mensagens **do próprio dono** (`fromMe = true`) no grupo do agente são tratadas como comando/conversa.
+
+### 4.3 Separação dono × agente
+Como o agente usa o WhatsApp do dono, todas as mensagens chegam como `fromMe = true`. A separação é feita assim:
+
+1. **Todo** envio do agente começa com `[AGENTE]`.
+2. O **ID** de toda mensagem enviada pelo agente é salvo (`agent_sent_message`) e ignorado quando volta pelo webhook (anti-loop).
+3. Mensagem no grupo do agente que começa com `[AGENTE]` também é ignorada (segunda checagem).
+
+### 4.4 Fluxo de uma mensagem que chega
+
+```
+webhook (messages.upsert)
+ ├─ ID está em agent_sent_message?            → ignora
+ ├─ é no grupo do agente?
+ │   ├─ não é do dono ou começa com [AGENTE]? → ignora
+ │   ├─ 1ª palavra é comando cadastrado?      → CommandHandler (Java, 0 token)
+ │   ├─ começa com "--Monitoramento pelo Agente--"? → parser + validação (Java, 0 token)
+ │   ├─ parece comando mas não existe?        → sugestão "você quis dizer" (Java, 0 token)
+ │   └─ senão                                 → agente (TS, gasta token)
+ └─ é em outra conversa?
+     ├─ não há regra ativa para o JID?        → ignora
+     └─ bate palavra-chave ou menção?         → salva alerta + avisa no grupo do agente (Java, 0 token)
+```
+
+## 5. Comandos
+
+### 5.1 Padrão de nome
+`/<ação>-<recurso>` — sempre no infinitivo, minúsculo, com hífen. Ex.: `/criar-lembrete`, `/listar-lembretes`.
+
+### 5.2 Comandos atuais
+
+| Comando | O que faz |
+|---|---|
+| `/criar-monitoramento` | Devolve o modelo de monitoramento para preencher |
+| `/listar-monitoramentos` | Lista as regras ativas, numeradas |
+| `/remover-monitoramento <número>` | Desativa a regra (soft delete) |
+| `/definir-grupo-agente` | Define o grupo atual como grupo do agente |
+| `/reiniciar-conversa` | Começa uma conversa nova com o agente (o histórico fica guardado, mas sai do contexto) |
+| `/definir-modelo <modelo>` | Troca o modelo desta conversa: `sonnet`, `opus`, `fable`, `haiku`, `gpt` ou `claude:<id>` / `openai:<id>` |
+| `/ver-modelo` | Mostra o modelo em uso e se a troca automática está ligada |
+| `/criar-tarefa [título]` | Devolve o modelo de tarefa (já com o título, se informado) |
+| `/listar-tarefas [squad]` | Tarefas abertas (fazendo, bloqueado, a fazer), numeradas |
+| `/mover-tarefa <número> <coluna> [motivo]` | Muda a coluna: `a fazer`, `fazendo`, `bloqueado <motivo>`, `feito` |
+| `/remover-tarefa <número>` | Apaga a tarefa |
+| `/criar-lembrete [título]` | Devolve o modelo de lembrete |
+| `/listar-lembretes` | Lembretes ativos, numerados, com a próxima ocorrência |
+| `/remover-lembrete <número>` | Apaga o lembrete |
+| `/listar-acoes` | Lista as ações do agente aguardando aprovação |
+| `/aprovar-acao <número>` | Aprova e executa uma ação pedida pelo agente (seção 12) |
+| `/recusar-acao <número>` | Recusa a ação; nada é executado |
+| `/ajuda-agente` | Lista todos os comandos |
+
+### 5.3 Quando é comando
+- **Só** quando a **primeira palavra** é **exatamente** um comando cadastrado (sem diferenciar maiúsculas).
+- Mensagem que começa com `/` mas não é comando (URL, caminho de pasta, endpoint) segue para o agente como texto normal.
+
+### 5.4 Erro de digitação
+- Se a primeira palavra tem **formato de comando** (`^/[a-z]+(-[a-z]+)+$`) e não existe, o Java responde
+  sugerindo o comando mais parecido. Não gasta token.
+- Caminhos como `/home/messias` nunca disparam a sugestão (têm outra barra, não têm hífen).
+
+### 5.5 Argumento inválido
+- `/remover-monitoramento` sem número, ou com número inexistente → mensagem de uso + lista atual.
+
+## 6. Monitoramento
+
+### 6.1 Modelo (formato obrigatório)
+O agente só salva uma regra se receber **exatamente** neste formato:
+
+```
+--Monitoramento pelo Agente--
+É grupo?: sim
+Nome do grupo ou número do contato:
+Palavras-chave (separe por vírgula):
+Avisar quando me mencionarem?: sim
+```
+
+- `É grupo?`: `sim` / `não`.
+- Grupo → nome do grupo. Contato → número com DDI e DDD (ex.: `5511999999999`).
+- Palavras-chave: ao menos uma **ou** `Avisar quando me mencionarem?: sim`.
+- Validação 100% no Java. Campo faltando/inválido → erro apontando o campo.
+
+### 6.2 Resolução do grupo
+- O nome do grupo é buscado na lista de grupos da Evolution e salvo como **JID** (identificador fixo).
+- Nome exato tem prioridade; senão, busca parcial. Mais de um resultado → lista as opções e pede o nome exato.
+- O nome fica salvo só para exibição.
+
+### 6.3 Disparo
+- Comparação de palavra-chave **sem acento e sem diferenciar maiúsculas**, por palavra inteira.
+- Menção: quando a mensagem marca o número do dono.
+- Disparo **não usa IA**: salva em `monitor_alert` e envia aviso no grupo do agente.
+- Uma conversa só pode ter **uma** regra ativa.
+
+### 6.4 Custo
+- Nunca mandar todas as mensagens monitoradas para o Claude. Filtro determinístico sempre antes.
+- Resumos com IA (futuro) serão periódicos, não por mensagem.
+
+### 6.5 Outros modelos (tarefa e lembrete)
+Mesmo princípio do monitoramento: o comando devolve um modelo, o dono preenche e reenvia, o **Java valida e salva,
+sem IA**. O roteador testa todos os modelos (`TemplateHandler`) antes de mandar a mensagem para o agente.
+
+Regras comuns de leitura:
+- A primeira linha é o cabeçalho (`--Tarefa pelo Agente--`, `--Lembrete pelo Agente--`), sem diferença de acento ou maiúscula.
+- Rótulos comparados sem acento/maiúscula; o que está entre parênteses no rótulo é só dica.
+- Linhas sem rótulo continuam o campo anterior (mensagem e descrição com várias linhas).
+- Erro: responde com a lista do que falta e o modelo de novo. Nada é salvo pela metade.
+
+```
+--Tarefa pelo Agente--
+Título: Validar template na Omne
+Squad: guardian                (vazio = o único squad, se só houver um)
+Projeto (opcional): guardian_whatsapp
+Coluna: a fazer                (a fazer · fazendo · bloqueado · feito)
+Prioridade: média              (baixa · média · alta · urgente)
+Tags (opcional, separe por espaço): daily omne
+Motivo do bloqueio (só se a coluna for bloqueado):
+Descrição (opcional):
+```
+
+```
+--Lembrete pelo Agente--
+Título: Alinhamento Projeto X
+Quando: 18/12 às 15h
+Avisar quantos minutos antes: 5
+Participantes (opcional): Mario (empresa X), Carla (gerente)
+Documento (opcional): guardian/projects/x/README.md
+Mensagem (opcional, pode ter várias linhas):
+```
+"Quando" aceita: `18/12/2026 15:00`, `18/12 15h` (sem ano: o próximo 18/12), `hoje 17h30`, `amanhã às 9h`,
+`todo dia 9h30`, `toda quinta 9h`, `todo mês dia 5 8h`, `todo dia 5 do mês às 8h`.
+
+Squad e projeto são achados pelo slug ou pelo nome, sem acento. Comandos de remover apagam direto: quem digita é o dono.
+
+## 7. Banco de dados
+
+- Migrations com Flyway (`backend/src/main/resources/db/migration`).
+- Tabelas: `login_code`, `auth_session`, `agent_conversation`, `conversation_message`, `app_setting`, `monitor_rule`, `agent_sent_message`, `monitor_alert`, `mcp_server`, `tool_permission`, `tool_event`, `tool_approval`,
+  `lembrete`, `lembrete_disparo`, `squad`, `projeto`, `tarefa`, `doc_node`, `site`, `site_file`, `site_sso_code`,
+  `notification_rule`, `push_subscription`.
+- **Não** guardamos todas as mensagens. Só regras, alertas (trecho da mensagem) e IDs enviados.
+- Remoção de regra é soft delete (`active = false`).
+
+## 8. Privacidade
+
+- Mensagens de terceiros só saem para a API do Claude quando o dono pede algo ao agente.
+- Evitar monitorar grupos com conteúdo sensível (saúde, trabalho confidencial, família).
+
+## 9. Padrões de resposta do agente
+
+- Toda mensagem do agente começa com `[AGENTE]`.
+- Sucesso: `✅`; remoção: `🗑️`; lista: `📋`; alerta: `🔔`; erro: `⚠️`.
+- Listas sempre numeradas com `#<id>`, para usar em `/remover-monitoramento <id>`.
+
+## 10. Segurança
+
+Segurança é requisito, não etapa final. Nenhum deploy sai com vulnerabilidade conhecida de severidade alta ou crítica.
+
+### 10.1 Dependências e CVEs
+- Antes de cada deploy: `./scripts/security-check.sh` (npm audit, OWASP Dependency-Check e Trivy nas imagens).
+- Dependabot (`.github/dependabot.yml`) abre PR semanal com atualizações de npm, Maven e imagens Docker.
+- Só usar versões **com suporte ativo**. Ex.: Spring Boot 3.5 saiu do suporte gratuito em jun/2026, por isso o backend usa 4.2.
+- Versões de imagens Docker sempre **fixas** (nada de `latest`).
+- Evolution API fixada na **v2.3.7** (última estável). Ela tem o CVE-2026-91997 (`/metrics` sem autenticação),
+  neutralizado porque a Evolution não publica porta e as métricas estão desligadas. Reavaliar quando sair versão estável corrigida.
+
+### 10.2 Exposição de rede
+- Só o `web` publica porta, e por padrão só em `127.0.0.1`. Acesso externo **somente via proxy HTTPS** (Nginx, Caddy ou Traefik).
+- Backend, agente, Evolution e Postgres nunca publicam porta.
+- Duas redes Docker: `edge` (web ↔ backend) e `core` (backend ↔ agente, Evolution, Postgres).
+  O `web` não alcança banco, Evolution nem agente.
+- A Evolution usa usuário e banco **próprios** no Postgres; não enxerga o banco do Geomis.
+- Containers com `no-new-privileges`; serviços próprios com `cap_drop: ALL` e usuário não-root.
+
+### 10.3 Segredos
+- Todos os segredos vêm do `.env` (fora do git). O compose **não sobe** se faltar algum.
+- O backend **recusa subir** com segredo menor que 32 caracteres, ou com o mesmo valor em duas variáveis.
+  Gere cada um com `openssl rand -hex 32`.
+- Gmail: só **senha de app** (exige verificação em duas etapas na conta). Nunca a senha da conta.
+- Nunca logar tokens, senhas, códigos de login ou o conteúdo completo das mensagens.
+
+### 10.4 Login e sessão (sem senha)
+- Fluxo: e-mail → código de 6 dígitos enviado pelo Gmail → sessão.
+- Só e-mails em `ALLOWED_EMAILS` recebem código. A resposta é **idêntica** para qualquer e-mail
+  (não revela quem tem acesso) e o envio é assíncrono (o tempo de resposta também não revela).
+- O código **nunca é gravado**: só o HMAC-SHA256 dele, com segredo do servidor (`OTP_SECRET`) e o e-mail.
+  Comparação em tempo constante.
+- Código vale **10 minutos**, uso único, no máximo **5 tentativas**. No máximo **3 códigos por 15 minutos** por e-mail.
+- Força bruta: 5 falhas em 15 minutos bloqueiam o e-mail por 15 minutos (HTTP 429).
+- Código por e-mail, e não link mágico: o link abriria no navegador e não no PWA instalado.
+- Sessão: JWT HS256 com `jti`, gravado em `auth_session`. Duração: 12h, ou 30 dias com "lembrar este aparelho".
+- **Todo** JWT é conferido contra a tabela de sessões: logout e "sair de todos os aparelhos" valem na hora.
+- O token fica em cookie `httpOnly`, `SameSite=Strict` e `Secure`. Sessão expirada (401) apaga o cookie.
+- Próximo passo: passkey (biometria) depois do primeiro acesso, com o e-mail como plano B.
+
+### 10.5 BFF (Next.js)
+- Lista fechada de rotas e métodos repassados ao backend. Qualquer outra rota retorna 404.
+- Segmentos de caminho validados (bloqueia path traversal). Só o parâmetro `limit` passa na query.
+- Requisições que mudam estado exigem `Origin` igual ao host (proteção CSRF).
+- Cabeçalhos: CSP, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, sem `X-Powered-By`.
+- A checagem de sessão é feita no `proxy.ts` **e** no layout do servidor **e** no backend. Nunca confiar em uma camada só.
+
+### 10.6 Autenticação em todos os endpoints (inclusive dentro da VPS)
+Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencial:
+
+| De → para | Como autentica |
+|---|---|
+| Navegador → web | Cookie de sessão (`httpOnly`) + checagem de `Origin` |
+| web → backend | `X-Service-Token` (**toda** rota) **e** JWT do usuário (rotas `/api/**`) |
+| Evolution → backend | Segredo no caminho do webhook |
+| backend → agente | `X-Internal-Token` em **toda** rota, inclusive `/health` |
+| agente → backend | `X-Agent-Token` (só `/internal/tools/execute`) + `runId` válido da execução |
+| backend → servidor MCP | Credencial do servidor (descriptografada só na hora da chamada), só HTTPS |
+| web → backend (sites) | `X-Service-Token` em `/sites-serve/*`; o acesso do visitante é um token assinado só daquele site |
+| backend → GitHub | Token fine-grained só do monorepo, escrevendo apenas na branch `sites` |
+| backend → Discord / push | URL do webhook criptografada no banco; push com assinatura VAPID |
+| backend → Evolution | `apikey` |
+| backend / Evolution → Postgres | Usuário e senha próprios de cada um |
+
+- No backend, rota que não está na lista é **negada** (`denyAll`).
+- `/auth/request-code` e `/auth/verify-code` exigem o `X-Service-Token`: só o BFF consegue pedir código.
+- O Actuator fica na porta 8081 presa ao `127.0.0.1` do container: só o healthcheck interno alcança.
+- Todos os tokens são comparados em tempo constante.
+- O agente limita o tamanho do corpo (512 KB) e da mensagem (8.000 caracteres) e valida `sessionId`, `runId` e a lista de ferramentas.
+
+### 10.7 Agente (IA)
+- Ferramentas embutidas liberadas explicitamente: `WebSearch` e `WebFetch`. Sem Bash e sem escrita em disco.
+- Skills do Geomis e MCPs entram **só** pela ponte da seção 12, uma a uma em `allowedTools`.
+- `permissionMode: dontAsk`: qualquer ferramenta fora da lista é negada.
+- Não carrega configurações, skills ou `CLAUDE.md` do disco (`settingSources: []`).
+- Conteúdo da web e de mensagens de terceiros é tratado como dado, nunca como instrução (prompt injection).
+- Nova skill interna só entra com revisão de segurança e registro na seção 12.
+
+### 10.8 Erros
+- O backend não devolve stack trace nem mensagem interna (`server.error.include-*: never`).
+- Mensagens de erro ao usuário são genéricas; o detalhe fica no log.
+
+## 11. Modelos e histórico das conversas
+
+### 11.1 Quem guarda a conversa
+- **O Geomis é o dono do histórico**, não o provedor. Toda mensagem do dono e toda resposta do agente
+  vão para `conversation_message` no Postgres, com o provedor e o modelo que respondeu.
+- A sessão do Claude Agent SDK (`claude_session_id`) é só um **atalho**: enquanto a conversa segue no Claude,
+  ela é retomada (mais barato e com o contexto completo, inclusive ferramentas).
+- Sem sessão para retomar (troca de provedor, sessão perdida, conversa nova), o agente recebe as
+  **últimas 30 mensagens** do Postgres como contexto.
+- O que **não** passa de um provedor para outro: chamadas de ferramenta e raciocínio interno. Só o texto.
+- `/reiniciar-conversa` não apaga nada: move a marca `context_since`, e o histórico anterior sai do contexto.
+
+### 11.2 Escolha de modelo
+- Por conversa (grupo do agente no WhatsApp, ou `web:<e-mail>` no painel), salva em `agent_conversation`.
+- Apelidos em `ModelCatalog` (backend). Para atualizar a versão de um modelo, mude só lá.
+- Padrão de conversa nova: `AGENT_DEFAULT_MODEL` (padrão `sonnet`).
+- Trocar entre modelos do Claude mantém a sessão. Trocar de provedor descarta a sessão e usa o histórico.
+
+### 11.3 Limite atingido
+- O agente identifica erro de limite/cota/crédito e avisa o backend (`limitReached`).
+- Com `AGENT_FALLBACK_MODEL` definido (ex.: `gpt`), o Geomis troca sozinho, responde com o outro provedor
+  e avisa: `⚠️ Limite do sonnet atingido. Continuei com gpt…`. Sem ele, só avisa e sugere `/definir-modelo`.
+
+### 11.4 Segurança dos provedores
+- OpenAI com `store: false`: a OpenAI não guarda a conversa do lado dela.
+- OpenAI só com a ferramenta `web_search`; Claude só com `WebSearch` e `WebFetch` (seção 10.7).
+- O agente valida tudo que recebe: provedor, formato do id do modelo, até 40 mensagens de histórico,
+  só papéis `user`/`assistant` (mensagem com outro papel é descartada, para não injetar instrução de sistema).
+- Chaves dos provedores só no container do agente.
+
+## 12. Skills internas e MCPs
+
+### 12.1 O que é cada coisa
+- **Skill interna**: um módulo do Geomis exposto ao agente como ferramenta, com o nome `geomis__<ação>`.
+- **MCP**: servidor externo cadastrado na tela de MCPs. Ferramentas com o nome `<servidor>__<ferramenta>`.
+- O dono **não seleciona** skill nem ferramenta: o modelo escolhe pelo pedido. Os painéis abertos dão contexto; `@menção` e comandos `/` são opcionais.
+- Os dois tipos passam pelo **mesmo** caminho: permissão, registro e aprovação.
+
+### 12.2 Skills internas atuais
+| Ferramenta | Permissão inicial |
+|---|---|
+| `geomis__listar_monitoramentos` | Liberada |
+| `geomis__listar_alertas` | Liberada |
+| `geomis__listar_grupos_whatsapp` | Liberada |
+| `geomis__remover_monitoramento` | Perguntar antes (destrutiva) |
+
+- **Não existe** `criar_monitoramento`: monitoramento novo continua só pelo modelo preenchido (seção 6). O agente devolve o modelo pronto para o dono reenviar.
+- Lembretes, Tarefas, Documentos e Sites viram skills quando forem migrados para o backend (é só registrar um bean `InternalSkill`).
+
+### 12.3 Caminho de uma chamada
+1. O backend monta a lista de ferramentas da conversa: skills internas + MCPs com "Ativo em" no canal (painel ou WhatsApp). Ferramenta **bloqueada nem aparece** para o modelo.
+2. O backend abre uma execução (`runId` aleatório, 15 min, até **25 chamadas**) e manda ao agente só nome, descrição e esquema de cada ferramenta. **Nunca** URL ou credencial.
+3. O modelo pede uma ferramenta → o agente faz `POST /internal/tools/execute` no backend com `X-Agent-Token` + `runId`.
+4. O backend confere: execução válida, ferramenta da lista, limite de chamadas, permissão **relida na hora**.
+   - **Liberada**: executa e registra.
+   - **Perguntar antes**: cria a aprovação, avisa no grupo do agente e responde ao modelo "aguardando aprovação #N". Nada é executado.
+   - **Bloqueada**: registra e responde "bloqueada pelo dono".
+5. O resultado volta ao modelo dentro de `<<<resultado …>>> … <<<fim do resultado>>>`, cortado em 20.000 caracteres.
+
+### 12.4 Permissões
+- Três níveis por ferramenta: **Liberada**, **Perguntar antes**, **Bloqueada**. O dono muda no painel e vale na hora.
+- Padrão para ferramenta nova de MCP: `readOnlyHint` → Liberada; nome com `delete/remove/publish/send/deploy/pay/…` → Perguntar antes; `destructiveHint: false` → Liberada; sem informação → **Perguntar antes**.
+- Ao atualizar um MCP, ferramenta nova entra com o padrão; as existentes mantêm a escolha do dono; as que sumiram do servidor são apagadas.
+
+### 12.5 Aprovações
+- Pedido vai para o grupo do agente: `🔐 Aprovação #N`, ferramenta, dados e `/aprovar-acao N` ou `/recusar-acao N`. Também aparece no painel.
+- Vale **10 minutos**; depois expira e nada é executado.
+- A troca "pendente → decisão" é um `UPDATE` condicional: aprovar duas vezes (painel e WhatsApp juntos) não executa duas vezes.
+- Se o dono bloquear a ferramenta depois do pedido, o bloqueio vence: aprovar não executa.
+- O resultado entra no histórico da conversa e no registro: o próximo modelo (Claude ou OpenAI) sabe o que aconteceu.
+
+### 12.6 Segurança dos MCPs
+- **Só HTTPS**. Sem `stdio` pela tela (seria rodar programa na VPS).
+- **Anti-SSRF** no cadastro **e antes de cada chamada**: recusa `localhost`, nomes sem ponto (containers), `.local`/`.internal`, IPs privados, loopback, link-local (`169.254.x`, metadados de nuvem), CGNAT, IPv6 local e IPv4 mapeado em IPv6. Usuário/senha na URL é recusado. Redirecionamento **não** é seguido.
+- Credencial (Bearer ou cabeçalho próprio) criptografada com **AES-256-GCM**, chave em `MCP_ENCRYPTION_KEY` (fora do banco). O texto cifrado é amarrado ao id do servidor: copiar a credencial de um MCP para outro não funciona. A API só devolve a dica `••••9f2c`.
+- Cabeçalhos proibidos como "cabeçalho de autenticação": `Host`, `Cookie`, `Content-*`, `Mcp-*` etc.
+- O servidor só é salvo se conectar e listar as ferramentas; respostas acima de 2 MB são recusadas; até 30 servidores e 200 ferramentas por servidor.
+- Saída de MCP é **dado**, nunca instrução: vai em envelope e o prompt manda ignorar ordens que vierem dentro dela.
+- OAuth de MCP ainda não é suportado (só Bearer e cabeçalho próprio).
+
+### 12.7 Registro e troca de modelo
+- Toda chamada vira uma linha em `tool_event` (ferramenta, resumo de até 300 caracteres dos dados e do resultado, status, provedor, modelo).
+- Junto com o histórico, o backend manda ao agente o **estado de trabalho**: as últimas 15 ações com ferramentas desde o último `/reiniciar-conversa`. Trocar de Claude para OpenAI no meio de uma tarefa continua de onde parou.
+- O estado dos próprios MCPs (um canvas, um repositório) fica no servidor MCP; não depende do modelo.
+
+## 13. Painel (web)
+
+### 13.1 Mesa e módulos
+- **Mesa**: tela dividida como o dono quiser (até 3 colunas × 3 painéis), cada painel com um módulo.
+  Arrastar as divisórias redimensiona; o layout fica salvo no navegador.
+- Módulos na barra lateral: Documentos, Lembretes, Tarefas, Sites, WhatsApp, MCPs, Configurações.
+  Cada módulo também tem página própria, com o chat ao lado ("Perguntar").
+- No celular: abas (um painel por vez) e barra inferior. PWA instalável.
+- Tema claro, escuro ou do sistema (Configurações › Aparência, ou o ícone na barra lateral).
+
+### 13.2 Contexto automático do chat
+- Cada painel aberto publica um resumo do que mostra (máx. 6.000 caracteres): documento aberto, colunas do board,
+  lembretes, site e arquivo em edição etc. O chat envia **todos** junto com a mensagem.
+- Os painéis aparecem como chips acima da caixa de texto; clicar tira aquele painel **só da próxima mensagem**.
+- O contexto vai só para o modelo; no histórico fica apenas o texto do dono.
+- O backend marca o contexto como **dado, não instrução** (mesma regra das ferramentas).
+
+### 13.3 Segurança do painel
+- Markdown é renderizado como elementos React, **sem HTML cru**: um documento não executa script no painel.
+- Links em documentos: só `http(s)`/`mailto` abrem fora; caminhos relativos abrem no próprio visualizador.
+- CSP do painel: só `'self'`; iframes apenas dos subdomínios de sites (pré-visualização); `frame-ancestors 'none'`.
+- BFF: lista fechada de rotas e métodos; parâmetros de query também em lista fechada, com formato validado;
+  corpo até 64 KB (2 MB só para arquivos de documentos/sites).
+
+## 14. Lembretes e Tarefas (migrados da API antiga)
+
+### 14.1 Lembretes
+- Mesmas regras da API antiga: recorrência `UNICA`, `DIARIA`, `SEMANAL`, `MENSAL`; antecedência padrão de 5 min;
+  job a cada minuto; tenta de novo até 10 min depois do horário e então registra `EXPIRADO`.
+- `MENSAL` em dia que o mês não tem (31 em fevereiro) cai no último dia do mês.
+- Única encerra depois do aviso; recorrente agenda a próxima ocorrência **depois da que acabou de avisar**.
+- O aviso sai pelos canais escolhidos em Notificações (Discord, WhatsApp, push).
+- Ativar/desativar sem apagar; "Testar aviso" envia agora sem mexer no lembrete.
+
+### 14.2 Tarefas
+- Squad › Projeto › Tarefa; colunas `A_FAZER`, `FAZENDO`, `BLOQUEADO`, `FEITO`; prioridades `BAIXA`…`URGENTE`.
+- `BLOQUEADO` exige motivo (apagado ao sair); `concluida_em` preenchido ao entrar em `FEITO`.
+- Tags: minúsculas, sem espaço, até 30 caracteres, sem repetir. Link: `http(s)://` ou caminho `.md` dos Documentos.
+- Squad/projeto arquivado não aceita tarefa nova; com filhos não pode ser apagado (arquive antes).
+- Ordem calculada pelo backend: arrastar no board chama `/mover` e renumera a coluna.
+
+### 14.3 Migração
+- `scripts/importar-api-antiga.py` lê o `api.db` (somente leitura) e gera SQL para o Postgres.
+- Lembretes ativos importados são reagendados quando o backend sobe.
+
+## 15. Documentos e Sites
+
+### 15.1 Documentos
+- Árvore estilo VS Code guardada no Postgres (entra no backup). Importação de pasta pelo navegador.
+- Só arquivos de texto (`.md`, `.txt`, `.json`, `.yaml`…), até 1 MB cada, até 5.000 arquivos.
+- Caminhos validados: sem `..`, sem caracteres de controle, até 12 níveis.
+- Skills: listar, ler, buscar, salvar (liberadas) e apagar (perguntar antes).
+
+### 15.2 Sites
+- Sites **estáticos** (HTML, CSS, JS, JSON, SVG, texto). Não existe código de servidor: nada que a IA escreve
+  roda na VPS. Até 200 arquivos, 512 KB cada, 8 MB por site.
+- Um subdomínio por site: `<nome>.geomis-technologies.tech`. Nomes reservados (`www`, `api`, `geomis-agent`…) recusados.
+- Fonte da verdade: Postgres. "Salvar versão" faz um commit em `sites/<nome>/` na **branch `sites`** do monorepo
+  (nunca na `main`; o backend recusa configurar main/master).
+- Acesso por site, decidido **só pelo dono no painel** (o agente não muda acesso):
+  - **Só eu (login)**: padrão de site novo. Entrada por código de uso único (60 s) gerado no domínio do painel;
+    o cookie do painel nunca sai do domínio do painel.
+  - **Senha**: PBKDF2 (210 mil iterações); 10 erros em 15 min bloqueiam; cookie só daquele subdomínio.
+  - **Público**.
+- Trocar o acesso derruba quem já entrou (versão do acesso dentro do token).
+- Cada site é uma origem separada: o JS de um site não lê nada do painel.
+- O mesmo `web` serve painel e sites, decidindo pelo `Host`. No subdomínio de um site, rotas do painel
+  (inclusive `/api/*`) não existem; no painel, a rota interna dos sites responde 404.
+- Redirecionamentos de volta (`volta=`) só aceitam caminho local (`/…`), nunca outro domínio.
+
+## 16. Notificações
+
+- Eventos: **Lembretes**, **Monitoramentos** (alertas), **Aprovações**. Canais: **WhatsApp**, **Discord**, **Push (PWA)**.
+  O dono liga/desliga cada combinação em Configurações.
+- Discord: só `https://discord.com/api/webhooks/...`; URL criptografada no banco (mesma chave dos MCPs);
+  menções desligadas (`allowed_mentions` vazio).
+- Push: Web Push padrão (RFC 8291 + VAPID), implementado só com o JDK. Chaves VAPID geradas na primeira vez e
+  guardadas criptografadas. Só aceita assinaturas de serviços conhecidos (Google, Mozilla, Apple, Microsoft).
+  Aparelho desinscrito (404/410) é removido sozinho. Até 20 aparelhos.
+- O service worker só mostra notificações (não guarda páginas em cache) e só abre caminhos do próprio painel.
+
+## 17. Deploy (Kubernetes)
+
+- Detalhes em `deploy/README.md`. Resumo:
+  - Kustomize: `deploy/k8s/base` + `overlays/producao`. Certificado curinga via cert-manager (DNS-01 Cloudflare).
+  - NetworkPolicy nega tudo por padrão e recria os caminhos do compose. Só o `web` tem Ingress.
+  - Pods sem root, `drop ALL`, seccomp, raiz somente leitura (backend, agente, web), sem token de service account.
+  - Backup diário do Postgres para fora da VPS (rclone), 30 dias de retenção.
+  - Pipeline: CI (testes, `npm audit`, Trivy) → imagens no GHCR com Trivy bloqueando HIGH/CRITICAL →
+    PR trocando as tags → merge → Argo CD aplica.
+- O `docker-compose.yml` continua para build e testes locais.
+

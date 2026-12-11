@@ -1,0 +1,15 @@
+# Configuração não secreta. Os segredos ficam no Secret "geomis-secrets" (criado à mão, nunca no Git).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: geomis-config
+data:
+  EVOLUTION_INSTANCE: geomis
+  AGENT_DEFAULT_MODEL: sonnet
+  AGENT_FALLBACK_MODEL: ""
+  GITHUB_SITES_BRANCH: sites
+  # Sobrescritos no overlay de produção
+  PANEL_ORIGIN: https://geomis-agent.example.com
+  SITES_DOMAIN: example.com
+  SITES_SCHEME: https
+  COOKIE_SECURE: "true"

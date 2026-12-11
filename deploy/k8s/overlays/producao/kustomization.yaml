@@ -1,0 +1,19 @@
+# Produção: troque OWNER (usuário do GitHub) e o domínio. As tags das imagens são atualizadas pela pipeline.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+images:
+  - { name: ghcr.io/OWNER/geomis-backend, newName: ghcr.io/OWNER/geomis-backend, newTag: latest }
+  - { name: ghcr.io/OWNER/geomis-agent, newName: ghcr.io/OWNER/geomis-agent, newTag: latest }
+  - { name: ghcr.io/OWNER/geomis-web, newName: ghcr.io/OWNER/geomis-web, newTag: latest }
+patches:
+  - target: { kind: ConfigMap, name: geomis-config }
+    patch: |
+      - { op: replace, path: /data/PANEL_ORIGIN, value: "https://geomis-agent.geomis-technologies.tech" }
+      - { op: replace, path: /data/SITES_DOMAIN, value: "geomis-technologies.tech" }
+  - target: { kind: Ingress, name: geomis }
+    patch: |
+      - { op: replace, path: /spec/tls/0/hosts, value: ["geomis-agent.geomis-technologies.tech", "*.geomis-technologies.tech"] }
+      - { op: replace, path: /spec/rules/0/host, value: "geomis-agent.geomis-technologies.tech" }
+      - { op: replace, path: /spec/rules/1/host, value: "*.geomis-technologies.tech" }
