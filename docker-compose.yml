@@ -35,7 +35,7 @@ services:
   evolution:
     # v2.3.7 = última estável. A 2.4 ainda é release candidate e exige ativação em servidor de licenças.
     # CVE-2026-91997 (/metrics sem autenticação) é neutralizado: sem porta publicada e métricas desligadas.
-    image: evoapicloud/evolution-api:v2.3.7
+    image: evoapicloud/evolution-api:v2.3.8
     <<: *hardening
     restart: unless-stopped
     depends_on:
