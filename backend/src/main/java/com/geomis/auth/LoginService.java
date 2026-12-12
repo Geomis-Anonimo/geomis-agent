@@ -2,6 +2,8 @@ package com.geomis.auth;
 
 import com.geomis.common.BusinessException;
 import com.geomis.config.GeomisProperties;
+import com.geomis.evolucao.EvolucaoProperties;
+import com.geomis.evolucao.HmlTicket;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -41,18 +43,22 @@ public class LoginService {
     private final JwtEncoder jwtEncoder;
     private final OtpCodes otp;
     private final Set<String> allowed;
+    /** Só na homologação (HML_SSO_PUBLIC_KEY): confere a entrada assinada pela produção. */
+    private final HmlTicket.Verifier hml;
     private final Clock clock = Clock.systemUTC();
     // Falhas de verificação por e-mail: 5 em 15 min bloqueiam por 15 min
     private final LoginRateLimiter limiter = new LoginRateLimiter(5, Duration.ofMinutes(15), Clock.systemUTC());
 
     public LoginService(LoginCodeRepository codes, AuthSessionRepository sessions, LoginMailer mailer,
-                        JwtEncoder jwtEncoder, GeomisProperties props) {
+                        JwtEncoder jwtEncoder, GeomisProperties props, EvolucaoProperties evolucao) {
         this.codes = codes;
         this.sessions = sessions;
         this.mailer = mailer;
         this.jwtEncoder = jwtEncoder;
         this.otp = new OtpCodes(props.otpSecret());
         this.allowed = props.allowedEmailSet();
+        String pub = evolucao.hmlSsoPublicKey();
+        this.hml = pub == null || pub.isBlank() ? null : new HmlTicket.Verifier(pub, clock);
     }
 
     /**
@@ -101,6 +107,20 @@ public class LoginService {
         lc.markUsed(now);
         limiter.reset(email);
 
+        return openSession(email, remember, userAgent);
+    }
+
+    /** Homologação: entrada pelo ticket da produção (REGRAS.md 18.4). Desligado fora da homologação. */
+    @Transactional
+    public Session enterHml(String ticket, String userAgent) {
+        if (hml == null) throw new BusinessException(HttpStatus.NOT_FOUND, "Não encontrado.");
+        String email = hml.verify(ticket).map(OtpCodes::normalizeEmail).filter(allowed::contains)
+                .orElseThrow(() -> new BusinessException(HttpStatus.UNAUTHORIZED, "Link de entrada inválido ou expirado."));
+        return openSession(email, false, userAgent);
+    }
+
+    private Session openSession(String email, boolean remember, String userAgent) {
+        OffsetDateTime now = OffsetDateTime.now(clock);
         Duration ttl = remember ? SESSION_REMEMBER : SESSION_SHORT;
         OffsetDateTime exp = now.plus(ttl);
         String jti = UUID.randomUUID().toString();

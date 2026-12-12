@@ -2,6 +2,7 @@
 
 import { ConfigView } from "@/views/config";
 import { DocsView } from "@/views/docs";
+import { EvolucoesView } from "@/views/evolucoes";
 import { LembretesView } from "@/views/lembretes";
 import { McpsView } from "@/views/mcps";
 import { SitesView } from "@/views/sites";
@@ -16,6 +17,7 @@ export const MODULES = {
   sites: { label: "Sites", icon: "sites", href: "/sites", View: SitesView },
   whatsapp: { label: "WhatsApp", icon: "whatsapp", href: "/whatsapp", View: WhatsAppView },
   mcps: { label: "MCPs", icon: "mcps", href: "/mcps", View: McpsView },
+  evolucoes: { label: "Evoluções", icon: "codigo", href: "/evolucoes", View: EvolucoesView },
   config: { label: "Configurações", icon: "config", href: "/configuracoes", View: ConfigView },
 } as const;
 

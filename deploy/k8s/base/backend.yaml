@@ -53,6 +53,11 @@ spec:
             - { name: SMTP_PASSWORD, valueFrom: { secretKeyRef: { name: app-env, key: SMTP_PASSWORD } } }
             - { name: GITHUB_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: GITHUB_TOKEN, optional: true } } }
             - { name: GITHUB_REPO, valueFrom: { secretKeyRef: { name: app-env, key: GITHUB_REPO, optional: true } } }
+            # Evolução de código (REGRAS.md 18): produção usa o token, HML_URL e a chave privada; a homologação, só a pública
+            - { name: EVOLUCAO_GITHUB_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: EVOLUCAO_GITHUB_TOKEN, optional: true } } }
+            - { name: HML_URL, valueFrom: { secretKeyRef: { name: app-env, key: HML_URL, optional: true } } }
+            - { name: HML_SSO_PRIVATE_KEY, valueFrom: { secretKeyRef: { name: app-env, key: HML_SSO_PRIVATE_KEY, optional: true } } }
+            - { name: HML_SSO_PUBLIC_KEY, valueFrom: { secretKeyRef: { name: app-env, key: HML_SSO_PUBLIC_KEY, optional: true } } }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

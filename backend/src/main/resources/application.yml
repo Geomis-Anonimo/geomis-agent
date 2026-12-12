@@ -65,6 +65,13 @@ geomis:
   github-token: ${GITHUB_TOKEN:}
   github-repo: ${GITHUB_REPO:}
   github-sites-branch: ${GITHUB_SITES_BRANCH:sites}
+  # Evolução do código pelo painel (REGRAS.md 18). Produção: token + HML_URL + chave privada. Homologação: só a pública.
+  evolucao:
+    github-token: ${EVOLUCAO_GITHUB_TOKEN:}
+    repo: ${GITHUB_REPO:}
+    hml-url: ${HML_URL:}
+    hml-sso-private-key: ${HML_SSO_PRIVATE_KEY:}
+    hml-sso-public-key: ${HML_SSO_PUBLIC_KEY:}
   evolution:
     url: ${EVOLUTION_URL:http://localhost:8081}
     api-key: ${EVOLUTION_API_KEY:}

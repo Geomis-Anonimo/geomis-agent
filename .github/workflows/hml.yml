@@ -1,0 +1,100 @@
+# Homologação (REGRAS.md 18.4): sobe um commit de PR do agente no namespace geomis-hml, ou desliga tudo.
+# Imagens com outro nome (geomis-hml-<app>), nunca as de produção. O cache de build da produção é só lido.
+# O código do PR roda apenas dentro do docker build (Dockerfile é core: o agente não muda), sem acesso ao token.
+# Deploy pela chave SSH da homologação, presa no servidor a deploy-geomis-hml.sh (só mexe no geomis-hml).
+name: hml
+run-name: "hml ${{ inputs.acao }} ${{ inputs.ref }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      acao: { description: "subir ou desligar", required: true, type: choice, options: [subir, desligar] }
+      ref: { description: "commit (40 caracteres) para subir", required: false, type: string, default: main }
+  workflow_call:
+    inputs:
+      acao: { type: string, required: true }
+      ref: { type: string, required: false, default: main }
+    secrets:
+      VPS_HML_SSH_KEY: { required: false }
+      VPS_KNOWN_HOSTS: { required: false }
+      VPS_USER: { required: false }
+      VPS_HOST: { required: false }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hml
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: inputs.acao == 'subir'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        app: [backend, agent, web]
+    steps:
+      - name: Validar o commit
+        env: { REF: "${{ inputs.ref }}" }
+        run: echo "$REF" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::ref precisa ser o sha completo do commit"; exit 1; }
+      - uses: actions/checkout@v5
+        with: { ref: "${{ inputs.ref }}", persist-credentials: false }
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Nome e tag
+        id: img
+        env: { REF: "${{ inputs.ref }}" }
+        run: |
+          echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/geomis-hml-${{ matrix.app }}" >> "$GITHUB_OUTPUT"
+          echo "tag=hml-${REF::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.app }}
+          push: true
+          tags: ${{ steps.img.outputs.name }}:${{ steps.img.outputs.tag }}
+          cache-from: |
+            type=gha,scope=${{ matrix.app }}
+            type=gha,scope=hml-${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=hml-${{ matrix.app }}
+
+  deploy:
+    needs: build
+    if: ${{ !cancelled() && (inputs.acao == 'desligar' || needs.build.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Homologação na VPS
+        env:
+          SSH_KEY: ${{ secrets.VPS_HML_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+          ACAO: ${{ inputs.acao }}
+          REF: ${{ inputs.ref }}
+        run: |
+          if [ -z "$SSH_KEY" ]; then echo "::warning::Segredo VPS_HML_SSH_KEY não configurado: homologação não atualizada."; exit 0; fi
+          case "$ACAO" in
+            subir) CMD="subir hml-${REF::7}" ;;
+            desligar) CMD="desligar" ;;
+            *) echo "::error::ação inválida"; exit 1 ;;
+          esac
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          espera=10
+          for tentativa in 1 2 3 4 5 6; do
+            ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 "$TARGET" "$CMD" && exit 0
+            code=$?
+            [ "$code" -ne 255 ] && { echo "::error::A homologação falhou na VPS (código $code)."; exit "$code"; }
+            echo "::warning::SSH falhou (tentativa $tentativa). Nova tentativa em ${espera}s."
+            sleep "$espera"; espera=$((espera * 2 > 60 ? 60 : espera * 2))
+          done
+          echo "::error::Sem conexão SSH com a VPS."; exit 1

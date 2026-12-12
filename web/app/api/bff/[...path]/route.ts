@@ -77,6 +77,12 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["PUT", new RegExp(`^sites/${SLUG}/(titulo|acesso|file)$`)],
   ["GET", new RegExp(`^sites/${SLUG}/(files|file)$`)],
   ["POST", new RegExp(`^sites/${SLUG}/(file/delete|versao)$`)],
+  // evolução do código (REGRAS.md 18)
+  ["GET", /^evolucao$/],
+  ["POST", /^evolucao$/],
+  ["POST", /^evolucao\/hml\/entrar$/],
+  ["GET", new RegExp(`^evolucao/${UUID}$`)],
+  ["POST", new RegExp(`^evolucao/${UUID}/(mensagens|aprovar|rejeitar|voltar)$`)],
   // notificações
   ["GET", /^notifications$/],
   ["PUT", /^notifications\/(rules|discord)$/],

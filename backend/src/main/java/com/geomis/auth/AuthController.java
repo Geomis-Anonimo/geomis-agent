@@ -47,6 +47,16 @@ public class AuthController {
         return new LoginResponse(s.token(), s.expiresAt());
     }
 
+    public record HmlRequest(@NotBlank @Size(max = 1000) String ticket) {}
+
+    /** Só na homologação: entrada pelo link assinado pela produção (404 em produção). */
+    @PostMapping("/auth/hml-sso")
+    public LoginResponse hmlSso(@Valid @RequestBody HmlRequest req,
+                                @RequestHeader(value = "User-Agent", required = false) String ua) {
+        LoginService.Session s = login.enterHml(req.ticket(), ua);
+        return new LoginResponse(s.token(), s.expiresAt());
+    }
+
     @PostMapping("/api/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logout(@AuthenticationPrincipal Jwt jwt) {

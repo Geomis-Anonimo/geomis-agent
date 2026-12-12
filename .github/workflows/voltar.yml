@@ -1,0 +1,58 @@
+# "Voltar versão" do painel (REGRAS.md 18.5), depois de aprovar uma evolução que deu problema.
+#  deploy    → a produção volta já para as imagens de um commit anterior (sha-<7>), pelo mesmo caminho do images.yml.
+#  reverter  → git revert do merge na main, para o código bater com o que está rodando. O push com o GITHUB_TOKEN
+#              não dispara o images.yml, então a produção continua na versão anterior até o próximo push.
+name: voltar
+run-name: "voltar ${{ inputs.merge_sha }} -> ${{ inputs.tag }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      merge_sha: { description: "commit do merge a reverter (40 caracteres)", required: true, type: string }
+      tag: { description: "imagens para voltar (sha-<7>)", required: true, type: string }
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - env: { MERGE: "${{ inputs.merge_sha }}", TAG: "${{ inputs.tag }}" }
+        run: |
+          echo "$MERGE" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::merge_sha inválido"; exit 1; }
+          echo "$TAG" | grep -Eq '^sha-[0-9a-f]{7}$' || { echo "::error::tag inválida"; exit 1; }
+
+  deploy:
+    needs: validar
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency: deploy-geomis
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts/deploy-vps.sh
+          sparse-checkout-cone-mode: false
+      - name: Produção volta para a versão anterior
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+          TAG: ${{ inputs.tag }}
+        run: bash scripts/deploy-vps.sh
+
+  reverter:
+    needs: validar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: main, fetch-depth: 0 }
+      - name: Reverter o merge na main
+        env: { MERGE: "${{ inputs.merge_sha }}" }
+        run: |
+          git -c user.name="geomis-agente" -c user.email="geomis-agente@users.noreply.github.com" revert --no-edit "$MERGE" \
+            || { echo "::error::O revert não aplica sozinho (houve mudanças depois). Reverta à mão; a produção já voltou."; exit 1; }
+          git push -q origin HEAD:main

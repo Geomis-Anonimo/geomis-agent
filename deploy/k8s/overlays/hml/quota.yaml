@@ -1,0 +1,12 @@
+# Teto da homologação: não deixa um PR derrubar a produção por falta de memória na VPS.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: hml
+spec:
+  hard:
+    pods: "8"
+    requests.cpu: "1"
+    requests.memory: 1Gi
+    limits.memory: 2560Mi
+    persistentvolumeclaims: "0"

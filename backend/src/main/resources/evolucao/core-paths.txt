@@ -52,6 +52,7 @@ web/lib/hosts.ts
 backend/src/main/java/com/geomis/evolucao/**
 backend/src/main/resources/evolucao/**
 web/views/evolucoes.tsx
+web/app/(painel)/evolucoes/**
 
 # Regras do projeto: o agente propõe no texto do PR, quem altera é o admin
 REGRAS.md

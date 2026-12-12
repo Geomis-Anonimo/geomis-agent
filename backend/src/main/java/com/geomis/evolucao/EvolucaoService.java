@@ -1,0 +1,301 @@
+package com.geomis.evolucao;
+
+import com.geomis.common.BusinessException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.util.*;
+import java.util.regex.Pattern;
+
+/**
+ * Evolução do código pelo painel (REGRAS.md 18). Só é chamado pelo painel (rotas /api/evolucao, sessão do admin):
+ * não existe skill do agente nem comando de WhatsApp para isso.
+ *
+ * O código é escrito no GitHub Actions (workflow agente-codigo.yml). Aqui: disparar cada rodada, ler o resultado
+ * (artefatos "resposta", "bloqueio", "aplicado"), abrir o PR, aprovar (com a checagem do core) ou rejeitar.
+ */
+@Service
+public class EvolucaoService {
+    private static final Logger log = LoggerFactory.getLogger(EvolucaoService.class);
+    static final String WF_CODIGO = "agente-codigo.yml";
+    static final String WF_HML = "hml.yml";
+    static final String WF_VOLTAR = "voltar.yml";
+    private static final Pattern SHA = Pattern.compile("^[0-9a-f]{40}$");
+
+    public record PedidoDto(UUID id, String titulo, String branch, String status, int rodada, String runUrl,
+                            Integer prNumero, String prUrl, String testadoSha, String mergeSha,
+                            OffsetDateTime criadoEm, OffsetDateTime atualizadoEm) {
+        static PedidoDto of(Pedido p) {
+            return new PedidoDto(p.getId(), p.getTitulo(), p.getBranch(), p.getStatus(), p.getRodada(), p.getRunUrl(),
+                    p.getPrNumero(), p.getPrUrl(), p.getTestadoSha(), p.getMergeSha(), p.getCriadoEm(), p.getAtualizadoEm());
+        }
+    }
+    public record MensagemDto(long id, String autor, String texto, OffsetDateTime criadoEm) {}
+    public record Estado(boolean configurado, boolean hml, List<PedidoDto> pedidos) {}
+    public record Detalhe(PedidoDto pedido, List<MensagemDto> mensagens) {}
+
+    private final PedidoRepository pedidos;
+    private final PedidoMensagemRepository mensagens;
+    private final EvolucaoProperties props;
+    private final GitHubEvolucao github;
+    private final CorePaths core = CorePaths.load();
+    private final SecureRandom rnd = new SecureRandom();
+    private final Clock clock = Clock.systemUTC();
+
+    public EvolucaoService(PedidoRepository pedidos, PedidoMensagemRepository mensagens, EvolucaoProperties props) {
+        this.pedidos = pedidos;
+        this.mensagens = mensagens;
+        this.props = props;
+        this.github = new GitHubEvolucao(props.githubToken(), props.repo());
+    }
+
+    private boolean hmlEntrada() {
+        return notBlank(props.hmlUrl()) && notBlank(props.hmlSsoPrivateKey());
+    }
+
+    @Transactional(readOnly = true)
+    public Estado estado() {
+        return new Estado(props.configured(), hmlEntrada(),
+                pedidos.findTop50ByOrderByCriadoEmDesc().stream().map(PedidoDto::of).toList());
+    }
+
+    @Transactional
+    public Detalhe criar(String owner, String titulo, String texto) {
+        requireConfigured();
+        String t = titulo == null ? "" : titulo.strip();
+        if (t.length() < 3 || t.length() > 120) throw new BusinessException("Título entre 3 e 120 caracteres.");
+        String msg = texto(texto);
+        if (pedidos.existsByStatusNotIn(Pedido.FECHADOS)) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Já existe um pedido aberto. Aprove ou rejeite antes de começar outro (a homologação é uma só).");
+        }
+        Pedido p = pedidos.save(new Pedido(owner, t, EvolucaoTexto.branch(t, rnd)));
+        mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.ADMIN, msg));
+        despachar(p);
+        return detalhe(p);
+    }
+
+    @Transactional
+    public Detalhe mensagem(UUID id, String texto) {
+        requireConfigured();
+        Pedido p = pedido(id);
+        atualizar(p);
+        if (!p.aberto()) throw new BusinessException("Este pedido já foi encerrado.");
+        if (Pedido.TRABALHANDO.equals(p.getStatus())) throw new BusinessException(HttpStatus.CONFLICT, "O agente ainda está trabalhando nesta rodada. Aguarde terminar.");
+        mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.ADMIN, texto(texto)));
+        despachar(p);
+        return detalhe(p);
+    }
+
+    /** Lê o pedido e, se o agente estava trabalhando, busca o resultado no GitHub. */
+    @Transactional
+    public Detalhe abrir(UUID id) {
+        Pedido p = pedido(id);
+        atualizar(p);
+        return detalhe(p);
+    }
+
+    /** Sem rollback em erro de regra: a mensagem que explica a recusa (core) fica na conversa. */
+    @Transactional(noRollbackFor = BusinessException.class)
+    public Detalhe aprovar(UUID id) {
+        requireConfigured();
+        Pedido p = pedido(id);
+        atualizar(p);
+        if (!Pedido.PRONTO.equals(p.getStatus()) || p.getPrNumero() == null || p.getTestadoSha() == null) {
+            throw new BusinessException("Só dá para aprovar um pedido pronto (código testado e na homologação).");
+        }
+        try {
+            GitHubEvolucao.Pr pr = github.pr(p.getPrNumero());
+            if (!"open".equals(pr.state())) throw new BusinessException("O PR #" + pr.number() + " não está aberto.");
+            if (!p.getTestadoSha().equals(pr.headSha())) {
+                throw new BusinessException("O PR mudou depois dos testes. Peça uma nova rodada ao agente antes de aprovar.");
+            }
+            List<String> core = this.core.violations(github.prFiles(pr.number()));
+            if (!core.isEmpty()) {
+                mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
+                        "Aprovação recusada: o PR toca o core.\n- " + String.join("\n- ", core)));
+                throw new BusinessException(HttpStatus.FORBIDDEN, "O PR toca o core (" + core.size() + " arquivo(s)). Veja a conversa.");
+            }
+            String sha = github.merge(pr.number(), p.getTestadoSha(), "[agente] " + p.getTitulo() + " (#" + pr.number() + ")");
+            p.merge(sha);
+            mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
+                    "Aprovado: merge " + abrev(sha) + " na main. O deploy em produção começou (uns 5 minutos)."));
+        } catch (IOException e) {
+            throw new BusinessException(HttpStatus.BAD_GATEWAY, e.getMessage());
+        }
+        encerrarHml(p);
+        return detalhe(p);
+    }
+
+    @Transactional
+    public Detalhe rejeitar(UUID id) {
+        requireConfigured();
+        Pedido p = pedido(id);
+        if (!p.aberto()) throw new BusinessException("Este pedido já foi encerrado.");
+        try {
+            if (Pedido.TRABALHANDO.equals(p.getStatus()) && p.getRunId() != null) github.cancel(p.getRunId());
+            if (p.getPrNumero() != null) github.closePr(p.getPrNumero());
+        } catch (IOException e) {
+            throw new BusinessException(HttpStatus.BAD_GATEWAY, e.getMessage());
+        }
+        p.status(Pedido.REJEITADO);
+        mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA, "Rejeitado: o PR foi fechado e nada foi para a produção."));
+        encerrarHml(p);
+        return detalhe(p);
+    }
+
+    /** Produção com problema depois de aprovar: reverte o merge na main e volta as imagens anteriores. */
+    @Transactional
+    public Detalhe voltar(UUID id) {
+        requireConfigured();
+        Pedido p = pedido(id);
+        if (!Pedido.APROVADO.equals(p.getStatus()) || p.getMergeSha() == null) throw new BusinessException("Só dá para voltar um pedido aprovado.");
+        try {
+            String anterior = github.lastDeployedBefore(p.getMergeSha());
+            if (anterior == null) throw new BusinessException("Não achei uma versão anterior publicada para voltar.");
+            github.dispatch(WF_VOLTAR, Map.of("merge_sha", p.getMergeSha(), "tag", "sha-" + anterior.substring(0, 7)));
+            mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
+                    "Voltando: a produção volta para " + abrev(anterior) + " e o merge " + abrev(p.getMergeSha())
+                            + " é revertido na main. Acompanhe em Actions → voltar."));
+        } catch (IOException e) {
+            throw new BusinessException(HttpStatus.BAD_GATEWAY, e.getMessage());
+        }
+        return detalhe(p);
+    }
+
+    /** Link de entrada na homologação (60 s, uso único). */
+    public String entrarHml(String email) {
+        if (!hmlEntrada()) throw new BusinessException("Homologação não configurada (HML_URL/HML_SSO_PRIVATE_KEY).");
+        String ticket = HmlTicket.sign(props.hmlSsoPrivateKey(), email, clock);
+        return props.hmlUrl().replaceAll("/+$", "") + "/api/auth/hml?t=" + URLEncoder.encode(ticket, StandardCharsets.UTF_8);
+    }
+
+    // ---------- rodadas ----------
+
+    static String runTitle(Pedido p, int rodada) {
+        return "evolucao " + p.getId() + " #" + rodada;
+    }
+
+    private void despachar(Pedido p) {
+        int rodada = p.getRodada() + 1;
+        Map<String, String> inputs = new LinkedHashMap<>();
+        inputs.put("pedido", p.getId().toString());
+        inputs.put("rodada", String.valueOf(rodada));
+        inputs.put("branch", p.getBranch());
+        inputs.put("titulo", p.getTitulo());
+        inputs.put("instrucoes", EvolucaoTexto.instrucoes(p.getTitulo(), rodada, mensagens.findByPedidoIdOrderByIdAsc(p.getId())));
+        try {
+            p.despachado(github.dispatch(WF_CODIGO, inputs));
+        } catch (IOException e) {
+            throw new BusinessException(HttpStatus.BAD_GATEWAY, e.getMessage());
+        }
+    }
+
+    /** Se a rodada terminou: guarda a resposta do agente, abre o PR e define o novo status. Erros do GitHub só adiam. */
+    private void atualizar(Pedido p) {
+        if (!Pedido.TRABALHANDO.equals(p.getStatus()) || !props.configured()) return;
+        try {
+            GitHubEvolucao.Run run = p.getRunId() != null ? github.run(p.getRunId())
+                    : github.findRun(WF_CODIGO, runTitle(p, p.getRodada()));
+            if (run == null) {
+                if (p.getDespachadoEm() != null && p.getDespachadoEm().isBefore(OffsetDateTime.now(clock).minusMinutes(10))) {
+                    p.status(Pedido.FALHOU);
+                    mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
+                            "O workflow não começou em 10 minutos. Veja se o agente-codigo.yml está na main e se o segredo do Claude existe."));
+                }
+                return;
+            }
+            if (p.getRunUrl() == null || !Objects.equals(p.getRunId(), run.id())) p.run(run.id(), run.url());
+            if (!run.completed()) return;
+
+            String resposta = github.artifactText(run.id(), "resposta", "resposta.md");
+            String bloqueio = github.artifactText(run.id(), "bloqueio", "bloqueio.txt");
+            String aplicado = github.artifactText(run.id(), "aplicado", "sha.txt");
+            aplicado = aplicado == null ? null : aplicado.strip();
+            if (aplicado != null && !SHA.matcher(aplicado).matches()) aplicado = null;
+
+            if (notBlank(resposta)) mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.AGENTE, corta(resposta.strip())));
+            if (notBlank(bloqueio)) {
+                mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
+                        "Nada foi salvo: a mudança tocava o core.\n" + corta(bloqueio.strip())));
+            }
+            if (aplicado != null && p.getPrNumero() == null) {
+                GitHubEvolucao.Pr pr = github.findOpenPr(p.getBranch());
+                if (pr == null) {
+                    pr = github.openPr(p.getBranch(), "[agente] " + p.getTitulo(),
+                            "Pedido feito pelo painel do Geomis (evolução de código, REGRAS.md 18).\n\n"
+                                    + "Aprovação e merge só pelo painel, depois de testar na homologação.");
+                }
+                p.pr(pr.number(), pr.url());
+            }
+
+            if (run.success()) {
+                if (aplicado != null) p.testado(aplicado);
+                if (p.getTestadoSha() != null) {
+                    p.status(Pedido.PRONTO);
+                    mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
+                            "Rodada " + p.getRodada() + " ok: testes passaram e a homologação está com esta versão. "
+                                    + "Teste por \"Entrar na homologação\" e aprove ou peça ajustes."));
+                } else {
+                    p.status(Pedido.RESPONDIDO);
+                }
+            } else {
+                if (aplicado != null) p.testado(null); // código novo na branch que não passou nos testes
+                List<String> jobs = github.failedJobs(run.id());
+                p.status(Pedido.FALHOU);
+                mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
+                        "Rodada " + p.getRodada() + " " + ("cancelled".equals(run.conclusion()) ? "cancelada" : "falhou")
+                                + (jobs.isEmpty() ? "" : " em: " + String.join(", ", jobs)) + ". Detalhes: " + run.url()
+                                + "\nMande uma mensagem para o agente corrigir."));
+            }
+        } catch (IOException | RuntimeException e) {
+            log.warn("Evolução {}: não consegui ler o resultado no GitHub: {}", p.getId(), e.getMessage());
+        }
+    }
+
+    private void encerrarHml(Pedido p) {
+        try {
+            github.deleteBranch(p.getBranch());
+            github.dispatch(WF_HML, Map.of("acao", "desligar", "ref", "main"));
+        } catch (IOException | RuntimeException e) {
+            log.warn("Evolução {}: não consegui apagar a branch ou desligar a homologação: {}", p.getId(), e.getMessage());
+        }
+    }
+
+    // ---------- util ----------
+
+    private Detalhe detalhe(Pedido p) {
+        return new Detalhe(PedidoDto.of(p), mensagens.findByPedidoIdOrderByIdAsc(p.getId()).stream()
+                .map(m -> new MensagemDto(m.getId(), m.getAutor(), m.getTexto(), m.getCriadoEm())).toList());
+    }
+
+    private Pedido pedido(UUID id) {
+        return pedidos.findById(id).orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Pedido não encontrado."));
+    }
+
+    private void requireConfigured() {
+        if (!props.configured()) throw new BusinessException("Evolução de código não configurada (EVOLUCAO_GITHUB_TOKEN e GITHUB_REPO).");
+    }
+
+    private static String texto(String t) {
+        String s = t == null ? "" : t.strip();
+        if (s.isEmpty()) throw new BusinessException("Escreva o que o agente deve fazer.");
+        if (s.length() > EvolucaoTexto.MAX_MENSAGEM) throw new BusinessException("Mensagem longa demais (até 20 mil caracteres).");
+        return s;
+    }
+
+    private static String corta(String s) {
+        return s.length() > EvolucaoTexto.MAX_MENSAGEM ? s.substring(0, EvolucaoTexto.MAX_MENSAGEM) + "\n…(cortado)" : s;
+    }
+
+    private static String abrev(String sha) { return sha == null ? "?" : sha.substring(0, Math.min(7, sha.length())); }
+    private static boolean notBlank(String s) { return s != null && !s.isBlank(); }
+}

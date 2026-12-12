@@ -1,0 +1,65 @@
+package com.geomis.evolucao;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.Map;
+import java.util.UUID;
+
+/** Evolução do código (REGRAS.md 18). Só pelo painel: sessão do admin + X-Service-Token do BFF. */
+@RestController
+@RequestMapping("/api/evolucao")
+public class EvolucaoController {
+    public record NovoPedido(@NotBlank @Size(max = 120) String titulo, @NotBlank @Size(max = 20_000) String texto) {}
+    public record NovaMensagem(@NotBlank @Size(max = 20_000) String texto) {}
+
+    private final EvolucaoService service;
+
+    public EvolucaoController(EvolucaoService service) {
+        this.service = service;
+    }
+
+    @GetMapping
+    public EvolucaoService.Estado estado() {
+        return service.estado();
+    }
+
+    @PostMapping
+    public EvolucaoService.Detalhe criar(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody NovoPedido req) {
+        return service.criar(jwt.getSubject(), req.titulo(), req.texto());
+    }
+
+    @GetMapping("/{id}")
+    public EvolucaoService.Detalhe abrir(@PathVariable UUID id) {
+        return service.abrir(id);
+    }
+
+    @PostMapping("/{id}/mensagens")
+    public EvolucaoService.Detalhe mensagem(@PathVariable UUID id, @Valid @RequestBody NovaMensagem req) {
+        return service.mensagem(id, req.texto());
+    }
+
+    @PostMapping("/{id}/aprovar")
+    public EvolucaoService.Detalhe aprovar(@PathVariable UUID id) {
+        return service.aprovar(id);
+    }
+
+    @PostMapping("/{id}/rejeitar")
+    public EvolucaoService.Detalhe rejeitar(@PathVariable UUID id) {
+        return service.rejeitar(id);
+    }
+
+    @PostMapping("/{id}/voltar")
+    public EvolucaoService.Detalhe voltar(@PathVariable UUID id) {
+        return service.voltar(id);
+    }
+
+    @PostMapping("/hml/entrar")
+    public Map<String, String> entrarHml(@AuthenticationPrincipal Jwt jwt) {
+        return Map.of("url", service.entrarHml(jwt.getSubject()));
+    }
+}

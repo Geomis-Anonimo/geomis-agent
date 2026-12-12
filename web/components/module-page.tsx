@@ -15,7 +15,7 @@ export function ModulePage({ id }: { id: ModuleId }) {
   return (
     <div className="flex h-full">
       <div className="thin-scroll min-w-0 flex-1 overflow-y-auto p-4 md:p-6">
-        <div className={id === "tarefas" || id === "docs" || id === "sites" ? "h-full" : "mx-auto max-w-5xl"}>
+        <div className={id === "tarefas" || id === "docs" || id === "sites" || id === "evolucoes" ? "h-full" : "mx-auto max-w-5xl"}>
           <PaneIdProvider id={`page-${id}`}><View /></PaneIdProvider>
         </div>
       </div>

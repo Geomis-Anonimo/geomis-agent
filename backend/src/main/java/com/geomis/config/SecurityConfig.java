@@ -27,7 +27,7 @@ import java.security.NoSuchAlgorithmException;
  * Duas camadas em toda rota de API:
  *  1. X-Service-Token (só o BFF tem) — ServiceTokenFilter
  *  2. JWT do usuário com sessão ativa (jti não revogado)
- * /auth/request-code e /auth/verify-code pedem só a camada 1 (é o próprio login).
+ * /auth/request-code, /auth/verify-code e /auth/hml-sso (só na homologação) pedem só a camada 1 (é o próprio login).
  * O webhook da Evolution usa o segredo dele; /internal/tools/execute usa o X-Agent-Token.
  */
 @Configuration
@@ -58,7 +58,7 @@ public class SecurityConfig {
             .addFilterBefore(new ServiceTokenFilter(props.serviceToken()), BearerTokenAuthenticationFilter.class)
             .addFilterBefore(new AgentTokenFilter(props.agentToken()), BearerTokenAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/auth/request-code", "/auth/verify-code").permitAll()
+                .requestMatchers("/auth/request-code", "/auth/verify-code", "/auth/hml-sso").permitAll()
                 .requestMatchers("/webhook/evolution/**").permitAll()
                 // servir sites: só X-Service-Token (visitante não tem JWT); acesso por site é checado no SiteService
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/sites-serve/resolve", "/sites-serve/password",
