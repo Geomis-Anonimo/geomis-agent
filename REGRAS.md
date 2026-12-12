@@ -584,7 +584,7 @@ testa numa homologação e aprova; o resto (branch, PR, testes, merge, deploy) a
 ### 18.1 Regras
 1. **Só o admin, pelo painel** (`/api/evolucao`, sessão + BFF). Não existe skill do agente nem comando de WhatsApp para isso.
 2. **Nunca commit do agente na `main`.** Cada pedido vira uma branch `agente/<assunto>-<6 hex>` e um Pull Request.
-3. **Testes + homologação**: cada rodada roda o `ci.yml` no commit novo e sobe esse commit em `hml.geomistechnologies.tech`.
+3. **Testes + homologação**: cada rodada roda o `ci.yml` no commit novo e sobe esse commit em `geomis-agent-hml.geomistechnologies.tech`.
 4. **Aprovar** (painel) faz o squash merge; o deploy segue o fluxo normal da `main`. **Rejeitar** fecha o PR.
    Nos dois casos a branch é apagada e a homologação desliga. Problema em produção: **Voltar versão** (18.5).
 5. **O agente não mexe no core** (18.3).
@@ -636,7 +636,7 @@ Como isso é garantido (repositório privado no plano gratuito: **não há prote
   privada (`HML_SSO_PRIVATE_KEY`); a homologação só a pública (`HML_SSO_PUBLIC_KEY`) e confere em `/auth/hml-sso`.
   Mesmo lendo a chave da homologação, um PR não forja entrada em lugar nenhum. Sem a chave pública, a rota responde 404.
 - Deploy por uma **chave SSH separada**, forçada a `~/deploy-geomis-hml.sh` (só mexe no `geomis-hml`).
-- `hml`, `homolog`, `homologacao`, `staging` e `preview` são nomes reservados dos Sites.
+- `geomis-agent-hml`, `hml`, `homolog`, `homologacao`, `staging` e `preview` são nomes reservados dos Sites.
 
 ### 18.5 Voltar versão (`voltar.yml`)
 - Para um pedido aprovado: a produção volta já para as imagens do último commit publicado antes do merge
@@ -649,7 +649,7 @@ Como isso é garantido (repositório privado no plano gratuito: **não há prote
   e Actions com escrita), `HML_URL` e `HML_SSO_PRIVATE_KEY`.
 - Homologação (`app-env` do `geomis-hml`): segredos próprios + `HML_SSO_PUBLIC_KEY` + `ALLOWED_EMAILS`; o Secret `ghcr`.
 - VPS: `~/deploy-geomis-hml.sh` e a chave no `authorized_keys` com `command=`.
-- Cloudflare Tunnel: rota `hml.geomistechnologies.tech` → `http://web.geomis-hml.svc.cluster.local:3000`,
+- Cloudflare Tunnel: rota `geomis-agent-hml.geomistechnologies.tech` → `http://web.geomis-hml.svc.cluster.local:3000`,
   **antes** da rota curinga.
 
 ### 18.7 Fases

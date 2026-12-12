@@ -14,7 +14,7 @@ public record EvolucaoProperties(
         String githubToken,
         /** dono/repo. */
         String repo,
-        /** Endereço da homologação, ex.: https://hml.geomistechnologies.tech */
+        /** Endereço da homologação, ex.: https://geomis-agent-hml.geomistechnologies.tech */
         String hmlUrl,
         /** Ed25519 PKCS#8 em Base64 (só produção). */
         String hmlSsoPrivateKey,

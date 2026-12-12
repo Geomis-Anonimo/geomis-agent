@@ -26,7 +26,7 @@ patches:
       - { op: replace, path: /metadata/name, value: geomis-hml }
   - target: { kind: ConfigMap, name: geomis-config }
     patch: |
-      - { op: replace, path: /data/PANEL_ORIGIN, value: "https://hml.geomistechnologies.tech" }
+      - { op: replace, path: /data/PANEL_ORIGIN, value: "https://geomis-agent-hml.geomistechnologies.tech" }
       - { op: replace, path: /data/SITES_DOMAIN, value: "" }
       - { op: replace, path: /data/EVOLUTION_INSTANCE, value: "hml" }
   # Fora da homologação
