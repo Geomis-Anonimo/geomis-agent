@@ -38,6 +38,7 @@ public class OutboundService {
     private final EvolutionClient evolution;
     private final Clock clock;
 
+    @org.springframework.beans.factory.annotation.Autowired // dois construtores: o Spring precisa saber qual usar
     public OutboundService(WriteTargetRepository targets, ScheduledMessageRepository scheduled,
                            AgentMessenger messenger, EvolutionClient evolution) {
         this(targets, scheduled, messenger, evolution, Clock.system(ZONE));
