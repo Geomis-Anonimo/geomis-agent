@@ -502,6 +502,12 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 
 ### 15.1 Documentos
 - Árvore estilo VS Code guardada no Postgres (entra no backup). Importação de pasta pelo navegador.
+- Abrir um documento (árvore, busca, link de tarefa ou `/docs?path=`) mostra uma **janela de leitura** no centro da tela
+  (portal no body, então a Mesa não a limita), com Editar, **PDF** e **Expandir** (quase a tela toda; fica salvo no navegador).
+  Esc ou clique fora fecha; edição não salva pede confirmação. Fechada a janela, o documento continua no contexto do chat
+  (faixa acima da árvore; × tira).
+- **PDF**: impressão do navegador só com o documento (fundo branco e texto escuro em qualquer tema, várias páginas);
+  escolha "Salvar como PDF". O agente escreve em `.md`; o PDF é a forma de levar o documento para fora.
 - Só arquivos de texto (`.md`, `.txt`, `.json`, `.yaml`…), até 1 MB cada, até 5.000 arquivos.
 - Caminhos validados: sem `..`, sem caracteres de controle, até 12 níveis.
 - Skills: listar, ler, buscar, salvar (liberadas) e apagar (perguntar antes).

@@ -81,3 +81,32 @@ body {
 
 /* Barra fina nos painéis */
 .thin-scroll { scrollbar-width: thin; scrollbar-color: var(--color-line) transparent; }
+
+/* "PDF" do documento (DocReader): imprime só a janela de leitura, por várias páginas,
+   em fundo branco e texto escuro em qualquer tema */
+@media print {
+  :root,
+  :root[data-theme="dark"],
+  :root:not([data-theme="light"]) {
+    --color-ground: #ffffff !important;
+    --color-panel: #ffffff !important;
+    --color-raised: #f4f6f8 !important;
+    --color-line: #d0d7de !important;
+    --color-ink: #111111 !important;
+    --color-muted: #444444 !important;
+    --color-faint: #666666 !important;
+    --color-accent: #0b5c88 !important;
+    --color-accent-soft: #eef4f8 !important;
+    color-scheme: light;
+  }
+  @page { margin: 16mm 14mm; }
+  html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
+  body > :not(.print-root) { display: none !important; }
+  .print-root { position: static !important; display: block !important; padding: 0 !important; background: none !important; }
+  .print-root * { overflow: visible !important; height: auto !important; max-height: none !important; box-shadow: none !important; }
+  .print-root > * { border: 0 !important; border-radius: 0 !important; max-width: none !important; }
+  .print-root .no-print { display: none !important; }
+  .print-area { max-width: none !important; padding: 0 !important; }
+  .print-area pre, .print-area table, .print-area blockquote { break-inside: avoid; }
+  .print-area h1, .print-area h2, .print-area h3 { break-after: avoid; }
+}
