@@ -21,3 +21,32 @@ patches:
       apiVersion: networking.k8s.io/v1
       kind: Ingress
       metadata: { name: geomis }
+  # A VPS já tem um Postgres 18 compartilhado (namespace "postgres"). O "postgres" daqui vira só um apelido
+  # para ele: backend, Evolution e backup continuam usando o host "postgres". Os bancos e usuários
+  # geomis e evolution (cada um dono só do seu banco) foram criados uma vez à mão, com as senhas
+  # POSTGRES_PASSWORD e EVOLUTION_DB_PASSWORD do .env. Sai o Postgres próprio do base.
+  - target: { kind: Service, name: postgres }
+    patch: |
+      - { op: remove, path: /spec/clusterIP }
+      - { op: remove, path: /spec/selector }
+      - { op: add, path: /spec/type, value: ExternalName }
+      - { op: add, path: /spec/externalName, value: postgres.postgres.svc.cluster.local }
+  - patch: |
+      $patch: delete
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata: { name: postgres }
+  - patch: |
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata: { name: postgres }
+  - patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: ConfigMap
+      metadata: { name: postgres-init }
+  # pg_dump precisa ser da mesma versão (ou mais nova) que o servidor
+  - target: { kind: CronJob, name: geomis-backup }
+    patch: |
+      - { op: replace, path: /spec/jobTemplate/spec/template/spec/initContainers/0/image, value: "postgres:18-alpine" }
