@@ -1,5 +1,6 @@
 package com.geomis.tarefas;
 
+import org.hibernate.annotations.TenantId;
 import jakarta.persistence.*;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -10,6 +11,11 @@ import java.util.List;
 @Entity
 @Table(name = "tarefa")
 public class Tarefa {
+    /** Dono (e-mail). O Hibernate preenche ao gravar e filtra toda consulta por ele (REGRAS.md 19). */
+    @TenantId
+    @Column(nullable = false, updatable = false)
+    private String owner;
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) private Long id;
     @Column(name = "squad_id", nullable = false) private Long squadId;
     @Column(name = "projeto_id") private Long projetoId;
@@ -68,4 +74,6 @@ public class Tarefa {
     public OffsetDateTime getCriadaEm() { return criadaEm; }
     public OffsetDateTime getAtualizadaEm() { return atualizadaEm; }
     public OffsetDateTime getConcluidaEm() { return concluidaEm; }
+
+    public String getOwner() { return owner; }
 }

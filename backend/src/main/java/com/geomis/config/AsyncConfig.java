@@ -1,5 +1,6 @@
 package com.geomis.config;
 
+import com.geomis.usuarios.Atual;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -17,6 +18,7 @@ public class AsyncConfig {
         ex.setMaxPoolSize(4);
         ex.setQueueCapacity(500);
         ex.setThreadNamePrefix("webhook-");
+        ex.setTaskDecorator(Atual::propagar); // a tarefa roda como quem a criou (REGRAS.md 19)
         ex.initialize();
         return ex;
     }
@@ -29,6 +31,7 @@ public class AsyncConfig {
         ex.setMaxPoolSize(2);
         ex.setQueueCapacity(50);
         ex.setThreadNamePrefix("mail-");
+        ex.setTaskDecorator(Atual::propagar); // a tarefa roda como quem a criou (REGRAS.md 19)
         ex.initialize();
         return ex;
     }
@@ -41,6 +44,7 @@ public class AsyncConfig {
         ex.setMaxPoolSize(1);
         ex.setQueueCapacity(100);
         ex.setThreadNamePrefix("agent-");
+        ex.setTaskDecorator(Atual::propagar); // a tarefa roda como quem a criou (REGRAS.md 19)
         ex.initialize();
         return ex;
     }

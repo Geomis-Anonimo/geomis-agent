@@ -66,8 +66,15 @@ public class MonitorRuleService {
         return r;
     }
 
+    /**
+     * Avisos recentes com a regra já carregada. Sem join fetch de propósito: o filtro por dono do Hibernate
+     * (@TenantId) gera "owner" ambíguo quando junta duas tabelas com dono; a regra vem num select próprio.
+     */
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
     public List<MonitorAlert> recentAlerts(int limit) {
-        return alerts.findAllByOrderByCreatedAtDesc(PageRequest.of(0, Math.min(Math.max(limit, 1), 200)));
+        List<MonitorAlert> list = alerts.findAllByOrderByCreatedAtDesc(PageRequest.of(0, Math.min(Math.max(limit, 1), 200)));
+        list.forEach(a -> org.hibernate.Hibernate.initialize(a.getRule()));
+        return list;
     }
 
     private EvolutionClient.Group resolveGroup(String nameQuery) {

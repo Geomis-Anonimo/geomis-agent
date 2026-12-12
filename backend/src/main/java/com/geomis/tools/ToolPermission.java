@@ -1,5 +1,6 @@
 package com.geomis.tools;
 
+import org.hibernate.annotations.TenantId;
 import jakarta.persistence.*;
 
 import java.time.OffsetDateTime;
@@ -7,8 +8,16 @@ import java.time.OffsetDateTime;
 @Entity
 @Table(name = "tool_permission")
 public class ToolPermission {
+    /** Dono (e-mail). O Hibernate preenche ao gravar e filtra toda consulta por ele (REGRAS.md 19). */
+    @TenantId
+    @Column(nullable = false, updatable = false)
+    private String owner;
+
     @Id
-    @Column(name = "tool_key")
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "tool_key", nullable = false, updatable = false)
     private String toolKey;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -61,4 +70,6 @@ public class ToolPermission {
         this.permission = permission;
         this.updatedAt = OffsetDateTime.now();
     }
+
+    public String getOwner() { return owner; }
 }

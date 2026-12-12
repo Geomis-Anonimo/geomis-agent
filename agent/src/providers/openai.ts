@@ -4,7 +4,14 @@ import { executeTool, toolsConfigured } from "../tools.js";
 import { looksLikeLimit, type ChatRequest, type ChatResult } from "../types.js";
 
 const apiKey = process.env.OPENAI_API_KEY;
-const client = apiKey ? new OpenAI({ apiKey, timeout: 120_000, maxRetries: 1 }) : null;
+/** Cliente com a chave do servidor (mensagens do admin, ou de quem o admin emprestou a chave). */
+const serverClient = apiKey ? new OpenAI({ apiKey, timeout: 120_000, maxRetries: 1 }) : null;
+
+/** Chave desta mensagem: a do usuário (apikey) ou a do servidor (owner / server-apikey). REGRAS.md 19.3. */
+function clientFor(req: ChatRequest): OpenAI | null {
+  if (req.auth === "apikey") return req.apiKey ? new OpenAI({ apiKey: req.apiKey, timeout: 120_000, maxRetries: 1 }) : null;
+  return serverClient;
+}
 const DEFAULT_MODEL = process.env.OPENAI_MODEL || "";
 /** Rodadas de ferramenta por mensagem (o backend também limita em 25 chamadas). */
 const MAX_TOOL_ROUNDS = 8;
@@ -19,9 +26,14 @@ type InputItem = OpenAI.Responses.ResponseInputItem;
  */
 export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
   const model = req.model || DEFAULT_MODEL;
+  const client = clientFor(req);
   if (!client || !model) {
     return {
-      reply: "OpenAI não configurada (defina OPENAI_API_KEY e OPENAI_MODEL).",
+      reply: req.auth === "owner"
+        ? "OpenAI não configurada (defina OPENAI_API_KEY e OPENAI_MODEL)."
+        : !client
+          ? "O servidor não tem chave da OpenAI para emprestar. Cadastre a sua em Configurações → Chaves de IA."
+          : "Escolha um modelo da OpenAI (ex.: /definir-modelo openai:gpt-4o-mini).",
       provider: "openai",
       model,
       error: true,

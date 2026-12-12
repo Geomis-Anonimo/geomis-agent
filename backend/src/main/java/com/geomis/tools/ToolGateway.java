@@ -1,6 +1,8 @@
 package com.geomis.tools;
 
 import com.geomis.common.BusinessException;
+import com.geomis.segredos.CofreDeSegredos;
+import com.geomis.usuarios.Atual;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -10,6 +12,8 @@ import java.util.Map;
 /**
  * Único caminho pelo qual o modelo executa algo: confere a execução (runId), a lista oferecida,
  * a permissão do dono, registra e, se for "Perguntar antes", cria a aprovação.
+ * Tudo roda como quem mandou a mensagem (run.actor): numa conversa compartilhada, a ferramenta age no
+ * espaço de quem pediu, com as permissões dele (REGRAS.md 19).
  */
 @Service
 public class ToolGateway {
@@ -21,8 +25,11 @@ public class ToolGateway {
     private final ToolCatalog catalog;
     private final McpServerService mcp;
     private final ApprovalService approvals;
+    private final CofreDeSegredos cofre;
 
-    public ToolGateway(RunRegistry runs, ToolCatalog catalog, McpServerService mcp, ApprovalService approvals) {
+    public ToolGateway(RunRegistry runs, ToolCatalog catalog, McpServerService mcp, ApprovalService approvals,
+                       CofreDeSegredos cofre) {
+        this.cofre = cofre;
         this.runs = runs;
         this.catalog = catalog;
         this.mcp = mcp;
@@ -32,6 +39,10 @@ public class ToolGateway {
     public Outcome execute(String runId, String toolKey, Map<String, Object> args) {
         RunRegistry.Run run = runs.find(runId).orElse(null);
         if (run == null) return new Outcome("Execução expirada ou inválida.", "error", true);
+        return Atual.como(run.actor(), () -> executeAs(run, toolKey, args));
+    }
+
+    private Outcome executeAs(RunRegistry.Run run, String toolKey, Map<String, Object> args) {
         if (!run.toolKeys().contains(toolKey)) {
             return new Outcome("Ferramenta não disponível nesta conversa.", "blocked", true);
         }
@@ -56,12 +67,16 @@ public class ToolGateway {
 
         Outcome out = run(perm, args, run.conversationId());
         catalog.record(run.conversationId(), toolKey, argsJson, out.text(), out.status(), run.provider(), run.model());
-        return new Outcome(ToolResults.data(toolKey, out.text()), out.status(), out.isError());
+        // O resultado volta para o provedor: passa pelo gateway de segredos (REGRAS.md 21)
+        String paraOModelo = cofre.abrir(run.conversationId()).ocultar(out.text());
+        return new Outcome(ToolResults.data(toolKey, paraOModelo), out.status(), out.isError());
     }
 
     /** Executa de fato (usado também quando o dono aprova). Devolve o texto cru. */
     Outcome run(ToolPermission perm, Map<String, Object> args, String conversationId) {
-        Map<String, Object> a = args == null ? Map.of() : args;
+        // <secret_N> vira o valor só nas skills que guardam no espaço do usuário; MCP e envios para fora recebem
+        // o marcador literal (REGRAS.md 21)
+        Map<String, Object> a = args == null ? Map.of() : cofre.argumentos(conversationId, perm.getToolKey(), args);
         try {
             if (perm.isInternal()) {
                 InternalSkill skill = catalog.skill(perm.getToolKey())

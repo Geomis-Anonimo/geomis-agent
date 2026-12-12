@@ -1,5 +1,6 @@
 package com.geomis.whatsapp;
 
+import org.hibernate.annotations.TenantId;
 import jakarta.persistence.*;
 
 import java.time.OffsetDateTime;
@@ -8,6 +9,11 @@ import java.time.OffsetDateTime;
 @Entity
 @Table(name = "agent_write_target")
 public class WriteTarget {
+    /** Dono (e-mail). O Hibernate preenche ao gravar e filtra toda consulta por ele (REGRAS.md 19). */
+    @TenantId
+    @Column(nullable = false, updatable = false)
+    private String owner;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -37,4 +43,6 @@ public class WriteTarget {
     public String getChatName() { return chatName; }
     public boolean isGroup() { return group; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
+
+    public String getOwner() { return owner; }
 }

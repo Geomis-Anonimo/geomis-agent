@@ -1,5 +1,6 @@
 package com.geomis.monitor;
 
+import org.hibernate.annotations.TenantId;
 import jakarta.persistence.*;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -10,6 +11,11 @@ import java.util.List;
 @Entity
 @Table(name = "monitor_rule")
 public class MonitorRule {
+    /** Dono (e-mail). O Hibernate preenche ao gravar e filtra toda consulta por ele (REGRAS.md 19). */
+    @TenantId
+    @Column(nullable = false, updatable = false)
+    private String owner;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -62,4 +68,6 @@ public class MonitorRule {
     public boolean isNotifyMention() { return notifyMention; }
     public boolean isActive() { return active; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
+
+    public String getOwner() { return owner; }
 }

@@ -1,11 +1,17 @@
 package com.geomis.tarefas;
 
+import org.hibernate.annotations.TenantId;
 import jakarta.persistence.*;
 
 /** Empresa = pasta da raiz de Documentos. Só existe pela sincronização com os documentos. */
 @Entity
 @Table(name = "empresa")
 public class Empresa {
+    /** Dono (e-mail). O Hibernate preenche ao gravar e filtra toda consulta por ele (REGRAS.md 19). */
+    @TenantId
+    @Column(nullable = false, updatable = false)
+    private String owner;
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) private Long id;
     @Column(nullable = false, unique = true) private String slug;
     @Column(nullable = false) private String nome;
@@ -36,4 +42,6 @@ public class Empresa {
     public String getNome() { return nome; }
     public String getPasta() { return pasta; }
     public boolean isArquivado() { return arquivado; }
+
+    public String getOwner() { return owner; }
 }

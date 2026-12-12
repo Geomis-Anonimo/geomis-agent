@@ -56,6 +56,25 @@ public final class CredentialCipher {
         }
     }
 
+    /**
+     * HMAC-SHA256 (hex) para achar um valor sem decifrar (cofre de segredos, REGRAS.md 21).
+     * Usa uma chave derivada, não a de criptografia: cada chave com um uso só.
+     */
+    public String mac(String contexto, String valor) {
+        try {
+            javax.crypto.Mac derivar = javax.crypto.Mac.getInstance("HmacSHA256");
+            derivar.init(new SecretKeySpec(key.getEncoded(), "HmacSHA256"));
+            byte[] chaveMac = derivar.doFinal("geomis:mac:v1".getBytes(StandardCharsets.UTF_8));
+            javax.crypto.Mac m = javax.crypto.Mac.getInstance("HmacSHA256");
+            m.init(new SecretKeySpec(chaveMac, "HmacSHA256"));
+            m.update(contexto.getBytes(StandardCharsets.UTF_8));
+            m.update((byte) 0);
+            return HexFormat.of().formatHex(m.doFinal(valor.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            throw new IllegalStateException("Falha no HMAC", e);
+        }
+    }
+
     public static String hint(String secret) {
         if (secret == null || secret.length() < 8) return "••••";
         return secret.substring(secret.length() - 4);

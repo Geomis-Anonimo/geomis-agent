@@ -4,13 +4,14 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 
 public interface ConversationMessageRepository extends JpaRepository<ConversationMessage, Long> {
 
-    /** Mais recentes primeiro; quem chama inverte para ordem cronológica. */
-    List<ConversationMessage> findByConversationIdAndCreatedAtAfterOrderByCreatedAtDesc(
-            String conversationId, OffsetDateTime since, Pageable page);
+    /** Mais recentes primeiro; quem chama inverte para ordem cronológica. Sem os comentários (o agente não lê). */
+    List<ConversationMessage> findByConversationIdAndCreatedAtAfterAndRoleInOrderByCreatedAtDesc(
+            String conversationId, OffsetDateTime since, Collection<String> roles, Pageable page);
 
     List<ConversationMessage> findByConversationIdOrderByCreatedAtDesc(String conversationId, Pageable page);
 

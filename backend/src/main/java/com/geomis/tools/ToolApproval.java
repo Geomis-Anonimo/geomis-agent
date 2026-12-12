@@ -1,5 +1,6 @@
 package com.geomis.tools;
 
+import org.hibernate.annotations.TenantId;
 import jakarta.persistence.*;
 
 import java.time.OffsetDateTime;
@@ -7,6 +8,11 @@ import java.time.OffsetDateTime;
 @Entity
 @Table(name = "tool_approval")
 public class ToolApproval {
+    /** Dono (e-mail). O Hibernate preenche ao gravar e filtra toda consulta por ele (REGRAS.md 19). */
+    @TenantId
+    @Column(nullable = false, updatable = false)
+    private String owner;
+
     public static final String PENDING = "pending";
 
     @Id
@@ -63,4 +69,6 @@ public class ToolApproval {
         this.resultSummary = ToolPolicy.summarize(result, 1000);
         this.decidedAt = OffsetDateTime.now();
     }
+
+    public String getOwner() { return owner; }
 }

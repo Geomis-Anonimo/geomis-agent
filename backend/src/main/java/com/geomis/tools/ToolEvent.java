@@ -1,5 +1,6 @@
 package com.geomis.tools;
 
+import org.hibernate.annotations.TenantId;
 import jakarta.persistence.*;
 
 import java.time.OffsetDateTime;
@@ -7,6 +8,11 @@ import java.time.OffsetDateTime;
 @Entity
 @Table(name = "tool_event")
 public class ToolEvent {
+    /** Dono (e-mail). O Hibernate preenche ao gravar e filtra toda consulta por ele (REGRAS.md 19). */
+    @TenantId
+    @Column(nullable = false, updatable = false)
+    private String owner;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -54,4 +60,6 @@ public class ToolEvent {
     public String getProvider() { return provider; }
     public String getModel() { return model; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
+
+    public String getOwner() { return owner; }
 }

@@ -3,8 +3,10 @@ package com.geomis.notify;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
+import java.util.Optional;
 
-public interface NotificationRuleRepository extends JpaRepository<NotificationRule, NotificationRule.Key> {
+/** Regras de notificação de cada usuário (filtradas pelo dono, @TenantId). */
+public interface NotificationRuleRepository extends JpaRepository<NotificationRule, Long> {
     List<NotificationRule> findAllByOrderByEventAscChannelAsc();
-    List<NotificationRule> findByEventAndEnabledTrue(String event);
+    Optional<NotificationRule> findByEventAndChannel(String event, String channel);
 }

@@ -1,5 +1,6 @@
 package com.geomis.whatsapp;
 
+import com.geomis.usuarios.Atual;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -12,7 +13,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.*;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Grupos do WhatsApp conectado, lidos do banco do Geomis (tabela whatsapp_group).
@@ -30,10 +30,13 @@ public class GroupDirectory {
     private final EvolutionClient evolution;
     private final TransactionTemplate tx;
     private final Executor executor;
-    private final AtomicBoolean syncing = new AtomicBoolean(false);
+    /** Usuários com sincronização em andamento (uma por vez, por usuário). */
+    private final Set<String> syncing = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Instancias instancias;
 
     public GroupDirectory(WhatsAppGroupRepository repo, EvolutionClient evolution, TransactionTemplate tx,
-                          @Qualifier("webhookExecutor") Executor executor) {
+                          @Qualifier("webhookExecutor") Executor executor, Instancias instancias) {
+        this.instancias = instancias;
         this.repo = repo;
         this.evolution = evolution;
         this.tx = tx;
@@ -48,7 +51,7 @@ public class GroupDirectory {
     }
 
     public Optional<EvolutionClient.Group> find(String jid) {
-        return jid == null ? Optional.empty() : repo.findById(jid).map(WhatsAppGroup::toGroup);
+        return jid == null ? Optional.empty() : repo.findByJid(jid).map(WhatsAppGroup::toGroup);
     }
 
     /**
@@ -102,7 +105,8 @@ public class GroupDirectory {
      * Uma sincronização por vez. Devolve false se não deu (WhatsApp desconectado, Evolution fora do ar).
      */
     public boolean syncAll() {
-        if (!syncing.compareAndSet(false, true)) return false;
+        String owner = Atual.email();
+        if (!syncing.add(owner)) return false;
         try {
             List<EvolutionClient.Group> groups = evolution.fetchGroups();
             tx.executeWithoutResult(s -> {
@@ -117,14 +121,14 @@ public class GroupDirectory {
             log.warn("Sincronização de grupos não feita: {}", e.getClass().getSimpleName());
             return false;
         } finally {
-            syncing.set(false);
+            syncing.remove(owner);
         }
     }
 
     private void save(List<EvolutionClient.Group> groups) {
         tx.executeWithoutResult(s -> {
             for (EvolutionClient.Group g : groups) {
-                WhatsAppGroup row = repo.findById(g.jid()).orElseGet(() -> new WhatsAppGroup(g.jid()));
+                WhatsAppGroup row = repo.findByJid(g.jid()).orElseGet(() -> new WhatsAppGroup(g.jid()));
                 row.update(g.name(), g.size());
                 repo.save(row);
             }
@@ -134,21 +138,24 @@ public class GroupDirectory {
     /** Ao subir: garante os eventos de grupo no webhook da instância e sincroniza. Não trava a subida. */
     @EventListener(ApplicationReadyEvent.class)
     public void onStartup() {
-        background(() -> {
+        // cada instância (a principal e a de cada usuário) roda como o dono dela
+        Atual.sistema(instancias::todas).forEach((owner, instance) -> Atual.como(owner, () -> background(() -> {
             try {
-                String state = evolution.connectionState();
+                String state = evolution.connectionState(instance);
                 if ("not_created".equals(state) || "unavailable".equals(state)) return;
-                evolution.configureWebhook();
+                evolution.configureWebhook(instance);
                 if ("open".equals(state)) syncAll();
             } catch (Exception e) {
                 log.warn("Preparação dos grupos na subida não feita: {}", e.getClass().getSimpleName());
             }
-        });
+        })));
     }
 
     /** Conferência diária, para o caso de algum evento ter se perdido. */
     @Scheduled(cron = "0 40 4 * * *", zone = "America/Sao_Paulo")
     public void daily() {
-        if ("open".equals(evolution.connectionState())) syncAll();
+        Atual.sistema(instancias::todas).forEach((owner, instance) -> Atual.como(owner, () -> {
+            if ("open".equals(evolution.connectionState(instance))) syncAll();
+        }));
     }
 }

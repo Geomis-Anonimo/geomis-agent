@@ -6,6 +6,7 @@ import { applyTheme, getTheme, type Theme } from "@/lib/theme";
 import { currentSubscription, deviceLabel, disablePush, enablePush, pushSupported } from "@/lib/push";
 import { useShareContext } from "@/lib/workspace";
 import { Badge, Button, Card, Field, Notice, Toggle, ViewHeader, inputCls, useAction } from "@/components/ui";
+import { ChavesIA, MeuNome } from "./conta";
 
 const EVENTS: { id: NotifyRule["event"]; label: string; desc: string }[] = [
   { id: "LEMBRETE", label: "Lembretes", desc: "Na hora do aviso de cada lembrete" },
@@ -49,6 +50,9 @@ export function ConfigView() {
     <div className="@container space-y-4">
       <ViewHeader title="Configurações" />
       <Notice msg={msg} onClose={() => setMsg(null)} />
+
+      <MeuNome />
+      <ChavesIA onChange={() => load().catch(() => {})} />
 
       <Card title="Modelo do agente">
         <div className="grid gap-3 @xl:grid-cols-[1fr_auto] sm:items-end">

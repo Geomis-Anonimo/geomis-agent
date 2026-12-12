@@ -15,12 +15,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Execuções em andamento. O runId vai para o agente junto com a lista de ferramentas;
  * o agente só consegue chamar ferramentas daquela lista, durante aquela execução,
  * até um limite de chamadas (corta laços infinitos do modelo).
+ * actor = e-mail de quem mandou a mensagem: as ferramentas agem no espaço dele (REGRAS.md 19).
  */
 public class RunRegistry {
     public static final int MAX_CALLS_PER_RUN = 25;
     public static final Duration TTL = Duration.ofMinutes(15);
 
-    public record Run(String id, String conversationId, String channel, String provider, String model,
+    public record Run(String id, String actor, String conversationId, String channel, String provider, String model,
                       Set<String> toolKeys, Instant expiresAt, AtomicInteger calls) {}
 
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -31,11 +32,11 @@ public class RunRegistry {
         this.clock = clock;
     }
 
-    public Run open(String conversationId, String channel, String provider, String model, Set<String> toolKeys) {
+    public Run open(String actor, String conversationId, String channel, String provider, String model, Set<String> toolKeys) {
         purge();
         byte[] b = new byte[24];
         RANDOM.nextBytes(b);
-        Run run = new Run(HexFormat.of().formatHex(b), conversationId, channel, provider, model,
+        Run run = new Run(HexFormat.of().formatHex(b), actor, conversationId, channel, provider, model,
                 Set.copyOf(toolKeys), clock.instant().plus(TTL), new AtomicInteger());
         runs.put(run.id(), run);
         return run;

@@ -22,7 +22,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
-export type Status = { state: string; agentGroupJid: string | null; agentGroupName: string | null; agentGroupShared: boolean };
+export type Status = { state: string; agentGroupJid: string | null; agentGroupName: string | null; agentGroupShared: boolean; available: boolean };
 export type Group = { jid: string; name: string };
 export type Rule = {
   id: number;
@@ -55,8 +55,18 @@ export const STATE_LABEL: Record<string, string> = {
 // ---------- agente ----------
 export type ModelOption = { alias: string; provider: string; model: string | null; label: string };
 export type CurrentModel = { alias: string; provider: string; model: string | null; fallback: string | null };
-export type Conversation = { id: string; title: string | null; model: string; createdAt: string; lastMessageAt: string | null };
-export type ChatMessage ={ id: number; role: "user" | "assistant"; content: string; provider: string | null; model: string | null; createdAt: string };
+/** visibility: PRIVADO, COMPARTILHADO (com quem o dono escolheu) ou PUBLICO (todos do app). REGRAS.md 19.4. */
+export type Visibility = "PRIVADO" | "COMPARTILHADO" | "PUBLICO";
+export type Conversation = {
+  id: string; title: string | null; model: string; createdAt: string; lastMessageAt: string | null;
+  visibility: Visibility; mine: boolean; ownerName: string | null;
+};
+/** role "comment": /apenas-comentario (fica na conversa, o agente não lê). author = e-mail de quem escreveu. */
+export type ChatMessage = {
+  id: number; role: "user" | "assistant" | "comment"; content: string; provider: string | null; model: string | null; createdAt: string;
+  author?: string | null; authorName?: string | null; mine?: boolean;
+};
+export type Pessoa = { email: string; nome: string; admin: boolean };
 export type Session = { id: string; userAgent: string | null; createdAt: string; expiresAt: string; current: boolean };
 
 // ---------- MCP e ferramentas ----------

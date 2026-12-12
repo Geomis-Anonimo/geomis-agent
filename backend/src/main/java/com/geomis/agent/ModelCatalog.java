@@ -16,6 +16,8 @@ public final class ModelCatalog {
     public record Choice(String alias, String provider, String model, String label) {}
 
     private static final Pattern MODEL_ID = Pattern.compile("^[a-z0-9][a-z0-9.\\-]{1,62}$");
+    /** Ids do OpenRouter e afins têm barra (openai/gpt-4o-mini). */
+    private static final Pattern COMPAT_MODEL_ID = Pattern.compile("^[a-z0-9][a-z0-9._:/\\-]{1,62}$");
 
     private static final Map<String, Choice> ALIASES = new LinkedHashMap<>();
     static {
@@ -25,6 +27,8 @@ public final class ModelCatalog {
         add("haiku", "claude", "claude-haiku-5-5", "Claude Haiku 5.5 (rápido e econômico)");
         // model null = o agente usa OPENAI_MODEL do .env
         add("gpt", "openai", null, "OpenAI (modelo definido em OPENAI_MODEL)");
+        // model null = o modelo cadastrado junto com a chave (Configurações → Chaves de IA)
+        add("compat", "compat", null, "Provedor compatível (OpenRouter e afins; modelo da sua chave)");
     }
 
     private static void add(String alias, String provider, String model, String label) {
@@ -50,6 +54,9 @@ public final class ModelCatalog {
             if ((provider.equals("claude") || provider.equals("openai")) && MODEL_ID.matcher(model).matches()) {
                 return Optional.of(new Choice(v, provider, model, provider + " · " + model));
             }
+            if (provider.equals("compat") && COMPAT_MODEL_ID.matcher(model).matches()) {
+                return Optional.of(new Choice(v, provider, model, "compatível · " + model));
+            }
         }
         return Optional.empty();
     }
@@ -57,7 +64,7 @@ public final class ModelCatalog {
     public static String helpText() {
         StringBuilder sb = new StringBuilder();
         ALIASES.values().forEach(c -> sb.append("\n• ").append(c.alias()).append(" — ").append(c.label()));
-        sb.append("\n\nOu um id exato: /definir-modelo claude:<id> ou openai:<id>");
+        sb.append("\n\nOu um id exato: /definir-modelo claude:<id> ou openai:<id> (provedor compatível: compat:<id>)");
         return sb.toString();
     }
 }

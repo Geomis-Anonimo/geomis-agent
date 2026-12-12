@@ -1,5 +1,6 @@
 package com.geomis.lembretes;
 
+import com.geomis.usuarios.Atual;
 import com.geomis.common.BusinessException;
 import com.geomis.notify.NotificationService;
 import com.geomis.tools.MiniJson;
@@ -122,7 +123,8 @@ public class LembreteService {
         ZonedDateTime agora = agora();
         for (Lembrete l : repo.findByAtivoTrueAndProximoDisparoLessThanEqual(agora.plus(JANELA).toOffsetDateTime())) {
             try {
-                processar(l.getId(), agora);
+                // roda como o dono: o aviso vai para os canais dele (Discord, WhatsApp, push)
+                Atual.como(l.getOwner(), () -> processar(l.getId(), agora));
             } catch (Exception e) {
                 log.warn("Lembrete #{} falhou: {}", l.getId(), e.getClass().getSimpleName());
             }

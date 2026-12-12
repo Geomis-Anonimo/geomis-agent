@@ -3,7 +3,23 @@ import type { Channel, ChatRequest } from "./types.js";
 /** Fuso do dono. O container roda em UTC; a hora certa vai no prompt de cada mensagem. */
 const TIMEZONE = process.env.OWNER_TIMEZONE || "America/Sao_Paulo";
 
-const IDENTITY = `Você é o Geomis, agente pessoal do dono. Responda sempre em português do Brasil.`;
+/**
+ * Cada usuário do Geomis tem o próprio espaço (REGRAS.md 19). Neste prompt, "o dono" é sempre quem mandou a
+ * mensagem atual: as ferramentas agem nos documentos, tarefas, lembretes e WhatsApp dele.
+ */
+function identity(req: Pick<ChatRequest, "userName" | "shared">): string {
+  const nome = req.userName.replace(/[`"]/g, "").slice(0, 120) || "o dono";
+  const base =
+    `Você é o Geomis, agente pessoal de ${nome}. Responda sempre em português do Brasil.\n` +
+    `Neste prompt, "o dono" é ${nome}: quem mandou a mensagem atual e dono do espaço em que suas ferramentas agem.`;
+  if (!req.shared) return base;
+  return (
+    base +
+    `\nEsta conversa é compartilhada entre usuários do Geomis. Cada mensagem de usuário vem como "[Nome]: texto".\n` +
+    `Responda a quem falou por último (${nome}). As ferramentas agem só no espaço de ${nome}, com as permissões dessa pessoa;\n` +
+    `não diga que mexeu nos dados de outra pessoa da conversa. Pedidos de outra pessoa ficam para quando ela mesma pedir.`
+  );
+}
 
 const CHANNEL_PROMPT: Record<Channel, string> = {
   whatsapp: `Canal: WhatsApp.
@@ -67,6 +83,15 @@ const TOOLS_PROMPT = `Ferramentas:
   uma linha e NÃO tente outra forma de fazer a mesma ação.
 - "Ferramenta bloqueada pelo dono" significa não: diga que está bloqueada e pare.
 - Antes de ações que apagam, publicam ou enviam algo, confirme o alvo exato com o dono se houver dúvida.`;
+
+/** Gateway de segredos do backend (REGRAS.md 21): o modelo nunca vê o valor, só o marcador. */
+const SECRETS_PROMPT = `Dados sensíveis: tokens, chaves, senhas e cartões chegam trocados por marcadores <secret_1>, <secret_2>...
+- O Geomis põe o valor de volta na sua resposta. Para citar ou usar um segredo, escreva o marcador exatamente
+  igual (ex.: <secret_2>), sem espaços, aspas ou formatação dentro dele.
+- Não tente adivinhar, reconstruir ou descrever o valor, e não diga que o dado "não foi enviado": ele está guardado.
+- Só algumas ferramentas do Geomis (lembretes, tarefas, documentos) recebem o valor verdadeiro. MCPs, envios de
+  WhatsApp e sites recebem o marcador literal; se precisar do valor lá, avise que o Geomis não manda segredos
+  para fora e que a pessoa deve colar o valor onde precisar.`;
 
 /** Regras da base de conhecimento (vindas do CLAUDE.md do projeto antigo, adaptadas às ferramentas do Geomis). */
 const KNOWLEDGE_PROMPT = `Documentos, board e lembretes (padrão do dono):
@@ -135,8 +160,10 @@ export function nowLine(date = new Date()): string {
 }
 
 /** Monta o prompt de sistema desta execução: identidade + canal + hora + comandos + ferramentas + estado. */
-export function systemPrompt(req: Pick<ChatRequest, "tools" | "workState" | "channel">): string {
-  const parts = [IDENTITY, CHANNEL_PROMPT[req.channel], nowLine(), COMMANDS_PROMPT];
+export function systemPrompt(
+  req: Pick<ChatRequest, "tools" | "workState" | "channel" | "userName" | "shared">,
+): string {
+  const parts = [identity(req), CHANNEL_PROMPT[req.channel], nowLine(), COMMANDS_PROMPT, SECRETS_PROMPT];
   if (req.tools.length > 0) parts.push(TOOLS_PROMPT, KNOWLEDGE_PROMPT);
   if (req.workState && req.workState.trim()) {
     parts.push(

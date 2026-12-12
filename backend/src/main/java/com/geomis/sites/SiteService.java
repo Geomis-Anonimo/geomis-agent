@@ -66,7 +66,13 @@ public class SiteService {
         String s = wrap(() -> SiteRules.slug(slug));
         if (sites.existsBySlug(s)) throw new BusinessException(HttpStatus.CONFLICT, "Já existe o site \"" + s + "\".");
         if (sites.count() >= 100) throw new BusinessException("Limite de 100 sites.");
-        Site site = sites.save(new Site(s, titulo(titulo, s)));
+        Site site;
+        try {
+            // o endereço é global (subdomínio): pode já ser de outro usuário, que este não enxerga
+            site = sites.saveAndFlush(new Site(s, titulo(titulo, s)));
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            throw new BusinessException(HttpStatus.CONFLICT, "O endereço \"" + s + "\" já está em uso.");
+        }
         files.save(new SiteFile(site.getId(), "index.html", starterHtml(site.getTitulo())));
         return site;
     }

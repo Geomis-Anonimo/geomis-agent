@@ -2,8 +2,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { timingSafeEqual } from "node:crypto";
 import { runClaude } from "./providers/claude.js";
 import { runOpenAI } from "./providers/openai.js";
+import { runCompat } from "./providers/compat.js";
 import { parseTools, toolsConfigured } from "./tools.js";
-import type { Channel, ChatRequest, HistoryMessage, Provider } from "./types.js";
+import type { Auth, Channel, ChatRequest, HistoryMessage, Provider } from "./types.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN ?? "";
@@ -19,8 +20,8 @@ if (INTERNAL_TOKEN.length < 32) {
   process.exit(1);
 }
 if (!process.env.ANTHROPIC_API_KEY && !process.env.CLAUDE_CODE_OAUTH_TOKEN && !process.env.OPENAI_API_KEY) {
-  console.error("Defina ao menos um provedor: ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN ou OPENAI_API_KEY.");
-  process.exit(1);
+  // Cada usuário pode trazer a própria chave (REGRAS.md 19.3): sem chave do servidor, só o admin fica sem IA
+  console.warn("Nenhum provedor do servidor (ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN ou OPENAI_API_KEY): só chaves dos usuários.");
 }
 if (!toolsConfigured()) {
   console.warn("AGENT_TOKEN ausente ou curto: o agente vai rodar SEM ferramentas do Geomis/MCP.");
@@ -63,6 +64,22 @@ const SESSION_ID = /^[A-Za-z0-9-]{8,128}$/;
 const MODEL = /^[a-z0-9][a-z0-9.\-]{1,62}$/;
 const RUN_ID = /^[a-f0-9]{48}$/;
 const MAX_WORK_STATE = 8_000;
+/** Ids do OpenRouter e afins têm barra e maiúsculas (openai/gpt-4o-mini, meta-llama/Llama-3...). */
+const COMPAT_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:\/\-]{0,119}$/;
+const API_KEY = /^[\x21-\x7e]{20,400}$/;
+const AUTHS: Auth[] = ["owner", "apikey", "server-apikey"];
+
+/** Só https, sem usuário/senha. O backend já conferiu que não aponta para a rede interna. */
+function parseBaseUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || raw.length > 300) return undefined;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" || u.username || u.password) return undefined;
+    return u.toString().replace(/\/+$/, "");
+  } catch {
+    return undefined;
+  }
+}
 
 /** Valida tudo que chega do backend: nada passa adiante sem formato conhecido. */
 function parseChatRequest(raw: unknown): ChatRequest {
@@ -70,9 +87,20 @@ function parseChatRequest(raw: unknown): ChatRequest {
   if (typeof body.text !== "string" || !body.text.trim()) throw new HttpError(400, "text obrigatório");
   if (body.text.length > MAX_TEXT_CHARS) throw new HttpError(400, "Mensagem longa demais");
 
-  const provider: Provider = body.provider === "openai" ? "openai" : "claude";
+  const provider: Provider = body.provider === "openai" ? "openai" : body.provider === "compat" ? "compat" : "claude";
   const channel: Channel = body.channel === "web" ? "web" : "whatsapp";
-  const model = typeof body.model === "string" && MODEL.test(body.model) ? body.model : undefined;
+  const modelRe = provider === "compat" ? COMPAT_MODEL : MODEL;
+  const model = typeof body.model === "string" && modelRe.test(body.model) ? body.model : undefined;
+  const auth = AUTHS.includes(body.auth as Auth) ? (body.auth as Auth) : undefined;
+  if (!auth) throw new HttpError(400, "auth inválido");
+  const apiKey = typeof body.apiKey === "string" && API_KEY.test(body.apiKey) ? body.apiKey : undefined;
+  if (auth === "apikey" && !apiKey) throw new HttpError(400, "apiKey inválida");
+  const baseUrl = provider === "compat" ? parseBaseUrl(body.baseUrl) : undefined;
+  if (provider === "compat" && (auth !== "apikey" || !baseUrl)) throw new HttpError(400, "compat exige apiKey e baseUrl");
+  const userName =
+    typeof body.userName === "string" && body.userName.trim()
+      ? body.userName.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 120)
+      : "o dono";
   const sessionId =
     typeof body.sessionId === "string" && SESSION_ID.test(body.sessionId) ? body.sessionId : undefined;
 
@@ -98,6 +126,11 @@ function parseChatRequest(raw: unknown): ChatRequest {
     runId,
     tools,
     workState,
+    auth,
+    apiKey: auth === "apikey" ? apiKey : undefined,
+    baseUrl,
+    userName,
+    shared: body.shared === true,
   };
 }
 
@@ -112,7 +145,8 @@ const server = createServer(async (req, res) => {
 
     if (req.method === "POST" && req.url === "/v1/chat") {
       const chat = parseChatRequest(await readJson(req));
-      const result = chat.provider === "openai" ? await runOpenAI(chat) : await runClaude(chat);
+      const result =
+        chat.provider === "openai" ? await runOpenAI(chat) : chat.provider === "compat" ? await runCompat(chat) : await runClaude(chat);
       return send(res, 200, result);
     }
 

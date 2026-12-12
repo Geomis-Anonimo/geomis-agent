@@ -6,10 +6,12 @@ import { EvolucoesView } from "@/views/evolucoes";
 import { LembretesView } from "@/views/lembretes";
 import { McpsView } from "@/views/mcps";
 import { SitesView } from "@/views/sites";
+import { SugestoesView } from "@/views/sugestoes";
 import { TarefasView } from "@/views/tarefas";
+import { UsuariosView } from "@/views/usuarios";
 import { WhatsAppView } from "@/views/whatsapp";
 
-/** Módulos do Geomis: aparecem na barra lateral e podem ser abertos como painéis na Mesa. */
+/** Módulos do Geomis: aparecem na barra lateral e podem ser abertos como painéis na Mesa. admin: só para o admin (REGRAS.md 19). */
 export const MODULES = {
   docs: { label: "Documentos", icon: "docs", href: "/docs", View: DocsView },
   lembretes: { label: "Lembretes", icon: "lembretes", href: "/lembretes", View: LembretesView },
@@ -17,9 +19,16 @@ export const MODULES = {
   sites: { label: "Sites", icon: "sites", href: "/sites", View: SitesView },
   whatsapp: { label: "WhatsApp", icon: "whatsapp", href: "/whatsapp", View: WhatsAppView },
   mcps: { label: "MCPs", icon: "mcps", href: "/mcps", View: McpsView },
-  evolucoes: { label: "Evoluções", icon: "codigo", href: "/evolucoes", View: EvolucoesView },
+  sugestoes: { label: "Sugestões", icon: "sugestoes", href: "/sugestoes", View: SugestoesView },
+  evolucoes: { label: "Evoluções", icon: "codigo", href: "/evolucoes", View: EvolucoesView, admin: true },
+  usuarios: { label: "Usuários", icon: "usuarios", href: "/usuarios", View: UsuariosView, admin: true },
   config: { label: "Configurações", icon: "config", href: "/configuracoes", View: ConfigView },
 } as const;
 
 export type ModuleId = keyof typeof MODULES;
 export const MODULE_IDS = Object.keys(MODULES) as ModuleId[];
+
+/** Módulos que esta pessoa vê (Evoluções e Usuários só para o admin). */
+export function visibleModules(admin: boolean): ModuleId[] {
+  return MODULE_IDS.filter((id) => admin || !("admin" in MODULES[id] && MODULES[id].admin));
+}

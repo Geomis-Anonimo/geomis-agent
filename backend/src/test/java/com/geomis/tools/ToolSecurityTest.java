@@ -85,7 +85,7 @@ class ToolSecurityTest {
     void runRegistryLimitaEExpira() {
         Instant t0 = Instant.parse("2026-12-11T12:00:00Z");
         var reg = new RunRegistry(Clock.fixed(t0, ZoneOffset.UTC));
-        var run = reg.open("web:x", "web", "claude", null, Set.of("geomis__listar_alertas"));
+        var run = reg.open("dono@x.com", "web:x", "web", "claude", null, Set.of("geomis__listar_alertas"));
         assertTrue(reg.find(run.id()).isPresent());
         assertTrue(reg.find("outro").isEmpty());
         for (int i = 0; i < RunRegistry.MAX_CALLS_PER_RUN; i++) assertTrue(RunRegistry.tryCall(run));

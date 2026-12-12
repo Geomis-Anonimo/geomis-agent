@@ -185,16 +185,28 @@ public class OutboundService {
 
     /** Envia o que venceu. A permissão é conferida de novo no AgentMessenger (pode ter sido tirada). */
     @Scheduled(fixedDelay = 30_000, initialDelay = 30_000)
-    @Transactional
     public void dispatchDue() {
-        for (ScheduledMessage m : scheduled.findByStatusAndSendAtLessThanEqualOrderBySendAtAsc(
+        // Sem transação aqui de propósito: a lista é de todos os usuários (sistema), mas cada envio roda
+        // como o dono do agendamento, com as permissões e o WhatsApp dele (REGRAS.md 19).
+        for (ScheduledMessage due : scheduled.findByStatusAndSendAtLessThanEqualOrderBySendAtAsc(
                 ScheduledMessage.PENDING, OffsetDateTime.now(clock))) {
-            if (messenger.send(m.getChatJid(), m.getText())) {
-                m.sent();
-            } else {
-                m.failed("Não enviada: conversa sem permissão de escrita ou WhatsApp indisponível.");
-                log.warn("Agendamento #{} não enviado", m.getId());
+            try {
+                com.geomis.usuarios.Atual.como(due.getOwner(), () -> dispatchOne(due.getId()));
+            } catch (Exception e) {
+                log.warn("Agendamento #{} falhou: {}", due.getId(), e.getClass().getSimpleName());
             }
         }
+    }
+
+    void dispatchOne(long id) {
+        ScheduledMessage m = scheduled.findById(id).orElse(null);
+        if (m == null || !m.isPending()) return;
+        if (messenger.send(m.getChatJid(), m.getText())) {
+            m.sent();
+        } else {
+            m.failed("Não enviada: conversa sem permissão de escrita ou WhatsApp indisponível.");
+            log.warn("Agendamento #{} não enviado", m.getId());
+        }
+        scheduled.save(m);
     }
 }

@@ -1,5 +1,6 @@
 package com.geomis.sites;
 
+import org.hibernate.annotations.TenantId;
 import jakarta.persistence.*;
 
 import java.time.OffsetDateTime;
@@ -7,6 +8,11 @@ import java.time.OffsetDateTime;
 @Entity
 @Table(name = "site")
 public class Site {
+    /** Dono (e-mail). O Hibernate preenche ao gravar e filtra toda consulta por ele (REGRAS.md 19). */
+    @TenantId
+    @Column(nullable = false, updatable = false)
+    private String owner;
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) private Long id;
     @Column(nullable = false, unique = true) private String slug;
     @Column(nullable = false) private String titulo;
@@ -51,4 +57,6 @@ public class Site {
     public OffsetDateTime getSincronizadoEm() { return sincronizadoEm; }
     public OffsetDateTime getCriadoEm() { return criadoEm; }
     public OffsetDateTime getAtualizadoEm() { return atualizadoEm; }
+
+    public String getOwner() { return owner; }
 }

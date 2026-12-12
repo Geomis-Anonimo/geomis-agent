@@ -1,6 +1,14 @@
-export type Provider = "claude" | "openai";
+export type Provider = "claude" | "openai" | "compat";
 
-/** Por onde o dono está falando: o painel web ou o grupo do agente no WhatsApp. */
+/**
+ * Com que chave esta mensagem roda (o backend decide, REGRAS.md 19.3):
+ * - owner: a configuração do servidor (assinatura ou chaves do .env). Só mensagens do admin.
+ * - apikey: a chave do próprio usuário (apiKey; no compat, também baseUrl).
+ * - server-apikey: as CHAVES DE API do servidor, emprestadas pelo admin. Nunca a assinatura (CLAUDE_CODE_OAUTH_TOKEN).
+ */
+export type Auth = "owner" | "apikey" | "server-apikey";
+
+/** Por onde o usuário está falando: o painel web ou o grupo do agente no WhatsApp. */
 export type Channel = "web" | "whatsapp";
 
 export interface HistoryMessage {
@@ -29,6 +37,14 @@ export interface ChatRequest {
   tools: ToolSpec[];
   /** Resumo do que já foi feito com ferramentas nesta conversa (registro do Geomis). */
   workState?: string;
+  auth: Auth;
+  apiKey?: string;
+  /** Só compat: endereço https da API compatível com OpenAI (OpenRouter e afins). */
+  baseUrl?: string;
+  /** Nome de quem mandou a mensagem (o dono deste espaço). */
+  userName: string;
+  /** Conversa compartilhada: cada mensagem de usuário vem como "[Nome]: texto". */
+  shared: boolean;
 }
 
 export interface ChatResult {
@@ -50,6 +66,6 @@ export function looksLikeLimit(message: string): boolean {
 /** Transforma o histórico em texto, para quem não recebe mensagens estruturadas (sessão nova do Claude). */
 export function historyAsTranscript(history: HistoryMessage[]): string {
   return history
-    .map((m) => `${m.role === "user" ? "Dono" : "Geomis"}: ${m.content}`)
+    .map((m) => `${m.role === "user" ? "Usuário" : "Geomis"}: ${m.content}`)
     .join("\n\n");
 }

@@ -1,6 +1,8 @@
 package com.geomis.config;
 
 import com.geomis.auth.LoginService;
+import com.geomis.usuarios.AtualFilter;
+import com.geomis.usuarios.UsuarioService;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
@@ -14,6 +16,9 @@ import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 
@@ -22,6 +27,7 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.List;
 
 /**
  * Duas camadas em toda rota de API:
@@ -51,12 +57,15 @@ public class SecurityConfig {
 
     @Bean
     @Order(2)
-    SecurityFilterChain securityFilterChain(HttpSecurity http, GeomisProperties props) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, GeomisProperties props, ObjectProvider<UsuarioService> usuarios)
+            throws Exception {
         http
             .csrf(csrf -> csrf.disable())
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .addFilterBefore(new ServiceTokenFilter(props.serviceToken()), BearerTokenAuthenticationFilter.class)
             .addFilterBefore(new AgentTokenFilter(props.agentToken()), BearerTokenAuthenticationFilter.class)
+            // depois do JWT: o usuário logado vira o dono dos dados da requisição (REGRAS.md 19)
+            .addFilterAfter(new AtualFilter(), BearerTokenAuthenticationFilter.class)
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/auth/request-code", "/auth/verify-code", "/auth/hml-sso").permitAll()
                 .requestMatchers("/webhook/evolution/**").permitAll()
@@ -65,10 +74,21 @@ public class SecurityConfig {
                         "/sites-serve/sso").permitAll()
                 // autenticado pelo AgentTokenFilter (X-Agent-Token); sem JWT de usuário
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/internal/tools/execute").permitAll()
+                // só o admin (ALLOWED_EMAILS): evolução do código, usuários e configurações do sistema
+                .requestMatchers("/api/evolucao/**", "/api/usuarios/**", "/api/sistema/**").hasRole("ADMIN")
                 .requestMatchers("/api/**").authenticated()
                 .anyRequest().denyAll())
-            .oauth2ResourceServer(o -> o.jwt(jwt -> {}));
+            .oauth2ResourceServer(o -> o.jwt(jwt -> jwt.jwtAuthenticationConverter(adminRole(usuarios))));
         return http.build();
+    }
+
+    /** ROLE_ADMIN para quem está em ALLOWED_EMAILS (relido a cada requisição). */
+    static JwtAuthenticationConverter adminRole(ObjectProvider<UsuarioService> usuarios) {
+        JwtAuthenticationConverter c = new JwtAuthenticationConverter();
+        c.setJwtGrantedAuthoritiesConverter(jwt -> usuarios.getObject().isAdmin(jwt.getSubject())
+                ? List.<GrantedAuthority>of(new SimpleGrantedAuthority("ROLE_ADMIN"), new SimpleGrantedAuthority("ROLE_USER"))
+                : List.<GrantedAuthority>of(new SimpleGrantedAuthority("ROLE_USER")));
+        return c;
     }
 
     @Bean

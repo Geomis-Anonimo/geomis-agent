@@ -12,6 +12,8 @@ const UUID = String.raw`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 const ALLOWED: Array<[Method, RegExp]> = [
   // sessão
   ["GET", /^me$/],
+  ["PUT", /^me\/nome$/],
+  ["GET", /^pessoas$/],
   ["GET", /^sessions$/],
   ["POST", /^sessions\/revoke-all$/],
   // agente
@@ -21,8 +23,12 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["POST", /^agent\/(chat|attachments)$/],
   ["GET", /^agent\/conversations(\/current)?$/],
   ["POST", /^agent\/conversations$/],
-  ["GET", new RegExp(`^agent/conversations/${UUID}(/messages|/model)?$`)],
-  ["PUT", new RegExp(`^agent/conversations/${UUID}/model$`)],
+  ["GET", new RegExp(`^agent/conversations/${UUID}(/messages|/model|/sharing)?$`)],
+  ["PUT", new RegExp(`^agent/conversations/${UUID}/(model|sharing)$`)],
+  // chaves de IA do usuário (REGRAS.md 19.3)
+  ["GET", /^agent\/credentials$/],
+  ["PUT", /^agent\/credentials\/(anthropic|openai|compat)$/],
+  ["DELETE", /^agent\/credentials\/(anthropic|openai|compat)$/],
   ["DELETE", new RegExp(`^agent/conversations/${UUID}$`)],
   // WhatsApp e monitoramentos
   ["GET", /^whatsapp\/status$/],
@@ -83,6 +89,17 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["POST", /^evolucao\/hml\/entrar$/],
   ["GET", new RegExp(`^evolucao/${UUID}$`)],
   ["POST", new RegExp(`^evolucao/${UUID}/(mensagens|aprovar|rejeitar|voltar)$`)],
+  // usuários e configurações do sistema (só admin: o backend exige ROLE_ADMIN, REGRAS.md 19)
+  ["GET", /^usuarios$/],
+  ["POST", /^usuarios$/],
+  ["PUT", new RegExp(`^usuarios/${ID}/(nome|ativo|chave-admin)$`)],
+  ["DELETE", new RegExp(`^usuarios/${ID}$`)],
+  // sugestões (todos; o backend filtra: usuário vê as próprias, admin vê todas e só apaga)
+  ["GET", /^sugestoes$/],
+  ["POST", /^sugestoes$/],
+  ["DELETE", new RegExp(`^sugestoes/${ID}$`)],
+  ["GET", /^sistema\/whatsapp$/],
+  ["PUT", /^sistema\/whatsapp$/],
   // notificações
   ["GET", /^notifications$/],
   ["PUT", /^notifications\/(rules|discord)$/],

@@ -1,5 +1,7 @@
 package com.geomis.tools;
 
+import com.geomis.usuarios.Atual;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.data.domain.PageRequest;
@@ -19,6 +21,7 @@ import java.util.stream.Collectors;
 /** Catálogo de ferramentas (skills internas + MCPs), permissões e registro de uso. */
 @Service
 public class ToolCatalog {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ToolCatalog.class);
     public static final String CHANNEL_WEB = "web";
     public static final String CHANNEL_WHATSAPP = "whatsapp";
 
@@ -30,8 +33,11 @@ public class ToolCatalog {
     private final ToolPermissionRepository permissions;
     private final ToolEventRepository events;
     private final Map<String, InternalSkill> skills;
+    private final TransactionTemplate tx;
 
-    public ToolCatalog(ToolPermissionRepository permissions, ToolEventRepository events, List<InternalSkill> skills) {
+    public ToolCatalog(ToolPermissionRepository permissions, ToolEventRepository events, List<InternalSkill> skills,
+                       TransactionTemplate tx) {
+        this.tx = tx;
         this.permissions = permissions;
         this.events = events;
         this.skills = skills.stream().collect(Collectors.toUnmodifiableMap(InternalSkill::key, Function.identity()));
@@ -41,12 +47,33 @@ public class ToolCatalog {
         return conversationId != null && conversationId.startsWith("web:") ? CHANNEL_WEB : CHANNEL_WHATSAPP;
     }
 
-    /** Garante uma linha de permissão para cada skill interna e remove as que deixaram de existir. */
+    /** Ao subir: atualiza as skills internas de cada usuário que já tem permissões (skill nova ou removida). */
     @EventListener(ApplicationReadyEvent.class)
-    @Transactional
     public void syncInternalSkills() {
+        for (String owner : Atual.sistema(permissions::owners)) {
+            try {
+                Atual.como(owner, () -> tx.executeWithoutResult(s -> ensureSkills()));
+            } catch (Exception e) {
+                log.warn("Skills internas de um usuário não sincronizadas: {}", e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    /**
+     * Garante, para o usuário atual, uma linha de permissão para cada skill interna e remove as que deixaram
+     * de existir. Usuário novo ganha as permissões padrão aqui, na primeira vez que abre ferramentas ou conversa.
+     */
+    void ensureSkills() {
         Map<String, ToolPermission> existing = permissions.findByServerIsNull().stream()
                 .collect(Collectors.toMap(ToolPermission::getToolKey, Function.identity()));
+        if (existing.keySet().equals(skills.keySet())) {
+            boolean same = skills.values().stream().allMatch(s -> {
+                ToolPermission p = existing.get(s.key());
+                return java.util.Objects.equals(p.getDescription(), ToolPolicy.summarize(s.description(), 1000))
+                        && java.util.Objects.equals(p.getInputSchema(), MiniJson.stringify(s.inputSchema()));
+            });
+            if (same) return;
+        }
         for (InternalSkill s : skills.values()) {
             ToolPermission p = existing.remove(s.key());
             if (p == null) {
@@ -63,8 +90,9 @@ public class ToolCatalog {
     }
 
     /** Ferramentas oferecidas ao modelo neste canal. As bloqueadas nem aparecem. */
-    @Transactional(readOnly = true)
+    @Transactional
     public List<ToolSpec> toolsFor(String channel) {
+        ensureSkills();
         List<ToolSpec> out = new ArrayList<>();
         for (ToolPermission p : permissions.findAllByOrderByToolKeyAsc()) {
             if (ToolPolicy.DENY.equals(p.getPermission())) continue;
@@ -83,21 +111,22 @@ public class ToolCatalog {
 
     @Transactional(readOnly = true)
     public Optional<ToolPermission> permission(String key) {
-        return permissions.findById(key).map(p -> {
+        return permissions.findByToolKey(key).map(p -> {
             if (p.getServer() != null) p.getServer().getSlug(); // carrega antes de sair da transação
             return p;
         });
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<ToolPermission> all() {
+        ensureSkills();
         return permissions.findAllByOrderByToolKeyAsc();
     }
 
     @Transactional
     public ToolPermission setPermission(String key, String permission) {
         if (!ToolPolicy.validPermission(permission)) throw new IllegalArgumentException("Permissão inválida");
-        ToolPermission p = permissions.findById(key)
+        ToolPermission p = permissions.findByToolKey(key)
                 .orElseThrow(() -> new com.geomis.common.BusinessException(
                         org.springframework.http.HttpStatus.NOT_FOUND, "Ferramenta não encontrada."));
         p.setPermission(permission);

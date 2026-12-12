@@ -30,6 +30,21 @@ backend/src/main/java/com/geomis/agent/AgentClient.java
 backend/src/main/java/com/geomis/sites/SiteRules.java
 backend/src/main/java/com/geomis/sites/SiteTokens.java
 
+# Multiusuário: isolamento por dono, chaves de IA, WhatsApp por usuário (REGRAS.md 19)
+backend/src/main/java/com/geomis/usuarios/**
+backend/src/main/java/com/geomis/agent/CredencialService.java
+backend/src/main/java/com/geomis/agent/ConversationService.java
+backend/src/main/java/com/geomis/whatsapp/Instancias.java
+backend/src/main/java/com/geomis/whatsapp/WhatsAppUsuarios.java
+backend/src/main/java/com/geomis/whatsapp/WebhookController.java
+web/views/usuarios.tsx
+web/app/(painel)/usuarios/**
+web/components/modules.tsx
+web/lib/me.tsx
+
+# Gateway de segredos: nada sensível sai para o provedor de IA (REGRAS.md 21)
+backend/src/main/java/com/geomis/segredos/**
+
 # Agente (IA)
 agent/src/server.ts
 agent/src/tools.ts

@@ -23,4 +23,8 @@ public interface DocNodeRepository extends JpaRepository<DocNode, Long> {
     List<DocNode> search(String q, Pageable page);
 
     long countByFolderFalse();
+
+    /** Rodando como sistema: os usuários que têm documentos. */
+    @Query("select distinct d.owner from DocNode d")
+    List<String> owners();
 }

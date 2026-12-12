@@ -18,7 +18,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** Cliente da Evolution API v2 (gateway do WhatsApp). */
+/**
+ * Cliente da Evolution API v2 (gateway do WhatsApp). Sem instância explícita, age na instância do
+ * usuário atual (cada usuário tem a sua: REGRAS.md 19.5).
+ */
 @Component
 public class EvolutionClient {
     private static final Logger log = LoggerFactory.getLogger(EvolutionClient.class);
@@ -29,9 +32,11 @@ public class EvolutionClient {
 
     private final RestClient http;
     private final GeomisProperties.Evolution cfg;
+    private final Instancias instancias;
 
-    public EvolutionClient(GeomisProperties props) {
+    public EvolutionClient(GeomisProperties props, Instancias instancias) {
         this.cfg = props.evolution();
+        this.instancias = instancias;
         SimpleClientHttpRequestFactory rf = new SimpleClientHttpRequestFactory();
         rf.setConnectTimeout(Duration.ofSeconds(5));
         rf.setReadTimeout(Duration.ofSeconds(30));
@@ -44,8 +49,12 @@ public class EvolutionClient {
 
     /** Estado da conexão: "open", "connecting", "close", "not_created" ou "unavailable". */
     public String connectionState() {
+        return instancias.doAtual().map(this::connectionState).orElse("not_created");
+    }
+
+    public String connectionState(String instance) {
         try {
-            Object res = http.get().uri("/instance/connectionState/{i}", cfg.instance())
+            Object res = http.get().uri("/instance/connectionState/{i}", instance)
                     .retrieve().body(Object.class);
             String state = Json.str(res, "instance", "state");
             return state == null ? "unknown" : state;
@@ -58,17 +67,17 @@ public class EvolutionClient {
     }
 
     /** Garante que a instância existe e que o webhook aponta para o backend. */
-    public void ensureInstance() {
-        if ("not_created".equals(connectionState())) {
+    void ensureInstance(String instance) {
+        if ("not_created".equals(connectionState(instance))) {
             http.post().uri("/instance/create")
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of(
-                            "instanceName", cfg.instance(),
+                            "instanceName", instance,
                             "integration", "WHATSAPP-BAILEYS",
                             "qrcode", true))
                     .retrieve().toBodilessEntity();
         }
-        configureWebhook();
+        configureWebhook(instance);
     }
 
     /** Eventos que o backend recebe: mensagens, conexão e mudanças de grupo (mantêm a tabela whatsapp_group). */
@@ -76,9 +85,9 @@ public class EvolutionClient {
             "MESSAGES_UPSERT", "CONNECTION_UPDATE", "GROUPS_UPSERT", "GROUPS_UPDATE", "GROUP_PARTICIPANTS_UPDATE");
 
     /** Aponta o webhook da instância para o backend, com os eventos acima. */
-    public void configureWebhook() {
+    public void configureWebhook(String instance) {
         String url = cfg.webhookBaseUrl() + "/webhook/evolution/" + cfg.webhookSecret();
-        http.post().uri("/webhook/set/{i}", cfg.instance())
+        http.post().uri("/webhook/set/{i}", instance)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("webhook", Map.of(
                         "enabled", true,
@@ -89,20 +98,42 @@ public class EvolutionClient {
                 .retrieve().toBodilessEntity();
     }
 
+    /** Conecta o WhatsApp do usuário atual (cria a instância dele se preciso) e devolve o QR Code. */
     public QrCode connect() {
-        ensureInstance();
-        Object res = http.get().uri("/instance/connect/{i}", cfg.instance())
+        String instance = instancias.garantirDoAtual();
+        ensureInstance(instance);
+        Object res = http.get().uri("/instance/connect/{i}", instance)
                 .retrieve().body(Object.class);
         if (res == null) throw new BusinessException(HttpStatus.BAD_GATEWAY, "Evolution não retornou QR Code");
         return new QrCode(Json.str(res, "base64"), Json.str(res, "pairingCode"));
     }
 
     public void logout() {
+        instancias.doAtual().ifPresent(this::logout);
+    }
+
+    public void logout(String instance) {
         try {
-            http.delete().uri("/instance/logout/{i}", cfg.instance()).retrieve().toBodilessEntity();
+            http.delete().uri("/instance/logout/{i}", instance).retrieve().toBodilessEntity();
         } catch (HttpClientErrorException e) {
             log.info("Logout ignorado: {}", e.getStatusCode());
         }
+    }
+
+    /** Apaga a instância na Evolution (usuário removido, ou WhatsApp para usuários desligado). Nunca a principal. */
+    public void deleteInstance(String instance) {
+        if (instance == null || instance.equals(cfg.instance())) return;
+        logout(instance);
+        try {
+            http.delete().uri("/instance/delete/{i}", instance).retrieve().toBodilessEntity();
+        } catch (HttpClientErrorException e) {
+            log.info("Remoção de instância ignorada: {}", e.getStatusCode());
+        }
+    }
+
+    /** Instância do usuário atual; erro se ele não conectou o WhatsApp. */
+    private String atual() {
+        return instancias.doAtual().orElseThrow(() -> new BusinessException("WhatsApp não conectado."));
     }
 
     /**
@@ -113,7 +144,7 @@ public class EvolutionClient {
         Object res;
         try {
             res = http.get()
-                    .uri(b -> b.path("/group/findGroupInfos/{i}").queryParam("groupJid", jid).build(cfg.instance()))
+                    .uri(b -> b.path("/group/findGroupInfos/{i}").queryParam("groupJid", jid).build(atual()))
                     .retrieve().body(Object.class);
         } catch (HttpClientErrorException.NotFound e) {
             return java.util.Optional.empty();
@@ -129,7 +160,7 @@ public class EvolutionClient {
     /** Todos os grupos. Lento com muitos grupos: use GroupDirectory (banco) para ler; isto é só para sincronizar. */
     public List<Group> fetchGroups() {
         Object res = http.get()
-                .uri(b -> b.path("/group/fetchAllGroups/{i}").queryParam("getParticipants", "false").build(cfg.instance()))
+                .uri(b -> b.path("/group/fetchAllGroups/{i}").queryParam("getParticipants", "false").build(atual()))
                 .retrieve().body(Object.class);
         List<Group> out = new ArrayList<>();
         if (res instanceof List<?> groups) {
@@ -146,7 +177,7 @@ public class EvolutionClient {
 
     /** Envia texto e devolve o ID da mensagem criada (para o anti-loop). */
     public String sendText(String jid, String text) {
-        Object res = http.post().uri("/message/sendText/{i}", cfg.instance())
+        Object res = http.post().uri("/message/sendText/{i}", atual())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("number", jid, "text", text))
                 .retrieve().body(Object.class);

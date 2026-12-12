@@ -88,6 +88,10 @@ class OutboundServiceTest {
     void agendadorEnviaOQueVenceuEMarcaFalhaSemPermissao() {
         ScheduledMessage ok = new ScheduledMessage(gac, "a", NOW.minusMinutes(1).toOffsetDateTime(), null);
         ScheduledMessage bloqueada = new ScheduledMessage(ana, "b", NOW.minusMinutes(1).toOffsetDateTime(), null);
+        set(ok, "id", 1L); set(ok, "owner", "dono@x.com");
+        set(bloqueada, "id", 2L); set(bloqueada, "owner", "dono@x.com");
+        when(scheduled.findById(1L)).thenReturn(java.util.Optional.of(ok));
+        when(scheduled.findById(2L)).thenReturn(java.util.Optional.of(bloqueada));
         when(scheduled.findByStatusAndSendAtLessThanEqualOrderBySendAtAsc(eq(ScheduledMessage.PENDING), any()))
                 .thenReturn(List.of(ok, bloqueada));
         when(messenger.send(gac.getChatJid(), "a")).thenReturn(true);
@@ -95,5 +99,15 @@ class OutboundServiceTest {
         service.dispatchDue();
         assertEquals(ScheduledMessage.SENT, ok.getStatus());
         assertEquals(ScheduledMessage.FAILED, bloqueada.getStatus());
+    }
+
+    static void set(Object o, String field, Object value) {
+        try {
+            var f = o.getClass().getDeclaredField(field);
+            f.setAccessible(true);
+            f.set(o, value);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

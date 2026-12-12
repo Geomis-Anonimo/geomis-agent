@@ -1,5 +1,6 @@
 package com.geomis.docs;
 
+import com.geomis.usuarios.Atual;
 import com.geomis.common.BusinessException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -56,7 +57,7 @@ public class DocService {
         if (n == null) {
             if (repo.countByFolderFalse() >= MAX_FILES) throw new BusinessException("Limite de " + MAX_FILES + " documentos.");
             ensureFolders(path);
-            events.publishEvent(new DocsChanged()); // arquivo novo (ex.: README de projeto)
+            events.publishEvent(new DocsChanged(Atual.email())); // arquivo novo (ex.: README de projeto)
             n = new DocNode(path, false);
         }
         n.setContent(c);
@@ -68,7 +69,7 @@ public class DocService {
         String path = path(rawPath);
         if (repo.existsByPath(path)) throw new BusinessException(HttpStatus.CONFLICT, "Já existe: " + path);
         ensureFolders(path + "/x");
-        events.publishEvent(new DocsChanged());
+        events.publishEvent(new DocsChanged(Atual.email()));
         return repo.findByPath(path).orElseThrow();
     }
 
@@ -78,7 +79,7 @@ public class DocService {
         List<DocNode> nodes = repo.subtree(path);
         if (nodes.isEmpty()) throw new BusinessException(HttpStatus.NOT_FOUND, "Não encontrado: " + path);
         repo.deleteAll(nodes);
-        events.publishEvent(new DocsChanged());
+        events.publishEvent(new DocsChanged(Atual.email()));
         return nodes.size();
     }
 
@@ -93,7 +94,7 @@ public class DocService {
         if (nodes.isEmpty()) throw new BusinessException(HttpStatus.NOT_FOUND, "Não encontrado: " + from);
         ensureFolders(to);
         for (DocNode n : nodes) n.setPath(to + n.getPath().substring(from.length()));
-        events.publishEvent(new DocsChanged());
+        events.publishEvent(new DocsChanged(Atual.email()));
     }
 
     public List<SearchHit> search(String q, int limit) {

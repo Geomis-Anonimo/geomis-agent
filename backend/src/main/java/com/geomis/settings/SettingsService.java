@@ -20,12 +20,12 @@ public class SettingsService {
     }
 
     public Optional<String> get(String key) {
-        return repo.findById(key).map(AppSetting::getValue).filter(v -> !v.isBlank());
+        return repo.findByKey(key).map(AppSetting::getValue).filter(v -> !v.isBlank());
     }
 
     @Transactional
     public void set(String key, String value) {
-        AppSetting s = repo.findById(key).orElseGet(() -> new AppSetting(key, value));
+        AppSetting s = repo.findByKey(key).orElseGet(() -> new AppSetting(key, value));
         s.setValue(value);
         repo.save(s);
     }

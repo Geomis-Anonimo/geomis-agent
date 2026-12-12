@@ -99,7 +99,11 @@ export function WhatsAppView() {
               {status ? STATE_LABEL[status.state] ?? status.state : "Carregando…"}
             </p>
           </div>
-          {connected ? (
+          {status && !status.available && !connected ? (
+            <p className="max-w-sm text-sm text-muted">
+              A conexão de WhatsApp para usuários está desligada pelo administrador. Use o agente pelo chat do painel.
+            </p>
+          ) : connected ? (
             <button
               disabled={busy}
               onClick={() => run(() => api("whatsapp/logout", { method: "POST" }), "WhatsApp desconectado.")}

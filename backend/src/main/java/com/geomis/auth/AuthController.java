@@ -75,9 +75,4 @@ public class AuthController {
                         s.getExpiresAt(), s.getJti().equals(jwt.getId())))
                 .toList();
     }
-
-    @GetMapping("/api/me")
-    public Map<String, String> me(@AuthenticationPrincipal Jwt jwt) {
-        return Map.of("email", jwt.getSubject());
-    }
 }

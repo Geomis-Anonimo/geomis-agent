@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type ChatMessage, type Conversation, type CurrentModel, type ModelOption } from "@/lib/api";
+import { Sharing, VIS_LABEL } from "./sharing";
 import { useWorkspace } from "@/lib/workspace";
 import { Markdown } from "@/lib/markdown";
 import { Icon } from "./icons";
@@ -40,6 +41,9 @@ function when(iso: string | null): string {
   return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", ...(d.getFullYear() !== now.getFullYear() ? { year: "2-digit" } : {}) });
 }
 
+/** /apenas-comentario <texto>: fica na conversa, em outra cor; o agente nunca lê (REGRAS.md 19.4). */
+const COMMENT_RE = /^\s*\/apenas-comentario(?=\s|$)([\s\S]*)$/i;
+
 type Attached = { id: string; name: string; chars: number; preview: string };
 const MAX_ATTACHMENTS = 5;
 const MAX_ATTACHMENT_BYTES = 7 * 1024 * 1024;
@@ -63,6 +67,8 @@ function toBase64(f: File): Promise<string> {
 export function Chat({ onClose }: { onClose?: () => void }) {
   const { all } = useWorkspace(); // o provider muda a cada atualização de painel: re-renderiza sozinho
   const [conversation, setConversation] = useState<string | null>(null);
+  const [conv, setConv] = useState<Conversation | null>(null);
+  const [showSharing, setShowSharing] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [text, setText] = useState("");
@@ -100,6 +106,8 @@ export function Chat({ onClose }: { onClose?: () => void }) {
       ]);
       if (wanted.current !== id) return;
       setConversation(conv.id);
+      setConv(conv);
+      setShowSharing(false);
       setMessages(msgs);
       setCurrent(model);
       setExcluded(new Set());
@@ -172,15 +180,21 @@ export function Chat({ onClose }: { onClose?: () => void }) {
     setText("");
     setAttachments([]);
     const shown = sent.length ? `${t}\n${sent.map((a) => `\n📎 ${a.name} · ${a.chars} caracteres`).join("")}` : t;
-    const optimistic: ChatMessage = { id: -Date.now(), role: "user", content: shown, provider: null, model: null, createdAt: new Date().toISOString() };
+    const comentario = COMMENT_RE.exec(t);
+    const optimistic: ChatMessage = comentario
+      ? { id: -Date.now(), role: "comment", content: comentario[1].trim(), provider: null, model: null, createdAt: new Date().toISOString(), mine: true }
+      : { id: -Date.now(), role: "user", content: shown, provider: null, model: null, createdAt: new Date().toISOString(), mine: true };
     setMessages((m) => [...m, optimistic]);
     try {
       const context = contexts.filter((c) => !excluded.has(c.title));
-      const res = await api<{ reply: string; conversation: string }>("agent/chat", {
+      const res = await api<{ reply: string | null; conversation: string; comment: boolean }>("agent/chat", {
         method: "POST",
         body: JSON.stringify({ text: t, context, conversation, attachments: sent.map((a) => a.id) }),
       });
-      setMessages((m) => [...m, { id: -Date.now() - 1, role: "assistant", content: res.reply, provider: null, model: null, createdAt: new Date().toISOString() }]);
+      if (!res.comment && res.reply != null) {
+        const reply = res.reply;
+        setMessages((m) => [...m, { id: -Date.now() - 1, role: "assistant", content: reply, provider: null, model: null, createdAt: new Date().toISOString() }]);
+      }
       setExcluded(new Set());
       api<CurrentModel>(`agent/conversations/${conversation}/model`).then(setCurrent).catch(() => {});
       if (showRecent) loadRecent();
@@ -245,8 +259,21 @@ export function Chat({ onClose }: { onClose?: () => void }) {
           {current && !models.some((m) => m.alias === current.alias) && <option value={current.alias}>{current.alias}</option>}
           {models.map((m) => <option key={m.alias} value={m.alias}>{m.label}</option>)}
         </select>
+        {conv && (conv.mine ? (
+          <button
+            onClick={() => { setShowSharing((s) => !s); setShowRecent(false); }}
+            className={`rounded-md px-1.5 py-1 text-xs hover:bg-raised hover:text-ink ${showSharing ? "bg-accent-soft text-accent" : "text-muted"}`}
+            title="Quem vê esta conversa" aria-expanded={showSharing}
+          >
+            {VIS_LABEL[conv.visibility]}
+          </button>
+        ) : (
+          <span className="max-w-24 truncate rounded-md px-1.5 py-1 text-xs text-faint" title={`Conversa de ${conv.ownerName ?? "outro usuário"} (${VIS_LABEL[conv.visibility].toLowerCase()})`}>
+            de {conv.ownerName ?? "outro usuário"}
+          </span>
+        ))}
         <button
-          onClick={() => setShowRecent((s) => !s)}
+          onClick={() => { setShowRecent((s) => !s); setShowSharing(false); }}
           className={`rounded-md p-1 hover:bg-raised hover:text-ink ${showRecent ? "bg-accent-soft text-accent" : "text-muted"}`}
           title="Recentes"
           aria-label="Conversas recentes"
@@ -263,6 +290,13 @@ export function Chat({ onClose }: { onClose?: () => void }) {
       </header>
 
       <div className="relative min-h-0 flex-1">
+        {showSharing && conv?.mine && (
+          <Sharing
+            conversation={conv.id}
+            onClose={() => setShowSharing(false)}
+            onSaved={(visibility) => setConv((c) => (c ? { ...c, visibility } : c))}
+          />
+        )}
         {showRecent && (
           <div className="thin-scroll absolute inset-0 z-10 overflow-y-auto bg-panel px-2 py-3" aria-label="Conversas recentes">
             <p className="px-2 pb-2 text-[10px] font-semibold uppercase tracking-wider text-faint">Recentes</p>
@@ -280,16 +314,20 @@ export function Chat({ onClose }: { onClose?: () => void }) {
                     }`}
                   >
                     <span className="min-w-0 flex-1 truncate">{c.title ?? "Sem título"}</span>
+                    {!c.mine && <span className="max-w-24 shrink-0 truncate text-[11px] text-accent" title={`Conversa de ${c.ownerName ?? "outro usuário"}`}>{c.ownerName ?? "outro"}</span>}
+                    {c.mine && c.visibility !== "PRIVADO" && <span className="shrink-0 text-[11px] text-faint">{VIS_LABEL[c.visibility].toLowerCase()}</span>}
                     <span className="shrink-0 text-[11px] text-faint">{when(c.lastMessageAt)}</span>
                   </button>
-                  <button
-                    onClick={() => remove(c)}
-                    className="rounded-md p-1.5 text-faint opacity-60 hover:bg-raised hover:text-danger group-hover:opacity-100"
-                    aria-label={`Apagar conversa ${c.title ?? ""}`}
-                    title="Apagar"
-                  >
-                    <Icon name="trash" className="h-3.5 w-3.5" />
-                  </button>
+                  {c.mine ? (
+                    <button
+                      onClick={() => remove(c)}
+                      className="rounded-md p-1.5 text-faint opacity-60 hover:bg-raised hover:text-danger group-hover:opacity-100"
+                      aria-label={`Apagar conversa ${c.title ?? ""}`}
+                      title="Apagar"
+                    >
+                      <Icon name="trash" className="h-3.5 w-3.5" />
+                    </button>
+                  ) : <span className="w-7" />}
                 </li>
               ))}
             </ul>
@@ -302,17 +340,35 @@ export function Chat({ onClose }: { onClose?: () => void }) {
               Pergunte ou peça algo. O que está aberto nos painéis vai junto como contexto.
             </div>
           )}
-          {messages.map((m) => (
-            <div key={m.id} className={m.role === "user" ? "flex justify-end" : "flex"}>
-              <div
-                className={`max-w-[88%] rounded-2xl px-3 py-2 text-sm ${
-                  m.role === "user" ? "whitespace-pre-wrap rounded-br-md bg-accent text-accent-ink" : "rounded-bl-md border border-line bg-raised"
-                }`}
-              >
-                {m.role === "user" ? m.content : <Markdown source={m.content} />}
+          {messages.map((m) => {
+            // Conversa compartilhada: a mensagem de outra pessoa fica à esquerda, com o nome; passar o mouse mostra autor e hora
+            const mine = m.role !== "assistant" && (m.mine ?? true);
+            const shared = conv ? conv.visibility !== "PRIVADO" || !conv.mine : false;
+            const author = m.role === "assistant" ? "Geomis" : mine ? "Você" : m.authorName ?? "Usuário removido";
+            const tip = `${author} · ${new Date(m.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}`;
+            const bubble =
+              m.role === "comment"
+                ? "whitespace-pre-wrap border border-dashed border-warn/60 bg-[color-mix(in_srgb,var(--color-warn)_12%,transparent)] text-ink italic"
+                : m.role === "assistant"
+                  ? "rounded-bl-md border border-line bg-raised"
+                  : mine
+                    ? "whitespace-pre-wrap rounded-br-md bg-accent text-accent-ink"
+                    : "whitespace-pre-wrap rounded-bl-md border border-accent/40 bg-accent-soft text-ink";
+            return (
+              <div key={m.id} className={mine ? "flex justify-end" : "flex"}>
+                <div className="max-w-[88%]">
+                  {(m.role === "comment" || (shared && m.role === "user" && !mine)) && (
+                    <p className={`mb-0.5 text-[10px] text-faint ${mine ? "text-right" : ""}`}>
+                      {m.role === "comment" ? `💬 comentário de ${author} · o agente não lê` : author}
+                    </p>
+                  )}
+                  <div title={tip} className={`rounded-2xl px-3 py-2 text-sm ${bubble}`}>
+                    {m.role === "assistant" ? <Markdown source={m.content} /> : m.content}
+                  </div>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
           {sending && (
             <div className="flex">
               <div className="rounded-2xl rounded-bl-md border border-line bg-raised px-3 py-2 text-sm text-muted">

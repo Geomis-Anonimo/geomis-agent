@@ -4,6 +4,7 @@ import com.geomis.common.BusinessException;
 import com.geomis.config.GeomisProperties;
 import com.geomis.evolucao.EvolucaoProperties;
 import com.geomis.evolucao.HmlTicket;
+import com.geomis.usuarios.UsuarioService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -18,7 +19,6 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -42,7 +42,8 @@ public class LoginService {
     private final LoginMailer mailer;
     private final JwtEncoder jwtEncoder;
     private final OtpCodes otp;
-    private final Set<String> allowed;
+    /** Admin (ALLOWED_EMAILS) ou usuário cadastrado e ativo (REGRAS.md 19). */
+    private final UsuarioService usuarios;
     /** Só na homologação (HML_SSO_PUBLIC_KEY): confere a entrada assinada pela produção. */
     private final HmlTicket.Verifier hml;
     private final Clock clock = Clock.systemUTC();
@@ -50,13 +51,14 @@ public class LoginService {
     private final LoginRateLimiter limiter = new LoginRateLimiter(5, Duration.ofMinutes(15), Clock.systemUTC());
 
     public LoginService(LoginCodeRepository codes, AuthSessionRepository sessions, LoginMailer mailer,
-                        JwtEncoder jwtEncoder, GeomisProperties props, EvolucaoProperties evolucao) {
+                        JwtEncoder jwtEncoder, GeomisProperties props, EvolucaoProperties evolucao,
+                        UsuarioService usuarios) {
         this.codes = codes;
         this.sessions = sessions;
         this.mailer = mailer;
         this.jwtEncoder = jwtEncoder;
         this.otp = new OtpCodes(props.otpSecret());
-        this.allowed = props.allowedEmailSet();
+        this.usuarios = usuarios;
         String pub = evolucao.hmlSsoPublicKey();
         this.hml = pub == null || pub.isBlank() ? null : new HmlTicket.Verifier(pub, clock);
     }
@@ -68,7 +70,7 @@ public class LoginService {
     @Transactional
     public void requestCode(String rawEmail) {
         String email = OtpCodes.normalizeEmail(rawEmail);
-        if (!allowed.contains(email)) {
+        if (!usuarios.podeEntrar(email)) {
             log.warn("Pedido de código para e-mail não autorizado");
             return;
         }
@@ -93,7 +95,7 @@ public class LoginService {
         }
         OffsetDateTime now = OffsetDateTime.now(clock);
 
-        Optional<LoginCode> latest = allowed.contains(email)
+        Optional<LoginCode> latest = usuarios.podeEntrar(email)
                 ? codes.findFirstByEmailOrderByCreatedAtDesc(email)
                 : Optional.empty();
 
@@ -114,7 +116,7 @@ public class LoginService {
     @Transactional
     public Session enterHml(String ticket, String userAgent) {
         if (hml == null) throw new BusinessException(HttpStatus.NOT_FOUND, "Não encontrado.");
-        String email = hml.verify(ticket).map(OtpCodes::normalizeEmail).filter(allowed::contains)
+        String email = hml.verify(ticket).map(OtpCodes::normalizeEmail).filter(usuarios::podeEntrar)
                 .orElseThrow(() -> new BusinessException(HttpStatus.UNAUTHORIZED, "Link de entrada inválido ou expirado."));
         return openSession(email, false, userAgent);
     }
@@ -155,7 +157,11 @@ public class LoginService {
 
     /** Usado na validação de todo JWT: sessão precisa existir e não estar revogada. */
     public boolean isSessionActive(String jti) {
-        return jti != null && sessions.findById(jti).map(s -> s.active(OffsetDateTime.now(clock))).orElse(false);
+        // Também confere o usuário: bloqueado ou removido (ou tirado de ALLOWED_EMAILS) perde o acesso na hora
+        return jti != null && sessions.findById(jti)
+                .filter(s -> s.active(OffsetDateTime.now(clock)))
+                .map(s -> usuarios.podeEntrar(s.getEmail()))
+                .orElse(false);
     }
 
     /** Limpeza diária dos códigos antigos. */

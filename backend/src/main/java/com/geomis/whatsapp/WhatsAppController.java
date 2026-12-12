@@ -1,5 +1,7 @@
 package com.geomis.whatsapp;
 
+import com.geomis.usuarios.Atual;
+import com.geomis.usuarios.UsuarioService;
 import com.geomis.monitor.MentionNumbers;
 import com.geomis.settings.SettingsService;
 import jakarta.validation.Valid;
@@ -16,7 +18,9 @@ import java.util.List;
 public class WhatsAppController {
 
     /** agentGroupShared: o grupo do agente tem outras pessoas (o agente não lê nem responde nele). */
-    public record StatusDto(String state, String agentGroupJid, String agentGroupName, boolean agentGroupShared) {}
+    /** available: o usuário pode conectar um número (admin, ou WhatsApp para usuários ligado). */
+    public record StatusDto(String state, String agentGroupJid, String agentGroupName, boolean agentGroupShared,
+                            boolean available) {}
     public record AgentGroupRequest(@NotBlank String jid, String name) {}
     public record MentionNumbersDto(@NotNull @Size(max = 20) List<@Size(max = 30) String> numbers) {}
 
@@ -24,9 +28,13 @@ public class WhatsAppController {
     private final SettingsService settings;
     private final SendPolicy policy;
     private final GroupDirectory groups;
+    private final Instancias instancias;
+    private final UsuarioService usuarios;
 
     public WhatsAppController(EvolutionClient evolution, SettingsService settings, SendPolicy policy,
-                              GroupDirectory groups) {
+                              GroupDirectory groups, Instancias instancias, UsuarioService usuarios) {
+        this.instancias = instancias;
+        this.usuarios = usuarios;
         this.policy = policy;
         this.groups = groups;
         this.evolution = evolution;
@@ -39,7 +47,8 @@ public class WhatsAppController {
                 evolution.connectionState(),
                 settings.agentGroupJid().orElse(null),
                 settings.agentGroupName().orElse(null),
-                policy.agentGroupIsShared());
+                policy.agentGroupIsShared(),
+                instancias.doAtual().isPresent() || usuarios.isAdmin(Atual.email()) || instancias.usuariosLigado());
     }
 
     /** Cria a instância se preciso, configura o webhook e devolve o QR Code. */

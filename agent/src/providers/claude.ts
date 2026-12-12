@@ -11,11 +11,33 @@ import { historyAsTranscript, looksLikeLimit, type ChatRequest, type ChatResult 
  */
 const BUILTIN_TOOLS = ["WebSearch", "WebFetch"];
 
+/** Segredos do servidor que o Claude Code de outro usuário não precisa ver. */
+const SERVER_SECRETS = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "INTERNAL_TOKEN", "AGENT_TOKEN"];
+
+/**
+ * Ambiente do Claude Code desta mensagem (REGRAS.md 19.3):
+ * - owner: herda o do servidor (assinatura ou ANTHROPIC_API_KEY), como sempre foi;
+ * - apikey: só a chave do usuário (a assinatura do admin nunca vai junto);
+ * - server-apikey: só a ANTHROPIC_API_KEY do servidor (nunca CLAUDE_CODE_OAUTH_TOKEN).
+ * Devolve uma string quando não dá para rodar.
+ */
+export function claudeEnv(req: Pick<ChatRequest, "auth" | "apiKey">): Record<string, string | undefined> | undefined | string {
+  if (req.auth === "owner") return undefined;
+  const key = req.auth === "apikey" ? req.apiKey : process.env.ANTHROPIC_API_KEY;
+  if (!key) return "O servidor não tem chave de API da Anthropic para emprestar. Cadastre a sua em Configurações → Chaves de IA.";
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const k of SERVER_SECRETS) delete env[k];
+  env.ANTHROPIC_API_KEY = key;
+  return env;
+}
+
 export async function runClaude(req: ChatRequest): Promise<ChatResult> {
+  const env = claudeEnv(req);
+  if (typeof env === "string") return { reply: env, provider: "claude", model: req.model, error: true };
   // Sem sessão para retomar (conversa nova, ou veio de outro provedor): o histórico do Geomis vira contexto
   const prompt =
     !req.sessionId && req.history.length > 0
-      ? `Histórico desta conversa até agora (pode ter sido respondido por outro modelo):\n\n${historyAsTranscript(req.history)}\n\n---\nNova mensagem do dono:\n${req.text}`
+      ? `Histórico desta conversa até agora (pode ter sido respondido por outro modelo):\n\n${historyAsTranscript(req.history)}\n\n---\nNova mensagem:\n${req.text}`
       : req.text;
 
   const useTools = Boolean(req.runId) && req.tools.length > 0 && toolsConfigured();
@@ -32,6 +54,7 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
     ...(useTools ? { mcpServers: { [SERVER_NAME]: geomisToolServer(req.runId!, req.tools) } } : {}),
     ...(req.model ? { model: req.model } : {}),
     ...(req.sessionId ? { resume: req.sessionId } : {}),
+    ...(env ? { env } : {}),
   };
 
   let reply = "";

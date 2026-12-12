@@ -1,5 +1,7 @@
 package com.geomis.tarefas;
 
+import com.geomis.docs.DocNodeRepository;
+import com.geomis.usuarios.Atual;
 import com.geomis.docs.DocEntry;
 import com.geomis.docs.DocService;
 import com.geomis.docs.DocsChanged;
@@ -16,7 +18,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.util.*;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
 /**
@@ -36,10 +37,13 @@ public class BoardSync {
     private final DocService docs;
     private final TransactionTemplate tx;
     private final Executor executor;
-    private final AtomicBoolean pending = new AtomicBoolean(false);
+    /** Usuários com sincronização já na fila (várias mudanças seguidas viram uma só, por usuário). */
+    private final Set<String> pending = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final DocNodeRepository docNodes;
 
     public BoardSync(EmpresaRepository empresas, SquadRepository squads, ProjetoRepository projetos, DocService docs,
-                     TransactionTemplate tx, @Qualifier("webhookExecutor") Executor executor) {
+                     TransactionTemplate tx, @Qualifier("webhookExecutor") Executor executor, DocNodeRepository docNodes) {
+        this.docNodes = docNodes;
         this.empresas = empresas;
         this.squads = squads;
         this.projetos = projetos;
@@ -50,20 +54,21 @@ public class BoardSync {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onDocsChanged(DocsChanged e) {
-        agendar();
+        if (e.owner() != null) Atual.como(e.owner(), this::agendar);
     }
 
     @EventListener(ApplicationReadyEvent.class)
     public void onStartup() {
-        agendar();
+        for (String owner : Atual.sistema(docNodes::owners)) Atual.como(owner, this::agendar);
     }
 
-    /** Várias mudanças seguidas (importação de pasta) viram uma sincronização só. */
+    /** Várias mudanças seguidas (importação de pasta) viram uma sincronização só. Roda como o usuário atual. */
     void agendar() {
-        if (!pending.compareAndSet(false, true)) return;
+        String owner = Atual.email();
+        if (!pending.add(owner)) return;
         try {
-            executor.execute(() -> {
-                pending.set(false);
+            executor.execute(() -> { // o executor leva o usuário atual junto (Atual::propagar)
+                pending.remove(owner);
                 try {
                     sincronizar();
                 } catch (Exception ex) {
@@ -71,7 +76,7 @@ public class BoardSync {
                 }
             });
         } catch (RejectedExecutionException ex) {
-            pending.set(false);
+            pending.remove(owner);
             log.warn("Fila ocupada: sincronização do board fica para a próxima mudança");
         }
     }

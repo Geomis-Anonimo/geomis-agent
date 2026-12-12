@@ -6,13 +6,19 @@ import { useEffect, useState } from "react";
 import { WorkspaceProvider } from "@/lib/workspace";
 import { applyTheme, getTheme, type Theme } from "@/lib/theme";
 import { Icon } from "./icons";
-import { MODULES, MODULE_IDS } from "./modules";
+import { useMe } from "@/lib/me";
+import { MODULES, visibleModules } from "./modules";
 
-const NAV = [{ href: "/", label: "Mesa", icon: "mesa" }, ...MODULE_IDS.map((id) => ({ href: MODULES[id].href, label: MODULES[id].label, icon: MODULES[id].icon }))];
+/** Barra de módulos desta pessoa: Evoluções e Usuários só aparecem para o admin. */
+function nav(admin: boolean) {
+  return [{ href: "/", label: "Mesa", icon: "mesa" }, ...visibleModules(admin).map((id) => ({ href: MODULES[id].href, label: MODULES[id].label, icon: MODULES[id].icon }))];
+}
 const MOBILE = ["/", "/lembretes", "/tarefas", "/docs"];
 
 export function Shell({ children, sitesDomain, sitesScheme }: { children: React.ReactNode; sitesDomain: string; sitesScheme: string }) {
   const pathname = usePathname();
+  const me = useMe();
+  const NAV = nav(me?.admin ?? false);
   const [theme, setTheme] = useState<Theme>("system");
   const [more, setMore] = useState(false);
   useEffect(() => setTheme(getTheme()), []);

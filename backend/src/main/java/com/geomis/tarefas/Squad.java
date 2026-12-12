@@ -1,10 +1,16 @@
 package com.geomis.tarefas;
 
+import org.hibernate.annotations.TenantId;
 import jakarta.persistence.*;
 
 @Entity
 @Table(name = "squad")
 public class Squad {
+    /** Dono (e-mail). O Hibernate preenche ao gravar e filtra toda consulta por ele (REGRAS.md 19). */
+    @TenantId
+    @Column(nullable = false, updatable = false)
+    private String owner;
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) private Long id;
     @Column(nullable = false, unique = true) private String slug;
     @Column(nullable = false) private String nome;
@@ -47,4 +53,6 @@ public class Squad {
     public String getNome() { return nome; }
     public int getOrdem() { return ordem; }
     public boolean isArquivado() { return arquivado; }
+
+    public String getOwner() { return owner; }
 }

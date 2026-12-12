@@ -1,5 +1,6 @@
 package com.geomis.docs;
 
+import org.hibernate.annotations.TenantId;
 import jakarta.persistence.*;
 
 import java.nio.charset.StandardCharsets;
@@ -8,6 +9,11 @@ import java.time.OffsetDateTime;
 @Entity
 @Table(name = "doc_node")
 public class DocNode {
+    /** Dono (e-mail). O Hibernate preenche ao gravar e filtra toda consulta por ele (REGRAS.md 19). */
+    @TenantId
+    @Column(nullable = false, updatable = false)
+    private String owner;
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) private Long id;
     @Column(nullable = false, unique = true) private String path;
     @Column(name = "is_folder", nullable = false) private boolean folder;
@@ -39,4 +45,6 @@ public class DocNode {
     public String getContent() { return content; }
     public int getSizeBytes() { return sizeBytes; }
     public OffsetDateTime getUpdatedAt() { return updatedAt; }
+
+    public String getOwner() { return owner; }
 }

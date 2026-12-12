@@ -18,6 +18,8 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -86,8 +88,7 @@ public class NotificationService {
     public Delivery send(Notice n) {
         int attempted = 0;
         int delivered = 0;
-        for (NotificationRule r : rules.findByEventAndEnabledTrue(n.event().name())) {
-            Channel ch = Channel.valueOf(r.getChannel());
+        for (Channel ch : enabledChannels(n.event())) {
             boolean configured = switch (ch) {
                 case DISCORD -> discordUrl().isPresent();
                 case WHATSAPP -> settings.agentGroupJid().isPresent();
@@ -118,16 +119,36 @@ public class NotificationService {
 
     // ---------- configuração ----------
 
+    /** Padrão de quem ainda não mexeu na tela (o mesmo da V5): lembrete em tudo; alerta e aprovação sem Discord. */
+    static boolean defaultEnabled(Event e, Channel c) {
+        return e == Event.LEMBRETE || c != Channel.DISCORD;
+    }
+
+    /** As regras do usuário atual: as gravadas e, para o que falta, o padrão. */
     @Transactional(readOnly = true)
     public List<NotificationRule> rules() {
-        return rules.findAllByOrderByEventAscChannelAsc();
+        Map<String, NotificationRule> stored = new HashMap<>();
+        for (NotificationRule r : rules.findAllByOrderByEventAscChannelAsc()) stored.put(r.getEvent() + ":" + r.getChannel(), r);
+        List<NotificationRule> out = new ArrayList<>();
+        for (Event e : Event.values()) {
+            for (Channel c : Channel.values()) {
+                NotificationRule r = stored.get(e.name() + ":" + c.name());
+                out.add(r != null ? r : new NotificationRule(e.name(), c.name(), defaultEnabled(e, c)));
+            }
+        }
+        return out;
+    }
+
+    private List<Channel> enabledChannels(Event e) {
+        return rules().stream().filter(r -> r.getEvent().equals(e.name()) && r.isEnabled())
+                .map(r -> Channel.valueOf(r.getChannel())).toList();
     }
 
     @Transactional
     public void setRule(String event, String channel, boolean enabled) {
         Event.valueOf(event);
         Channel.valueOf(channel);
-        NotificationRule r = rules.findById(new NotificationRule.Key(event, channel))
+        NotificationRule r = rules.findByEventAndChannel(event, channel)
                 .orElseGet(() -> new NotificationRule(event, channel, enabled));
         r.setEnabled(enabled);
         rules.save(r);

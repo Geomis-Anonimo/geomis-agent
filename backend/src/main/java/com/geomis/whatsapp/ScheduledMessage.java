@@ -1,5 +1,6 @@
 package com.geomis.whatsapp;
 
+import org.hibernate.annotations.TenantId;
 import jakarta.persistence.*;
 
 import java.time.OffsetDateTime;
@@ -8,6 +9,11 @@ import java.time.OffsetDateTime;
 @Entity
 @Table(name = "agent_scheduled_message")
 public class ScheduledMessage {
+    /** Dono (e-mail). O Hibernate preenche ao gravar e filtra toda consulta por ele (REGRAS.md 19). */
+    @TenantId
+    @Column(nullable = false, updatable = false)
+    private String owner;
+
     public static final String PENDING = "pending", SENT = "sent", FAILED = "failed", CANCELED = "canceled";
 
     @Id
@@ -64,4 +70,6 @@ public class ScheduledMessage {
     public String getError() { return error; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public OffsetDateTime getSentAt() { return sentAt; }
+
+    public String getOwner() { return owner; }
 }

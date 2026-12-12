@@ -8,6 +8,10 @@ import java.util.UUID;
 @Entity
 @Table(name = "agent_conversation")
 public class AgentConversation {
+    public static final String PRIVADO = "PRIVADO";
+    public static final String COMPARTILHADO = "COMPARTILHADO";
+    public static final String PUBLICO = "PUBLICO";
+
     @Id
     @Column(name = "conversation_id")
     private String conversationId;
@@ -29,8 +33,12 @@ public class AgentConversation {
     @Column(name = "updated_at", nullable = false)
     private OffsetDateTime updatedAt = OffsetDateTime.now();
 
-    /** E-mail do dono. Só nas conversas do painel ("web:<uuid>"); null no WhatsApp. */
+    /** E-mail do dono (quem criou; no WhatsApp, o dono da instância). */
     private String owner;
+
+    /** PRIVADO, COMPARTILHADO ou PUBLICO (REGRAS.md 19.4). */
+    @Column(nullable = false)
+    private String visibilidade = PRIVADO;
 
     private String title;
 
@@ -45,13 +53,12 @@ public class AgentConversation {
 
     /** Conversa nova do painel. */
     public static AgentConversation web(String owner, ModelCatalog.Choice choice) {
-        AgentConversation c = new AgentConversation("web:" + UUID.randomUUID(), choice);
-        c.owner = owner;
-        return c;
+        return new AgentConversation("web:" + UUID.randomUUID(), choice, owner);
     }
 
-    public AgentConversation(String conversationId, ModelCatalog.Choice choice) {
+    public AgentConversation(String conversationId, ModelCatalog.Choice choice, String owner) {
         this.conversationId = conversationId;
+        this.owner = owner;
         apply(choice);
     }
 
@@ -76,7 +83,7 @@ public class AgentConversation {
         touch();
     }
 
-    /** Registra uma mensagem: a 1ª do dono vira o título. */
+    /** Registra uma mensagem: a 1ª do usuário vira o título. */
     public void messageAdded(String role, String content) {
         this.lastMessageAt = OffsetDateTime.now();
         if (title == null && "user".equals(role) && content != null) {
@@ -94,6 +101,16 @@ public class AgentConversation {
     public String getClaudeSessionId() { return claudeSessionId; }
     public OffsetDateTime getContextSince() { return contextSince; }
     public String getOwner() { return owner; }
+    public String getVisibilidade() { return visibilidade; }
+
+    /** Tem (ou pode ter) mais de uma pessoa escrevendo: o agente recebe o nome de quem fala. */
+    public boolean isShared() { return !PRIVADO.equals(visibilidade); }
+
+    public void setVisibilidade(String v) {
+        this.visibilidade = v;
+        touch();
+    }
+
     public String getTitle() { return title; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public OffsetDateTime getLastMessageAt() { return lastMessageAt; }

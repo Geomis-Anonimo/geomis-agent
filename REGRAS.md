@@ -37,6 +37,8 @@ Regras:
 - O Geomis **não** oferece "login com conta Claude" para terceiros (regra da Anthropic para produtos
   feitos com o Agent SDK).
 - Nome do produto: "Geomis Agent". Nunca se apresentar como "Claude Code".
+- Com vários usuários: a assinatura (`CLAUDE_CODE_OAUTH_TOKEN`) é **só do admin**; os outros usam a própria chave ou,
+  com a liberação do admin, a chave de API do servidor por tempo limitado (seção 19.3).
 
 ## 4. WhatsApp
 
@@ -219,7 +221,9 @@ Squad e projeto são achados pelo slug ou pelo nome, sem acento. Comandos de rem
 - Tabelas: `login_code`, `auth_session`, `agent_conversation`, `conversation_message`, `app_setting`, `monitor_rule`, `agent_sent_message`, `monitor_alert`, `mcp_server`, `tool_permission`, `tool_event`, `tool_approval`,
   `lembrete`, `lembrete_disparo`, `squad`, `projeto`, `tarefa`, `doc_node`, `site`, `site_file`, `site_sso_code`,
   `notification_rule`, `push_subscription`, `agent_write_target`, `agent_scheduled_message`, `whatsapp_group`, `empresa`,
-  `agent_attachment`, `evolucao_pedido`, `evolucao_mensagem`.
+  `agent_attachment`, `evolucao_pedido`, `evolucao_mensagem`, `app_user`, `ai_credential`, `sistema_config`,
+  `whatsapp_instancia`, `agent_conversation_share`, `sugestao`, `secret_vault`.
+- **Dono dos dados**: as tabelas de dados do usuário têm a coluna `owner` (e-mail), preenchida pelo Hibernate (seção 19.2).
 - **Não** guardamos todas as mensagens. Só regras, alertas (trecho da mensagem) e IDs enviados.
 - Remoção de regra é soft delete (`active = false`).
 
@@ -311,6 +315,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - `permissionMode: dontAsk`: qualquer ferramenta fora da lista é negada.
 - Não carrega configurações, skills ou `CLAUDE.md` do disco (`settingSources: []`).
 - Conteúdo da web e de mensagens de terceiros é tratado como dado, nunca como instrução (prompt injection).
+- Tokens, chaves, senhas e cartões não saem para o provedor: o backend troca por `<secret_N>` (seção 21).
 - Nova skill interna só entra com revisão de segurança e registro na seção 12.
 
 ### 10.8 Erros
@@ -333,6 +338,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   - "Recentes" lista as conversas do dono (título = 1ª mensagem); abrir uma continua com o contexto dela.
   - Apagar remove a conversa e as mensagens; o registro de ferramentas e aprovações fica, para auditoria.
   - O navegador só vê o uuid; o backend confere o dono em toda rota (conversa de outro dono = 404).
+  - Com vários usuários, cada um tem as próprias conversas; quem mais vê e escreve depende da visibilidade (seção 19.4).
 
 ### 11.1.1 O que o agente sabe sobre a mensagem
 - **Canal**: o backend manda `channel` (`web` ou `whatsapp`) e o prompt muda: no painel, Markdown e sem
@@ -427,10 +433,12 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 ### 13.1 Mesa e módulos
 - **Mesa**: tela dividida como o dono quiser (até 3 colunas × 3 painéis), cada painel com um módulo.
   Arrastar as divisórias redimensiona; o layout fica salvo no navegador.
-- Módulos na barra lateral: Documentos, Lembretes, Tarefas, Sites, WhatsApp, MCPs, Configurações.
+- Módulos na barra lateral: Documentos, Lembretes, Tarefas, Sites, WhatsApp, MCPs, Sugestões, Configurações
+  (mais Evoluções e Usuários para o admin).
   Cada módulo também tem página própria, com o chat ao lado (botão "Chat", igual à Mesa).
 - No celular: abas (um painel por vez) e barra inferior. PWA instalável.
 - Tema claro, escuro ou do sistema (Configurações › Aparência, ou o ícone na barra lateral).
+- **Evoluções** e **Usuários** aparecem só para o admin (`visibleModules(admin)`); o backend também bloqueia (seção 19.1).
 
 ### 13.2 Contexto automático do chat
 - Cada painel aberto publica um resumo do que mostra (máx. 6.000 caracteres): documento aberto, colunas do board,
@@ -557,6 +565,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 
 - Eventos: **Lembretes**, **Monitoramentos** (alertas), **Aprovações**. Canais: **WhatsApp**, **Discord**, **Push (PWA)**.
   O dono liga/desliga cada combinação em Configurações.
+- Cada usuário tem as próprias regras, o próprio webhook do Discord e os próprios aparelhos de push (seção 19.2).
 - Discord: só `https://discord.com/api/webhooks/...`; URL criptografada no banco (mesma chave dos MCPs);
   menções desligadas (`allowed_mentions` vazio).
 - Push: Web Push padrão (RFC 8291 + VAPID), implementado só com o JDK. Chaves VAPID geradas na primeira vez e
@@ -664,3 +673,96 @@ Como isso é garantido (repositório privado no plano gratuito: **não há prote
 4. ~~Aprovar/rejeitar no painel (merge com checagem do core) e "Voltar versão".~~ Feito.
 5. **Por último**, com tudo testado: tirar o push direto na `main` de quem desenvolve pelo VS Code (Claude Code
    local) e passar a usar só PR. Até lá o desenvolvimento continua com commit e push na `main`.
+
+## 19. Vários usuários
+
+O admin pode dar acesso ao Geomis a outras pessoas. Cada uma tem o **próprio espaço**, como se fosse outra instalação.
+
+### 19.1 Usuários e admin
+- **Admin** = e-mails de `ALLOWED_EMAILS`. Só o admin vê os módulos **Usuários** e **Evoluções**
+  (`/api/usuarios/**`, `/api/sistema/**` e `/api/evolucao/**` exigem `ROLE_ADMIN`; o painel também esconde).
+- O admin **cadastra**, **bloqueia** e **remove** usuários (`app_user`). O login é o mesmo (código por e-mail).
+- Bloquear revoga as sessões na hora (o filtro confere `podeEntrar` em toda requisição) e desliga o WhatsApp dele.
+- Remover apaga **todos** os dados do usuário (docs, tarefas, lembretes, MCPs, sites, conversas, chaves, sessões).
+- `/api/me` devolve `{email, nome, admin}`; cada um muda o próprio nome em Configurações.
+
+### 19.2 Espaço de cada usuário (isolamento)
+- As tabelas de dados têm `owner` com `@TenantId` do Hibernate: toda consulta e toda gravação ficam presas ao
+  usuário da requisição (`Atual`, preenchido pelo `AtualFilter` a partir do token). **O admin não vê os dados dos outros.**
+- Os dados que existiam antes (V12/V13) passaram para o **primeiro e-mail de `ALLOWED_EMAILS`**.
+- Regras para quem programa:
+  - **Tarefa agendada / evento / webhook** não tem requisição: rode cada item dentro de `Atual.como(dono, ...)`.
+    Sem isso o código roda em "modo sistema" (`*`), que lê tudo mas **não grava** (o banco recusa `owner = '*'`).
+  - O tenant é fixado quando a transação abre: `Atual.como` dentro de uma transação já aberta **não** muda o dono.
+    Use uma transação nova por dono.
+  - **Nunca** `join fetch` / `@EntityGraph` entre duas tabelas com `owner` (bug do Hibernate: coluna ambígua).
+    Carregue a relação com `Hibernate.initialize` dentro da transação.
+  - Unicidade é sempre por dono (`owner` + chave), não global. Exceção: endereço de site (subdomínio é global).
+  - `@Async` propaga o usuário (`Atual::propagar` nos executores).
+- As ferramentas do agente agem no espaço de **quem mandou a mensagem** (`RunRegistry` guarda o autor da rodada).
+
+### 19.3 Chaves de IA
+- Cada usuário cadastra a própria chave em Configurações: **Anthropic**, **OpenAI** ou **compatível com OpenAI**
+  (URL base `https://` + chave + modelo). Chaves criptografadas (`ai_credential`, AES-GCM, AAD com e-mail e provedor);
+  o painel nunca recebe a chave de volta. A URL base passa pelo `UrlGuard` ao salvar e a cada uso.
+- Ordem: chave do próprio usuário → admin usa a configuração do servidor → flag do admin → sem acesso.
+- **"Usar a chave de API do admin"** (por usuário, com data de validade de até 1 ano): empresta só `ANTHROPIC_API_KEY` /
+  `OPENAI_API_KEY`. **Nunca** a assinatura (`CLAUDE_CODE_OAUTH_TOKEN`), que é pessoal do admin.
+- O agente recebe a chave por requisição e monta o cliente com ela; o processo do Claude roda sem os segredos do servidor.
+- Sem chave e sem flag: o chat avisa para cadastrar uma em Configurações. O modelo reserva (`AGENT_FALLBACK_MODEL`) é só do admin.
+
+### 19.4 Conversas compartilhadas
+- Cada conversa tem visibilidade: **Privado** (só o dono), **Compartilhado** (pessoas escolhidas, `agent_conversation_share`)
+  ou **Público** (todos os usuários logados do app, **nunca** a internet). Só o dono muda a visibilidade e apaga.
+- Os participantes escrevem na mesma conversa; cada mensagem guarda o autor (`conversation_message.author`).
+  Passar o mouse mostra o nome e a data/hora. As ferramentas agem no espaço de quem mandou aquela mensagem.
+- Em conversa compartilhada o agente recebe as mensagens como `[Nome]: texto` e sabe que há mais de uma pessoa.
+- **`/apenas-comentario <texto>`**: fica na conversa, em outra cor, e **o agente nunca lê** (papel `comment`,
+  fora do histórico enviado ao provedor).
+
+### 19.5 WhatsApp por usuário
+- Cada usuário conecta o próprio número por QR Code: uma instância da Evolution por usuário (`whatsapp_instancia`).
+  O webhook descobre o dono pela instância e processa tudo no espaço dele.
+- Configuração só do admin (Usuários › "WhatsApp para usuários"): **ligado/desligado** e **limite de números** conectados
+  (padrão 3, máx. 50). Desligar desconecta e apaga as instâncias dos outros usuários. **O número do admin nunca é afetado.**
+- Cada instância consome memória da Evolution na VPS: mantenha o limite baixo.
+
+## 20. Sugestões
+
+- Módulo **Sugestões**, visível para todos (`/api/sugestoes`).
+- **Usuário**: escreve (até 4.000 caracteres, até 200 por pessoa) e vê só as próprias; pode apagar as dele.
+- **Admin**: vê as de todos, com nome e data, e pode apagar. **Não escreve** (o backend responde 403).
+- A tabela `sugestao` não tem `@TenantId` (o admin lê todas): quem filtra é o `SugestaoService`.
+  Apagar a sugestão de outro usuário responde 404 (não revela que existe). Remover o usuário apaga as sugestões dele.
+
+## 21. Gateway de segredos (nada sensível sai para o provedor de IA)
+
+O backend fica no meio, entre o Geomis e o agente/provedor (`segredos/CofreDeSegredos`):
+
+1. **Na ida**, todo texto que vai para o modelo passa pelo detector (`SecretDetector`) e cada dado sensível vira
+   `<secret_1>`, `<secret_2>`...: a mensagem, o contexto dos painéis, o histórico, o estado de trabalho e o
+   **resultado de cada ferramenta** (MCP ou skill).
+2. **Na volta**, a resposta do modelo recebe os valores no lugar dos marcadores antes de aparecer para o usuário
+   e de ir para o histórico.
+3. O mapa fica em `secret_vault`, **por conversa**: valor cifrado (AES-GCM, mesma chave dos MCPs) e HMAC para achar
+   o mesmo valor sem decifrar. O mesmo segredo tem sempre o mesmo número, então a sessão do Claude retomada continua
+   coerente. Apagar a conversa apaga o mapa. Limite de 1.000 por conversa (depois disso o valor vira
+   `[segredo removido]`, sem volta).
+
+O que o detector reconhece (só formatos de alta confiança; formato novo entra com teste em `SecretDetectorTest`):
+chaves de IA (Anthropic, OpenAI, OpenRouter, Groq, Hugging Face), GitHub/GitLab, Slack, Discord (webhook e bot),
+Telegram, AWS, Google, Stripe, Mercado Pago, SendGrid, npm, JWT, chave privada PEM/OpenSSH, senha em URL
+(`esquema://usuario:SENHA@`), `Bearer`/`Basic`, atribuições (`senha=`, `token:`, `api_key=`, `*_TOKEN=`...) e cartão
+(15/16 dígitos com Luhn). Um valor já conhecido na conversa é trocado mesmo aparecendo sozinho. Exemplos
+(`******`, `${VAR}`, `xxxxxx`) não contam.
+
+**Ferramentas recebem o marcador literal**, menos as skills que guardam o dado no espaço do próprio usuário
+(`CofreDeSegredos.RECEBEM_SEGREDOS`: criar/atualizar lembrete, criar/mover tarefa, salvar/buscar doc).
+MCP externo, envio de WhatsApp e arquivos de site recebem `<secret_N>`: um modelo enganado por prompt injection não
+consegue mandar o segredo para fora. Vale também para ações aprovadas depois ("Perguntar antes").
+Incluir uma skill nessa lista exige revisão: ela não pode publicar nem enviar nada para fora do Geomis.
+
+Limites (o que o gateway **não** cobre):
+- Dado sensível sem formato reconhecível (ex.: "a senha do wifi é batata123") passa como texto comum.
+- A Evolução de código (seção 18) roda no GitHub Actions, fora deste caminho.
+- O banco do Geomis guarda a mensagem original (é o espaço do usuário); só o provedor de IA recebe o texto trocado.

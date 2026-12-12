@@ -24,12 +24,17 @@ public class ConversationMessage {
 
     private String model;
 
+    /** E-mail de quem escreveu (mensagens "user" e "comment"). Null nas respostas do agente. */
+    private String author;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt = OffsetDateTime.now();
 
     protected ConversationMessage() {}
 
-    public ConversationMessage(String conversationId, String role, String content, String provider, String model) {
+    public ConversationMessage(String conversationId, String role, String content, String provider, String model,
+                               String author) {
+        this.author = author;
         this.conversationId = conversationId;
         this.role = role;
         this.content = content;
@@ -43,4 +48,5 @@ public class ConversationMessage {
     public String getProvider() { return provider; }
     public String getModel() { return model; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
+    public String getAuthor() { return author; }
 }

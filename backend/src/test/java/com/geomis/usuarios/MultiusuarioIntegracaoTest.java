@@ -1,0 +1,299 @@
+package com.geomis.usuarios;
+
+import com.geomis.agent.AgentConversation;
+import com.geomis.agent.ConversationService;
+import com.geomis.auth.AuthSession;
+import com.geomis.auth.AuthSessionRepository;
+import com.geomis.common.BusinessException;
+import com.geomis.lembretes.LembreteRepository;
+import com.geomis.segredos.CofreDeSegredos;
+import com.geomis.settings.SettingsService;
+import com.geomis.tools.ToolCatalog;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.*;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.DockerClientFactory;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Backend inteiro num Postgres de verdade (REGRAS.md 19): banco no estado de antes do multiusuário (V11)
+ * com dados, depois a V12/V13 sobem com o Spring; confere que os dados viraram do admin e que um usuário
+ * não enxerga nem altera o que é do outro. Sem Docker, o teste é pulado.
+ */
+@Testcontainers(disabledWithoutDocker = true)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+class MultiusuarioIntegracaoTest {
+    static final String ADMIN = "admin@teste.com";
+    static final String ANA = "ana@teste.com";
+    static final String SERVICE = "servico-0123456789abcdef0123456789abcdef";
+
+    static final PostgreSQLContainer PG = new PostgreSQLContainer("postgres:16-alpine");
+
+    static {
+        if (DockerClientFactory.instance().isDockerAvailable()) {
+            PG.start();
+            antesDoMultiusuario();
+        }
+    }
+
+    /** Banco em V11 com dados de um dono só, como na produção antes desta versão. */
+    static void antesDoMultiusuario() {
+        Flyway.configure().dataSource(PG.getJdbcUrl(), PG.getUsername(), PG.getPassword())
+                .locations("classpath:db/migration").target("11").load().migrate();
+        try (Connection c = DriverManager.getConnection(PG.getJdbcUrl(), PG.getUsername(), PG.getPassword());
+             Statement st = c.createStatement()) {
+            st.execute("INSERT INTO app_setting (setting_key, setting_value) VALUES ('agent_group_jid', '123@g.us')");
+            st.execute("INSERT INTO lembrete (titulo, rec_tipo, rec_hora) VALUES ('Antigo', 'DIARIA', '09:00')");
+            st.execute("INSERT INTO squad (slug, nome) VALUES ('geral', 'Geral')");
+            st.execute("INSERT INTO doc_node (path, is_folder) VALUES ('Empresa', true)");
+            st.execute("INSERT INTO tool_permission (tool_key, permission) VALUES ('geomis__antiga', 'allow')"); // a sincronização das skills apaga (não existe mais)
+            st.execute("INSERT INTO agent_conversation (conversation_id, provider, model_alias) VALUES ('123@g.us', 'claude', 'sonnet')");
+            st.execute("INSERT INTO conversation_message (conversation_id, role, content) VALUES ('123@g.us', 'user', 'oi')");
+            st.execute("INSERT INTO conversation_message (conversation_id, role, content) VALUES ('123@g.us', 'assistant', 'olá')");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @DynamicPropertySource
+    static void props(DynamicPropertyRegistry r) {
+        r.add("spring.datasource.url", PG::getJdbcUrl);
+        r.add("spring.datasource.username", PG::getUsername);
+        r.add("spring.datasource.password", PG::getPassword);
+        r.add("geomis.allowed-emails", () -> ADMIN);
+        r.add("geomis.jwt-secret", () -> "jwt-0123456789abcdef0123456789abcdef");
+        r.add("geomis.otp-secret", () -> "otp-0123456789abcdef0123456789abcdef");
+        r.add("geomis.service-token", () -> SERVICE);
+        r.add("geomis.internal-token", () -> "interno-0123456789abcdef0123456789abcdef");
+        r.add("geomis.agent-token", () -> "agente-0123456789abcdef0123456789abcdef");
+        r.add("geomis.mcp-encryption-key", () -> "a".repeat(64));
+        r.add("geomis.mail-from", () -> "geomis@teste.com");
+        r.add("geomis.evolution.api-key", () -> "evolution-0123456789abcdef0123456789abcdef");
+        r.add("geomis.evolution.webhook-secret", () -> "webhook-0123456789abcdef0123456789abcdef");
+        r.add("geomis.evolution.url", () -> "http://127.0.0.1:9");
+        r.add("geomis.agent-url", () -> "http://127.0.0.1:9");
+    }
+
+    @Autowired JdbcTemplate jdbc;
+    @Autowired SettingsService settings;
+    @Autowired LembreteRepository lembretes;
+    @Autowired ConversationService conversas;
+    @Autowired UsuarioService usuarios;
+    @Autowired ToolCatalog catalogo;
+    @Autowired AuthSessionRepository sessoes;
+    @Autowired JwtEncoder jwt;
+    @Autowired CofreDeSegredos cofre;
+    @LocalServerPort int port;
+
+    @Test
+    void dadosAntigosViramDoAdmin() {
+        for (String t : V13__dono_dos_dados_existentes.TABELAS) {
+            Integer semDono = jdbc.queryForObject("SELECT count(*) FROM " + t + " WHERE owner IS NULL", Integer.class);
+            assertEquals(0, semDono, "linhas sem dono em " + t);
+        }
+        assertEquals(ADMIN, jdbc.queryForObject(
+                "SELECT author FROM conversation_message WHERE role = 'user' AND conversation_id = '123@g.us'", String.class));
+        assertNull(jdbc.queryForObject(
+                "SELECT author FROM conversation_message WHERE role = 'assistant' AND conversation_id = '123@g.us'", String.class));
+        for (String sql : List.of("SELECT owner FROM app_setting WHERE setting_key = 'agent_group_jid' AND setting_value = '123@g.us'",
+                "SELECT owner FROM lembrete WHERE titulo = 'Antigo'", "SELECT owner FROM squad WHERE slug = 'geral'",
+                "SELECT owner FROM doc_node WHERE path = 'Empresa'",
+                "SELECT owner FROM agent_conversation WHERE conversation_id = '123@g.us'")) {
+            assertEquals(ADMIN, jdbc.queryForObject(sql, String.class), sql);
+        }
+        // o padrão de notificação semeado na V5 também é do admin
+        assertEquals(9, jdbc.queryForObject("SELECT count(*) FROM notification_rule WHERE owner = ?", Integer.class, ADMIN));
+    }
+
+    @Test
+    void cadaUsuarioNoProprioEspaco() {
+        usuarioAna();
+        assertEquals("123@g.us", Atual.como(ADMIN, () -> settings.agentGroupJid().orElse(null)));
+        assertTrue(Atual.como(ANA, () -> settings.agentGroupJid()).isEmpty(), "Ana não vê a configuração do admin");
+
+        Atual.como(ANA, () -> settings.set(SettingsService.AGENT_GROUP_JID, "999@g.us"));
+        assertEquals("999@g.us", Atual.como(ANA, () -> settings.agentGroupJid().orElse(null)));
+        assertEquals("123@g.us", Atual.como(ADMIN, () -> settings.agentGroupJid().orElse(null)), "o do admin não muda");
+
+        assertEquals(0L, (long) Atual.como(ANA, () -> lembretes.count()));
+        assertTrue(Atual.como(ADMIN, () -> lembretes.count()) >= 1);
+        Long idAdmin = Atual.como(ADMIN, () -> lembretes.findAll().get(0).getId());
+        assertTrue(Atual.como(ANA, () -> lembretes.findById(idAdmin)).isEmpty(), "Ana não acha o lembrete do admin pelo id");
+
+        // ferramentas: Ana ganha as permissões padrão dela, sem mexer nas do admin
+        int antes = jdbc.queryForObject("SELECT count(*) FROM tool_permission WHERE owner = ?", Integer.class, ADMIN);
+        assertFalse(Atual.como(ANA, () -> catalogo.all()).isEmpty());
+        assertEquals(antes, jdbc.queryForObject("SELECT count(*) FROM tool_permission WHERE owner = ?", Integer.class, ADMIN));
+        assertTrue(Atual.como(ANA, () -> catalogo.permission("geomis__antiga")).isEmpty());
+    }
+
+    @Test
+    void semUsuarioNaoGravaComoSistema() {
+        // gravar sem usuário definido cairia no tenant "*": o CHECK do banco recusa
+        assertThrows(Exception.class, () -> Atual.sistema(() -> {
+            settings.set("qualquer", "x");
+            return null;
+        }));
+    }
+
+    @Test
+    void conversaPrivadaCompartilhadaEPublica() {
+        usuarioAna();
+        AgentConversation c = Atual.como(ADMIN, () -> conversas.webCreate(ADMIN));
+        Atual.como(ADMIN, () -> conversas.append(c.getConversationId(), "user", "plano secreto", "claude", null, ADMIN));
+        String id = c.publicId();
+
+        assertThrows(BusinessException.class, () -> conversas.webAccessible(ANA, id), "privada: Ana não vê");
+        assertTrue(conversas.webRecent(ANA, 50).stream().noneMatch(x -> x.publicId().equals(id)));
+
+        conversas.setVisibility(ADMIN, id, "COMPARTILHADO", List.of(ANA));
+        assertNotNull(conversas.webAccessible(ANA, id));
+        assertTrue(conversas.webRecent(ANA, 50).stream().anyMatch(x -> x.publicId().equals(id)));
+        assertThrows(BusinessException.class, () -> conversas.webOwned(ANA, id), "só o dono muda a visibilidade");
+
+        conversas.setVisibility(ADMIN, id, "PUBLICO", List.of());
+        assertNotNull(conversas.webAccessible(ANA, id));
+        conversas.setVisibility(ADMIN, id, "PRIVADO", List.of());
+        assertThrows(BusinessException.class, () -> conversas.webAccessible(ANA, id));
+
+        // comentário fica na conversa, mas não vai para o agente
+        conversas.append(c.getConversationId(), ConversationService.COMMENT, "nota", null, null, ADMIN);
+        assertTrue(conversas.history(conversas.webOwned(ADMIN, id)).stream().noneMatch(h -> h.content().contains("nota")));
+    }
+
+    @Test
+    void apiSoAdminNoModuloUsuarios() throws Exception {
+        usuarioAna();
+        assertEquals(200, get("/api/usuarios", token(ADMIN)).statusCode());
+        assertEquals(403, get("/api/usuarios", token(ANA)).statusCode());
+        assertEquals(403, get("/api/evolucao", token(ANA)).statusCode());
+        HttpResponse<String> me = get("/api/me", token(ANA));
+        assertEquals(200, me.statusCode());
+        assertTrue(me.body().contains("\"admin\":false"), me.body());
+        assertEquals(200, get("/api/lembretes", token(ANA)).statusCode());
+        assertFalse(get("/api/lembretes", token(ANA)).body().contains("Antigo"), "Ana não lista o lembrete do admin");
+        assertTrue(get("/api/lembretes", token(ADMIN)).body().contains("Antigo"));
+    }
+
+    @Test
+    void bloquearDerrubaSessaoERemoverApagaOsDados() throws Exception {
+        String bia = "bia@teste.com";
+        AppUser u = usuarios.buscar(bia).orElseGet(() -> usuarios.criar(bia, "Bia", ADMIN));
+        Atual.como(bia, () -> settings.set(SettingsService.AGENT_GROUP_JID, "555@g.us"));
+        String t = token(bia);
+        assertEquals(200, get("/api/me", t).statusCode());
+
+        usuarios.ativo(u.getId(), false);
+        assertEquals(401, get("/api/me", t).statusCode(), "bloqueada perde a sessão na hora");
+        assertFalse(usuarios.podeEntrar(bia));
+
+        usuarios.remover(u.getId());
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM app_setting WHERE owner = ?", Integer.class, bia));
+        assertTrue(usuarios.buscar(bia).isEmpty());
+    }
+
+    @Test
+    void gatewayDeSegredos() {
+        AgentConversation c = Atual.como(ADMIN, () -> conversas.webCreate(ADMIN));
+        String id = c.getConversationId();
+        Atual.como(ADMIN, () -> conversas.append(id, "user", "oi", "claude", null, ADMIN)); // não vazia: a próxima é outra
+        String chave = "sk-ant-api03-" + "Ab9x".repeat(10);
+        String gh = "ghp_" + "Zq7k".repeat(9);
+
+        CofreDeSegredos.Mascara m = cofre.abrir(id);
+        String oculto = m.ocultar("minha chave " + chave + " e o token " + gh + " e de novo " + chave);
+        assertEquals("minha chave <secret_1> e o token <secret_2> e de novo <secret_1>", oculto);
+
+        // No banco só o valor cifrado; outra mensagem (outro Mascara) reaproveita o mesmo número
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM secret_vault WHERE valor LIKE ?", Integer.class, "%" + chave + "%"));
+        CofreDeSegredos.Mascara depois = cofre.abrir(id);
+        assertEquals("<secret_2> primeiro", depois.ocultar(gh + " primeiro"));
+        assertEquals("use " + chave + " e <secret_99>", depois.revelar("use <secret_1> e <secret_99>"));
+
+        // Ferramentas: só as skills que guardam no espaço do usuário recebem o valor
+        Map<String, Object> args = Map.of("conteudo", "token <secret_2>");
+        assertEquals("token " + gh, cofre.argumentos(id, "geomis__salvar_doc", args).get("conteudo"));
+        assertEquals("token <secret_2>", cofre.argumentos(id, "github__create_issue", args).get("conteudo"));
+        assertEquals("token <secret_2>", cofre.argumentos(id, "geomis__salvar_arquivo_site", args).get("conteudo"));
+
+        // Outra conversa tem a própria numeração e não revela os segredos desta
+        String outra = Atual.como(ADMIN, () -> conversas.webCreate(ADMIN)).getConversationId();
+        assertEquals("<secret_1>", cofre.abrir(outra).revelar("<secret_1>"));
+    }
+
+    @Test
+    void sugestoesUsuarioEscreveAdminSoLe() throws Exception {
+        usuarioAna();
+        String bia = "bia2@teste.com";
+        if (usuarios.buscar(bia).isEmpty()) usuarios.criar(bia, "Bia", ADMIN);
+        String ana = token(ANA), admin = token(ADMIN), tBia = token(bia);
+
+        HttpResponse<String> criada = send("POST", "/api/sugestoes", ana, "{\"texto\":\"Modo escuro no PDF\"}");
+        assertEquals(201, criada.statusCode(), criada.body());
+        long id = Long.parseLong(criada.body().replaceAll(".*\"id\":(\\d+).*", "$1"));
+
+        assertTrue(get("/api/sugestoes", ana).body().contains("Modo escuro no PDF"));
+        assertTrue(get("/api/sugestoes", admin).body().contains("Modo escuro no PDF"), "o admin vê as de todos");
+        assertFalse(get("/api/sugestoes", tBia).body().contains("Modo escuro no PDF"), "outro usuário não vê");
+        assertEquals(403, send("POST", "/api/sugestoes", admin, "{\"texto\":\"x\"}").statusCode(), "admin só lê");
+        assertEquals(404, send("DELETE", "/api/sugestoes/" + id, tBia, null).statusCode(), "não apaga a de outro");
+        assertEquals(204, send("DELETE", "/api/sugestoes/" + id, admin, null).statusCode(), "admin apaga");
+        assertFalse(get("/api/sugestoes", ana).body().contains("Modo escuro no PDF"));
+    }
+
+    // ---------- apoio ----------
+
+    HttpResponse<String> send(String method, String path, String token, String json) throws Exception {
+        HttpRequest req = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("X-Service-Token", SERVICE)
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .method(method, json == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(json))
+                .build();
+        return HttpClient.newHttpClient().send(req, HttpResponse.BodyHandlers.ofString());
+    }
+
+    void usuarioAna() {
+        if (usuarios.buscar(ANA).isEmpty()) usuarios.criar(ANA, "Ana", ADMIN);
+    }
+
+    String token(String email) {
+        String jti = UUID.randomUUID().toString();
+        OffsetDateTime exp = OffsetDateTime.now().plusHours(1);
+        sessoes.save(new AuthSession(jti, email, "teste", exp));
+        JwtClaimsSet claims = JwtClaimsSet.builder().issuer("geomis").subject(email).id(jti)
+                .issuedAt(Instant.now()).expiresAt(exp.toInstant()).build();
+        return jwt.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
+    }
+
+    HttpResponse<String> get(String path, String token) throws Exception {
+        HttpRequest req = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("X-Service-Token", SERVICE)
+                .header("Authorization", "Bearer " + token)
+                .GET().build();
+        return HttpClient.newHttpClient().send(req, HttpResponse.BodyHandlers.ofString());
+    }
+}

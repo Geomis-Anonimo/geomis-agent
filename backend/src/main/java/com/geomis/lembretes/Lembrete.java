@@ -1,5 +1,6 @@
 package com.geomis.lembretes;
 
+import org.hibernate.annotations.TenantId;
 import jakarta.persistence.*;
 
 import java.time.*;
@@ -7,6 +8,11 @@ import java.time.*;
 @Entity
 @Table(name = "lembrete")
 public class Lembrete {
+    /** Dono (e-mail). O Hibernate preenche ao gravar e filtra toda consulta por ele (REGRAS.md 19). */
+    @TenantId
+    @Column(nullable = false, updatable = false)
+    private String owner;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -81,4 +87,6 @@ public class Lembrete {
     public OffsetDateTime getProximoDisparo() { return proximoDisparo; }
     public boolean isAtivo() { return ativo; }
     public OffsetDateTime getCriadoEm() { return criadoEm; }
+
+    public String getOwner() { return owner; }
 }

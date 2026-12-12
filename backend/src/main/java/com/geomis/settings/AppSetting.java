@@ -1,5 +1,6 @@
 package com.geomis.settings;
 
+import org.hibernate.annotations.TenantId;
 import jakarta.persistence.*;
 
 import java.time.OffsetDateTime;
@@ -7,8 +8,16 @@ import java.time.OffsetDateTime;
 @Entity
 @Table(name = "app_setting")
 public class AppSetting {
+    /** Dono (e-mail). O Hibernate preenche ao gravar e filtra toda consulta por ele (REGRAS.md 19). */
+    @TenantId
+    @Column(nullable = false, updatable = false)
+    private String owner;
+
     @Id
-    @Column(name = "setting_key")
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "setting_key", nullable = false, updatable = false)
     private String key;
 
     @Column(name = "setting_value")
@@ -31,4 +40,6 @@ public class AppSetting {
         this.value = value;
         this.updatedAt = OffsetDateTime.now();
     }
+
+    public String getOwner() { return owner; }
 }

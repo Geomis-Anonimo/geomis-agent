@@ -1,5 +1,6 @@
 package com.geomis.whatsapp;
 
+import org.hibernate.annotations.TenantId;
 import jakarta.persistence.*;
 
 import java.time.OffsetDateTime;
@@ -8,7 +9,16 @@ import java.time.OffsetDateTime;
 @Entity
 @Table(name = "whatsapp_group")
 public class WhatsAppGroup {
+    /** Dono (e-mail). O Hibernate preenche ao gravar e filtra toda consulta por ele (REGRAS.md 19). */
+    @TenantId
+    @Column(nullable = false, updatable = false)
+    private String owner;
+
     @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(nullable = false, updatable = false)
     private String jid;
 
     @Column(nullable = false)
@@ -41,4 +51,6 @@ public class WhatsAppGroup {
     public EvolutionClient.Group toGroup() {
         return new EvolutionClient.Group(jid, name, size);
     }
+
+    public String getOwner() { return owner; }
 }

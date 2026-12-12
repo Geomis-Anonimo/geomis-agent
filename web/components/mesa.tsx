@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { PaneIdProvider, loadLocal, saveLocal } from "@/lib/workspace";
 import { Chat } from "./chat";
 import { Icon } from "./icons";
-import { MODULES, MODULE_IDS, type ModuleId } from "./modules";
+import { useMe } from "@/lib/me";
+import { MODULES, visibleModules, type ModuleId } from "./modules";
 
 /**
  * Mesa: tela dividida como você quiser (até 3 colunas, até 3 painéis por coluna), cada painel com um módulo.
@@ -186,11 +187,12 @@ function PaneHeader({ view, canSplitRight, canSplitDown, onChange, onSplitRight,
   onSplitRight: (v: ModuleId) => void; onSplitDown: (v: ModuleId) => void; onClose: () => void;
 }) {
   const [menu, setMenu] = useState<"right" | "down" | null>(null);
+  const ids = visibleModules(useMe()?.admin ?? false);
   return (
     <header className="relative flex shrink-0 items-center gap-1 border-b border-line bg-panel px-2 py-1">
       <Icon name={MODULES[view].icon} className="h-3.5 w-3.5 text-accent" />
       <select value={view} onChange={(e) => onChange(e.target.value as ModuleId)} className="rounded bg-transparent py-0.5 text-xs font-semibold outline-none" aria-label="Módulo do painel">
-        {MODULE_IDS.map((id) => <option key={id} value={id}>{MODULES[id].label}</option>)}
+        {(ids.includes(view) ? ids : [view, ...ids]).map((id) => <option key={id} value={id}>{MODULES[id].label}</option>)}
       </select>
       <span className="ml-auto flex">
         <button disabled={!canSplitRight} onClick={() => setMenu(menu === "right" ? null : "right")} className="rounded p-1 text-faint hover:bg-raised hover:text-ink disabled:opacity-30" title="Dividir à direita"><Icon name="splitH" className="h-3.5 w-3.5" /></button>
@@ -200,7 +202,7 @@ function PaneHeader({ view, canSplitRight, canSplitDown, onChange, onSplitRight,
       {menu && (
         <div className="absolute right-2 top-full z-30 mt-1 w-44 rounded-lg border border-line bg-panel p-1 shadow-lg" onMouseLeave={() => setMenu(null)}>
           <p className="px-2 py-1 text-[10px] uppercase tracking-wide text-faint">Abrir {menu === "right" ? "à direita" : "abaixo"}</p>
-          {MODULE_IDS.map((id) => (
+          {ids.map((id) => (
             <button key={id} onClick={() => { (menu === "right" ? onSplitRight : onSplitDown)(id); setMenu(null); }}
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-raised">
               <Icon name={MODULES[id].icon} className="h-3.5 w-3.5" /> {MODULES[id].label}
