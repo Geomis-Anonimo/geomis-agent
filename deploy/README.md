@@ -74,7 +74,12 @@ deploy/
 2. `images.yml` gera as 3 imagens, **bloqueia se o Trivy achar HIGH/CRITICAL com correção** e publica no GHCR
    com as tags `sha-<7 caracteres do commit>` e `latest`.
 3. O job `deploy` entra na VPS pela chave restrita e roda `deploy-geomis.sh <backend|agent|web> sha-xxxxxxx`
-   (`kubectl set image` + `rollout status`).
+   (`kubectl set image` + `rollout status`), pelo [`scripts/deploy-vps.sh`](../scripts/deploy-vps.sh):
+   - uma conexão SSH só, reaproveitada para os três apps, com até 6 tentativas e espera crescente
+     (só repete erro de conexão, código 255; falha do rollout não é repetida);
+   - se mesmo assim não conectar, o job `deploy-retry` tenta de outra máquina do GitHub (outro IP).
+   - Quando falha de vez, o log mostra o IP do executor. Confira na VPS se ele foi bloqueado:
+     `sudo fail2ban-client status sshd` (e o firewall do provedor).
 
 Proteja a `main` no GitHub (Settings → Branches): exigir PR e checks verdes. O token que o Geomis usa para
 versionar sites só consegue escrever na branch `sites`, nunca na `main`.

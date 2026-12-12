@@ -13,6 +13,8 @@ export function WhatsAppView() {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mentions, setMentions] = useState<string[]>([]);
+  const [newNumber, setNewNumber] = useState("");
 
   const connected = status?.state === "open";
 
@@ -24,8 +26,12 @@ export function WhatsAppView() {
   );
 
   const refresh = useCallback(async () => {
-    const [s, r, a] = await Promise.all([api<Status>("whatsapp/status"), api<Rule[]>("monitor-rules"), api<Alert[]>("alerts?limit=20")]);
+    const [s, r, a, m] = await Promise.all([
+      api<Status>("whatsapp/status"), api<Rule[]>("monitor-rules"), api<Alert[]>("alerts?limit=20"),
+      api<{ numbers: string[] }>("whatsapp/mention-numbers"),
+    ]);
     setStatus(s);
+    setMentions(m.numbers);
     setRules(r);
     setAlerts(a);
     if (s.state === "open") {
@@ -59,9 +65,13 @@ export function WhatsAppView() {
     }
   }
 
+  async function saveMentions(numbers: string[]) {
+    await api("whatsapp/mention-numbers", { method: "PUT", body: JSON.stringify({ numbers }) });
+  }
+
   return (
     <div className="space-y-6">
-      <ViewHeader title="WhatsApp" subtitle="Conexão por QR Code, grupo do agente e monitoramentos" />
+      <ViewHeader title="WhatsApp" subtitle="Conexão por QR Code, grupo do agente, menções e monitoramentos" />
 
       {msg && (
         <p className={`whitespace-pre-line rounded-lg px-4 py-3 text-sm ${msg.kind === "ok" ? "bg-accent-soft text-accent" : "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-danger"}`}>
@@ -139,6 +149,61 @@ export function WhatsAppView() {
             }
           />
         )}
+      </section>
+
+      {/* Menções */}
+      <section className="rounded-xl border border-line bg-panel p-5">
+        <h2 className="text-lg font-semibold">Menções</h2>
+        <p className="mt-1 text-sm text-muted">
+          Nos monitoramentos com &quot;Avisar quando me mencionarem&quot;, você recebe aviso quando alguém marcar um destes números:
+          o seu e, se quiser, outros (até 10). Use DDI + DDD + número; no Brasil, vale com ou sem o 9.
+        </p>
+        {mentions.length === 0 ? (
+          <p className="mt-4 text-sm text-warn">Nenhum número cadastrado: o aviso de menção está desligado.</p>
+        ) : (
+          <ul className="mt-4 flex flex-wrap gap-2">
+            {mentions.map((n) => (
+              <li key={n} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-3 py-1 text-sm">
+                <span className="tabular-nums">+{n}</span>
+                <button
+                  disabled={busy}
+                  aria-label={`Remover +${n}`}
+                  onClick={() => run(() => saveMentions(mentions.filter((x) => x !== n)), "Número removido.")}
+                  className="text-faint hover:text-danger disabled:opacity-60"
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form
+          className="mt-4 flex max-w-md flex-wrap gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const v = newNumber.trim();
+            if (v) run(async () => { await saveMentions([...mentions, v]); setNewNumber(""); }, "Número salvo.");
+          }}
+        >
+          <input
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            maxLength={30}
+            value={newNumber}
+            onChange={(e) => setNewNumber(e.target.value)}
+            placeholder="+55 11 99999-8888"
+            aria-label="Novo número"
+            className="min-w-0 flex-1 rounded-lg border border-line bg-ground px-3 py-2 text-base outline-none focus:border-accent sm:text-sm"
+          />
+          <button
+            type="submit"
+            disabled={busy || !newNumber.trim() || mentions.length >= 10}
+            className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-ink hover:opacity-90 disabled:opacity-50"
+          >
+            Adicionar
+          </button>
+        </form>
       </section>
 
       {/* Monitoramentos */}

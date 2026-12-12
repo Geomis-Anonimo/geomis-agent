@@ -22,8 +22,6 @@ export function ConfigView() {
   const [models, setModels] = useState<ModelOption[]>([]);
   const [current, setCurrent] = useState<CurrentModel | null>(null);
   const [notify, setNotify] = useState<NotifySettings | null>(null);
-  const [mentions, setMentions] = useState<string[]>([]);
-  const [newNumber, setNewNumber] = useState("");
   const [devices, setDevices] = useState<PushDevice[]>([]);
   const [thisDevice, setThisDevice] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
@@ -38,16 +36,11 @@ export function ConfigView() {
       api<PushDevice[]>("notifications/push/devices"), api<Session[]>("sessions"),
     ]);
     setModels(m); setCurrent(c); setNotify(n); setDevices(d); setSessions(s);
-    setMentions((await api<{ numbers: string[] }>("whatsapp/mention-numbers")).numbers);
     setThisDevice(Boolean(await currentSubscription().catch(() => null)));
   }, []);
 
   useEffect(() => { setTheme(getTheme()); setCanPush(pushSupported()); load().catch((e: Error) => setMsg({ kind: "err", text: e.message })); }, [load, setMsg]);
   useShareContext("Configurações", current ? `Modelo do chat do painel: ${current.alias}. Troca automática no limite: ${current.fallback ?? "desligada"}.` : "");
-
-  async function saveMentions(numbers: string[]) {
-    setMentions((await api<{ numbers: string[] }>("whatsapp/mention-numbers", { method: "PUT", body: JSON.stringify({ numbers }) })).numbers);
-  }
 
   const enabled = (e: string, c: string) => notify?.rules.find((r) => r.event === e && r.channel === c)?.enabled ?? false;
   const channelReady = (c: NotifyRule["channel"]) => c === "WHATSAPP" ? notify?.whatsappReady : c === "DISCORD" ? Boolean(notify?.discordHint) : (notify?.pushDevices ?? 0) > 0;
@@ -67,32 +60,6 @@ export function ConfigView() {
           </Field>
           <p className="text-xs text-muted">Troca automática no limite: <b>{current?.fallback ?? "desligada"}</b></p>
         </div>
-      </Card>
-
-      <Card title="Menções no WhatsApp">
-        <p className="mb-3 text-xs text-muted">
-          Nos monitoramentos com &quot;Avisar quando me mencionarem&quot;, você recebe alerta quando alguém marcar um destes números.
-          Use DDI + DDD + número (ex.: 5511999998888). No Brasil, vale com ou sem o 9.
-        </p>
-        {mentions.length === 0 ? (
-          <p className="mb-3 text-xs text-warn">Nenhum número cadastrado: o alerta de menção está desligado.</p>
-        ) : (
-          <ul className="mb-3 flex flex-wrap gap-2">
-            {mentions.map((n) => (
-              <li key={n} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-2.5 py-1 text-sm">
-                <span className="tabular-nums">+{n}</span>
-                <button className="text-faint hover:text-danger" disabled={busy} aria-label={`Remover +${n}`}
-                  onClick={() => run(() => saveMentions(mentions.filter((x) => x !== n)), "Número removido.")}>×</button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <form className="flex max-w-md gap-2"
-          onSubmit={(e) => { e.preventDefault(); const v = newNumber.trim(); if (!v) return; run(async () => { await saveMentions([...mentions, v]); setNewNumber(""); }, "Número salvo."); }}>
-          <input type="tel" inputMode="tel" value={newNumber} onChange={(e) => setNewNumber(e.target.value)} placeholder="+55 11 99999-8888"
-            maxLength={30} autoComplete="tel" className={inputCls} aria-label="Novo número" />
-          <Button type="submit" disabled={busy || !newNumber.trim() || mentions.length >= 10}>Adicionar</Button>
-        </form>
       </Card>
 
       <Card title="Notificações">

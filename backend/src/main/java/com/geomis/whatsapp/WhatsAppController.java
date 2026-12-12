@@ -52,7 +52,7 @@ public class WhatsAppController {
         return evolution.fetchGroups();
     }
 
-    /** Configurações → Menções no WhatsApp: números que contam como "me mencionaram" nos monitoramentos. */
+    /** WhatsApp → Menções: números que contam como "me mencionaram" nos monitoramentos. */
     @GetMapping("/mention-numbers")
     public MentionNumbersDto mentionNumbers() {
         return new MentionNumbersDto(settings.mentionNumbers());

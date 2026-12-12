@@ -6,7 +6,7 @@ name: images
 on:
   push:
     branches: [main]
-    paths: ["backend/**", "agent/**", "web/**", ".github/workflows/images.yml"]
+    paths: ["backend/**", "agent/**", "web/**", "scripts/deploy-vps.sh", ".github/workflows/images.yml"]
   workflow_dispatch:
 
 permissions:
@@ -56,25 +56,47 @@ jobs:
           docker push "${{ steps.img.outputs.name }}:${{ steps.img.outputs.tag }}"
           docker push "${{ steps.img.outputs.name }}:latest"
 
+  # A porta 22 da VPS às vezes não responde a um executor do GitHub (timeout). O script repete com espera
+  # crescente; se ainda assim falhar, "deploy-retry" tenta de outra máquina (outro IP), sem rodar à mão.
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true # quem decide o resultado é o deploy-retry
     concurrency: deploy-geomis
+    outputs:
+      ok: ${{ steps.vps.outputs.ok }}
     steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts/deploy-vps.sh
+          sparse-checkout-cone-mode: false
       - name: Atualizar na VPS
+        id: vps
         env:
           SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
           TARGET: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+          TAG: sha-${{ github.sha }}
         run: |
-          if [ -z "$SSH_KEY" ]; then
-            echo "::warning::Segredo VPS_SSH_KEY não configurado: imagens publicadas, deploy na VPS pulado."
-            exit 0
-          fi
-          mkdir -p ~/.ssh
-          echo "$SSH_KEY" > ~/.ssh/id_ed25519
-          echo "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/id_ed25519
-          for app in backend agent web; do
-            ssh "$TARGET" "$app sha-${GITHUB_SHA::7}"
-          done
+          TAG="${TAG:0:11}" bash scripts/deploy-vps.sh
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+  deploy-retry:
+    needs: [build, deploy]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.deploy.outputs.ok != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency: deploy-geomis
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts/deploy-vps.sh
+          sparse-checkout-cone-mode: false
+      - name: Atualizar na VPS (outra máquina)
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+          TAG: sha-${{ github.sha }}
+        run: TAG="${TAG:0:11}" bash scripts/deploy-vps.sh

@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Números que contam como "me mencionaram" nos monitoramentos (Configurações → Menções no WhatsApp).
+ * Números que contam como "me mencionaram" nos monitoramentos (WhatsApp → Menções).
  * Só dígitos, com DDI e DDD. Celular do Brasil vale com e sem o 9 extra, porque contas antigas do
  * WhatsApp ainda usam o JID sem ele (55 11 8xxx-xxxx).
  */

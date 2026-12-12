@@ -51,7 +51,7 @@ public class MonitorWatcher {
                 title + "\nDe: " + msg.senderName() + "\nMotivo: " + reason + "\n\n\"" + excerpt + "\"", "/whatsapp"));
     }
 
-    /** Números de Configurações → Menções no WhatsApp. Lista vazia = alerta de menção desligado. */
+    /** Números de WhatsApp → Menções. Lista vazia = alerta de menção desligado. */
     boolean mentionsOwner(IncomingMessage msg) {
         return MentionNumbers.mentioned(settings.mentionNumbers(), msg.mentionedJids(), msg.text());
     }
