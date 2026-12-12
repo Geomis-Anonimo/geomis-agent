@@ -6,6 +6,7 @@ type Method = "GET" | "POST" | "PUT" | "DELETE";
 
 const ID = String.raw`\d{1,12}`;
 const SLUG = String.raw`[a-z0-9-]{1,40}`;
+const UUID = String.raw`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`;
 
 /** Lista fechada do que o navegador pode chamar no backend. Nada fora dela passa. */
 const ALLOWED: Array<[Method, RegExp]> = [
@@ -18,8 +19,11 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["GET", /^agent\/model$/],
   ["PUT", /^agent\/model$/],
   ["POST", /^agent\/chat$/],
-  ["GET", /^agent\/messages$/],
-  ["POST", /^agent\/reset$/],
+  ["GET", /^agent\/conversations(\/current)?$/],
+  ["POST", /^agent\/conversations$/],
+  ["GET", new RegExp(`^agent/conversations/${UUID}(/messages|/model)?$`)],
+  ["PUT", new RegExp(`^agent/conversations/${UUID}/model$`)],
+  ["DELETE", new RegExp(`^agent/conversations/${UUID}$`)],
   // WhatsApp e monitoramentos
   ["GET", /^whatsapp\/status$/],
   ["POST", /^whatsapp\/connect$/],

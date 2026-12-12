@@ -13,4 +13,6 @@ public interface ConversationMessageRepository extends JpaRepository<Conversatio
             String conversationId, OffsetDateTime since, Pageable page);
 
     List<ConversationMessage> findByConversationIdOrderByCreatedAtDesc(String conversationId, Pageable page);
+
+    void deleteByConversationId(String conversationId);
 }

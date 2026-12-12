@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { runClaude } from "./providers/claude.js";
 import { runOpenAI } from "./providers/openai.js";
 import { parseTools, toolsConfigured } from "./tools.js";
-import type { ChatRequest, HistoryMessage, Provider } from "./types.js";
+import type { Channel, ChatRequest, HistoryMessage, Provider } from "./types.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN ?? "";
@@ -68,6 +68,7 @@ function parseChatRequest(raw: unknown): ChatRequest {
   if (body.text.length > MAX_TEXT_CHARS) throw new HttpError(400, "Mensagem longa demais");
 
   const provider: Provider = body.provider === "openai" ? "openai" : "claude";
+  const channel: Channel = body.channel === "web" ? "web" : "whatsapp";
   const model = typeof body.model === "string" && MODEL.test(body.model) ? body.model : undefined;
   const sessionId =
     typeof body.sessionId === "string" && SESSION_ID.test(body.sessionId) ? body.sessionId : undefined;
@@ -87,6 +88,7 @@ function parseChatRequest(raw: unknown): ChatRequest {
   return {
     text: body.text,
     provider,
+    channel,
     model,
     sessionId: provider === "claude" ? sessionId : undefined,
     history,

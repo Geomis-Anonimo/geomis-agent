@@ -1,42 +1,129 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { api, type ChatMessage, type CurrentModel, type ModelOption } from "@/lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, ApiError, type ChatMessage, type Conversation, type CurrentModel, type ModelOption } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace";
 import { Markdown } from "@/lib/markdown";
 import { Icon } from "./icons";
 
+/** Conversa aberta, compartilhada entre os chats da página (mesa e painéis) e entre recarregamentos. */
+const ACTIVE_KEY = "geomis_chat_conversation";
+const ACTIVE_EVENT = "geomis:chat-conversation";
+
+function readActive(): string | null {
+  try {
+    return localStorage.getItem(ACTIVE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function announceActive(id: string) {
+  try {
+    localStorage.setItem(ACTIVE_KEY, id);
+  } catch {}
+  window.dispatchEvent(new CustomEvent<string>(ACTIVE_EVENT, { detail: id }));
+}
+
+/** "agora", "há 5 min", "14:32", "ontem", "12/11". */
+function when(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const now = new Date();
+  const min = Math.round((now.getTime() - d.getTime()) / 60000);
+  if (min < 1) return "agora";
+  if (min < 60) return `há ${min} min`;
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  if (diff === 0) return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  if (diff === 1) return "ontem";
+  return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", ...(d.getFullYear() !== now.getFullYear() ? { year: "2-digit" } : {}) });
+}
+
 /**
  * Chat com o Geomis. O contexto de todos os painéis abertos vai junto automaticamente;
  * o dono pode tirar um painel da próxima mensagem clicando no chip.
+ * "Nova" começa outra conversa; "Recentes" lista as anteriores para continuar de onde parou.
  */
 export function Chat({ onClose }: { onClose?: () => void }) {
   const { all } = useWorkspace(); // o provider muda a cada atualização de painel: re-renderiza sozinho
+  const [conversation, setConversation] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [loading, setLoading] = useState(true);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [models, setModels] = useState<ModelOption[]>([]);
   const [current, setCurrent] = useState<CurrentModel | null>(null);
+  const [showRecent, setShowRecent] = useState(false);
+  const [recent, setRecent] = useState<Conversation[] | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const wanted = useRef<string | null>(null); // evita que uma resposta antiga sobrescreva a conversa escolhida depois
 
   const contexts = all();
 
-  useEffect(() => {
-    api<ChatMessage[]>("agent/messages?limit=60").then(setMessages).catch(() => {});
-    api<ModelOption[]>("agent/models").then(setModels).catch(() => {});
-    api<CurrentModel>("agent/model").then(setCurrent).catch(() => {});
+  /** Abre uma conversa (null = a mais recente). Id inválido ou apagado cai na mais recente. */
+  const open = useCallback(async (id: string | null, announce = true) => {
+    wanted.current = id;
+    setLoading(true);
+    setError(null);
+    try {
+      let conv: Conversation;
+      try {
+        conv = await api<Conversation>(id ? `agent/conversations/${id}` : "agent/conversations/current");
+      } catch (e) {
+        if (!id || !(e instanceof ApiError) || e.status !== 404) throw e;
+        conv = await api<Conversation>("agent/conversations/current");
+      }
+      const [msgs, model] = await Promise.all([
+        api<ChatMessage[]>(`agent/conversations/${conv.id}/messages?limit=200`),
+        api<CurrentModel>(`agent/conversations/${conv.id}/model`),
+      ]);
+      if (wanted.current !== id) return;
+      setConversation(conv.id);
+      setMessages(msgs);
+      setCurrent(model);
+      setExcluded(new Set());
+      if (announce) announceActive(conv.id);
+    } catch (e) {
+      if (wanted.current === id) setError((e as Error).message);
+    } finally {
+      if (wanted.current === id) setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    open(readActive(), false);
+    api<ModelOption[]>("agent/models").then(setModels).catch(() => {});
+  }, [open]);
+
+  // Outro chat da página trocou de conversa: acompanha
+  useEffect(() => {
+    function onChange(e: Event) {
+      const id = (e as CustomEvent<string>).detail;
+      if (id && id !== conversation && !sending) open(id, false);
+    }
+    window.addEventListener(ACTIVE_EVENT, onChange);
+    return () => window.removeEventListener(ACTIVE_EVENT, onChange);
+  }, [conversation, sending, open]);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
   }, [messages, sending]);
 
+  const loadRecent = useCallback(() => {
+    api<Conversation[]>("agent/conversations?limit=50").then(setRecent).catch((e) => setError((e as Error).message));
+  }, []);
+
+  useEffect(() => {
+    if (showRecent) loadRecent();
+  }, [showRecent, loadRecent]);
+
   async function send(e?: React.FormEvent) {
     e?.preventDefault();
     const t = text.trim();
-    if (!t || sending) return;
+    if (!t || sending || !conversation) return;
     setSending(true);
     setError(null);
     setText("");
@@ -44,10 +131,14 @@ export function Chat({ onClose }: { onClose?: () => void }) {
     setMessages((m) => [...m, optimistic]);
     try {
       const context = contexts.filter((c) => !excluded.has(c.title));
-      const res = await api<{ reply: string }>("agent/chat", { method: "POST", body: JSON.stringify({ text: t, context }) });
+      const res = await api<{ reply: string; conversation: string }>("agent/chat", {
+        method: "POST",
+        body: JSON.stringify({ text: t, context, conversation }),
+      });
       setMessages((m) => [...m, { id: -Date.now() - 1, role: "assistant", content: res.reply, provider: null, model: null, createdAt: new Date().toISOString() }]);
       setExcluded(new Set());
-      api<CurrentModel>("agent/model").then(setCurrent).catch(() => {});
+      api<CurrentModel>(`agent/conversations/${conversation}/model`).then(setCurrent).catch(() => {});
+      if (showRecent) loadRecent();
     } catch (err) {
       setError((err as Error).message);
       setText(t);
@@ -58,33 +149,66 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   }
 
   async function changeModel(alias: string) {
+    if (!conversation) return;
     try {
-      setCurrent(await api<CurrentModel>("agent/model", { method: "PUT", body: JSON.stringify({ model: alias }) }));
+      setCurrent(await api<CurrentModel>(`agent/conversations/${conversation}/model`, { method: "PUT", body: JSON.stringify({ model: alias }) }));
     } catch (err) {
       setError((err as Error).message);
     }
   }
 
-  async function reset() {
-    await api("agent/reset", { method: "POST" }).catch(() => {});
-    setMessages((m) => [...m, { id: -Date.now(), role: "assistant", content: "— Conversa reiniciada. O histórico fica guardado, mas sai do contexto. —", provider: null, model: null, createdAt: new Date().toISOString() }]);
+  async function newConversation() {
+    if (sending) return;
+    try {
+      const conv = await api<Conversation>("agent/conversations", { method: "POST" });
+      setShowRecent(false);
+      await open(conv.id);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function pick(id: string) {
+    setShowRecent(false);
+    if (id !== conversation) await open(id);
+  }
+
+  async function remove(c: Conversation) {
+    if (!window.confirm(`Apagar a conversa "${c.title ?? "Sem título"}"? As mensagens não voltam.`)) return;
+    try {
+      await api(`agent/conversations/${c.id}`, { method: "DELETE" });
+      setRecent((list) => list?.filter((x) => x.id !== c.id) ?? null);
+      if (c.id === conversation) await open(null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-panel">
-      <header className="flex items-center gap-2 border-b border-line px-3 py-2">
+      <header className="flex items-center gap-1.5 border-b border-line px-3 py-2">
         <Icon name="chat" className="h-4 w-4 text-accent" />
         <span className="text-sm font-semibold">Geomis</span>
         <select
           value={current?.alias ?? ""}
           onChange={(e) => changeModel(e.target.value)}
-          className="ml-auto max-w-36 truncate rounded-md border border-line bg-ground px-1.5 py-1 text-xs"
+          disabled={!conversation}
+          className="ml-auto max-w-32 truncate rounded-md border border-line bg-ground px-1.5 py-1 text-xs"
           aria-label="Modelo"
         >
           {current && !models.some((m) => m.alias === current.alias) && <option value={current.alias}>{current.alias}</option>}
           {models.map((m) => <option key={m.alias} value={m.alias}>{m.label}</option>)}
         </select>
-        <button onClick={reset} className="rounded-md px-1.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink" title="Nova conversa">Nova</button>
+        <button
+          onClick={() => setShowRecent((s) => !s)}
+          className={`rounded-md p-1 hover:bg-raised hover:text-ink ${showRecent ? "bg-accent-soft text-accent" : "text-muted"}`}
+          title="Recentes"
+          aria-label="Conversas recentes"
+          aria-expanded={showRecent}
+        >
+          <Icon name="history" />
+        </button>
+        <button onClick={newConversation} disabled={sending} className="rounded-md px-1.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink disabled:opacity-40" title="Nova conversa">Nova</button>
         {onClose && (
           <button onClick={onClose} className="rounded-md p-1 text-muted hover:bg-raised hover:text-ink" aria-label="Fechar chat">
             <Icon name="close" />
@@ -92,34 +216,69 @@ export function Chat({ onClose }: { onClose?: () => void }) {
         )}
       </header>
 
-      <div ref={listRef} className="thin-scroll min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-4">
-        {messages.length === 0 && (
-          <div className="mx-auto mt-8 max-w-xs text-center text-sm text-faint">
-            Pergunte ou peça algo. O que está aberto nos painéis vai junto como contexto.
+      <div className="relative min-h-0 flex-1">
+        {showRecent && (
+          <div className="thin-scroll absolute inset-0 z-10 overflow-y-auto bg-panel px-2 py-3" aria-label="Conversas recentes">
+            <p className="px-2 pb-2 text-[10px] font-semibold uppercase tracking-wider text-faint">Recentes</p>
+            {recent === null && <p className="px-2 text-sm text-faint">Carregando…</p>}
+            {recent?.length === 0 && <p className="px-2 text-sm text-faint">Nenhuma conversa ainda.</p>}
+            <ul className="space-y-0.5">
+              {recent?.map((c) => (
+                <li key={c.id} className="group flex items-center gap-1">
+                  <button
+                    onClick={() => pick(c.id)}
+                    disabled={sending}
+                    aria-current={c.id === conversation ? "true" : undefined}
+                    className={`flex min-w-0 flex-1 items-baseline gap-2 rounded-lg px-2 py-2 text-left text-sm transition disabled:opacity-50 ${
+                      c.id === conversation ? "bg-accent-soft text-accent" : "text-ink hover:bg-raised"
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{c.title ?? "Sem título"}</span>
+                    <span className="shrink-0 text-[11px] text-faint">{when(c.lastMessageAt)}</span>
+                  </button>
+                  <button
+                    onClick={() => remove(c)}
+                    className="rounded-md p-1.5 text-faint opacity-60 hover:bg-raised hover:text-danger group-hover:opacity-100"
+                    aria-label={`Apagar conversa ${c.title ?? ""}`}
+                    title="Apagar"
+                  >
+                    <Icon name="trash" className="h-3.5 w-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
-        {messages.map((m) => (
-          <div key={m.id} className={m.role === "user" ? "flex justify-end" : "flex"}>
-            <div
-              className={`max-w-[88%] rounded-2xl px-3 py-2 text-sm ${
-                m.role === "user" ? "whitespace-pre-wrap rounded-br-md bg-accent text-accent-ink" : "rounded-bl-md border border-line bg-raised"
-              }`}
-            >
-              {m.role === "user" ? m.content : <Markdown source={m.content} />}
+
+        <div ref={listRef} className="thin-scroll h-full space-y-3 overflow-y-auto px-3 py-4">
+          {!loading && messages.length === 0 && (
+            <div className="mx-auto mt-8 max-w-xs text-center text-sm text-faint">
+              Pergunte ou peça algo. O que está aberto nos painéis vai junto como contexto.
             </div>
-          </div>
-        ))}
-        {sending && (
-          <div className="flex">
-            <div className="rounded-2xl rounded-bl-md border border-line bg-raised px-3 py-2 text-sm text-muted">
-              <span className="inline-flex gap-1">
-                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted" />
-                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:120ms]" />
-                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:240ms]" />
-              </span>
+          )}
+          {messages.map((m) => (
+            <div key={m.id} className={m.role === "user" ? "flex justify-end" : "flex"}>
+              <div
+                className={`max-w-[88%] rounded-2xl px-3 py-2 text-sm ${
+                  m.role === "user" ? "whitespace-pre-wrap rounded-br-md bg-accent text-accent-ink" : "rounded-bl-md border border-line bg-raised"
+                }`}
+              >
+                {m.role === "user" ? m.content : <Markdown source={m.content} />}
+              </div>
             </div>
-          </div>
-        )}
+          ))}
+          {sending && (
+            <div className="flex">
+              <div className="rounded-2xl rounded-bl-md border border-line bg-raised px-3 py-2 text-sm text-muted">
+                <span className="inline-flex gap-1">
+                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted" />
+                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:120ms]" />
+                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:240ms]" />
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       <form onSubmit={send} className="border-t border-line p-3">
@@ -156,7 +315,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
             placeholder="Mensagem para o Geomis…"
             className="min-h-6 flex-1 resize-none bg-transparent py-1 text-base outline-none md:text-sm"
           />
-          <button type="submit" disabled={!text.trim() || sending} className="rounded-lg bg-accent p-1.5 text-accent-ink disabled:opacity-40" aria-label="Enviar">
+          <button type="submit" disabled={!text.trim() || sending || !conversation} className="rounded-lg bg-accent p-1.5 text-accent-ink disabled:opacity-40" aria-label="Enviar">
             <Icon name="send" />
           </button>
         </div>

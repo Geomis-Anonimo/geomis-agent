@@ -1,5 +1,8 @@
 export type Provider = "claude" | "openai";
 
+/** Por onde o dono está falando: o painel web ou o grupo do agente no WhatsApp. */
+export type Channel = "web" | "whatsapp";
+
 export interface HistoryMessage {
   role: "user" | "assistant";
   content: string;
@@ -15,6 +18,7 @@ export interface ToolSpec {
 export interface ChatRequest {
   text: string;
   provider: Provider;
+  channel: Channel;
   model?: string;
   /** Sessão do Claude Agent SDK, só quando a conversa continua no Claude. */
   sessionId?: string;

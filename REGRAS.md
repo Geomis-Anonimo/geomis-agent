@@ -297,10 +297,22 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - Sem sessão para retomar (troca de provedor, sessão perdida, conversa nova), o agente recebe as
   **últimas 30 mensagens** do Postgres como contexto.
 - O que **não** passa de um provedor para outro: chamadas de ferramenta e raciocínio interno. Só o texto.
-- `/reiniciar-conversa` não apaga nada: move a marca `context_since`, e o histórico anterior sai do contexto.
+- `/reiniciar-conversa` (WhatsApp) não apaga nada: move a marca `context_since`, e o histórico anterior sai do contexto.
+- **Painel: várias conversas, como os "Recentes" do Claude.** Cada conversa tem id `web:<uuid>` e dono (`owner` = e-mail).
+  - "Nova" cria outra conversa (reaproveita uma vazia; só entra nos Recentes após a 1ª mensagem).
+  - "Recentes" lista as conversas do dono (título = 1ª mensagem); abrir uma continua com o contexto dela.
+  - Apagar remove a conversa e as mensagens; o registro de ferramentas e aprovações fica, para auditoria.
+  - O navegador só vê o uuid; o backend confere o dono em toda rota (conversa de outro dono = 404).
+
+### 11.1.1 O que o agente sabe sobre a mensagem
+- **Canal**: o backend manda `channel` (`web` ou `whatsapp`) e o prompt muda: no painel, Markdown e sem
+  comandos `/`; no WhatsApp, formatação do WhatsApp.
+- **Data e hora**: todo prompt traz a data e a hora atuais no fuso do dono (`OWNER_TIMEZONE`, padrão
+  `America/Sao_Paulo`). O container roda em UTC; não há conta de "menos 3 horas" (e o horário de verão fica certo).
 
 ### 11.2 Escolha de modelo
-- Por conversa (grupo do agente no WhatsApp, ou `web:<e-mail>` no painel), salva em `agent_conversation`.
+- Por conversa (grupo do agente no WhatsApp, ou cada conversa `web:<uuid>` do painel), salva em `agent_conversation`.
+  Conversa nova do painel herda o modelo da última usada pelo dono.
 - Apelidos em `ModelCatalog` (backend). Para atualizar a versão de um modelo, mude só lá.
 - Padrão de conversa nova: `AGENT_DEFAULT_MODEL` (padrão `sonnet`).
 - Trocar entre modelos do Claude mantém a sessão. Trocar de provedor descarta a sessão e usa o histórico.

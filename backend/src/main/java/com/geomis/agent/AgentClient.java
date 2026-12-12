@@ -112,6 +112,7 @@ public class AgentClient {
         // Ferramentas desta conversa (skills internas + MCPs ativos no canal). O agente só recebe
         // nome/descrição/esquema e um runId; quem executa e confere permissão é o backend.
         String channel = ToolCatalog.channelOf(conv.getConversationId());
+        body.put("channel", channel); // o prompt muda: painel (Markdown) ou grupo do WhatsApp
         List<ToolCatalog.ToolSpec> specs = tools.toolsFor(channel);
         RunRegistry.Run run = runs.open(conv.getConversationId(), channel, conv.getProvider(), conv.getModel(),
                 specs.stream().map(ToolCatalog.ToolSpec::name).collect(Collectors.toSet()));

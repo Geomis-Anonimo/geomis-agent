@@ -63,6 +63,58 @@ public class ConversationService {
     @Transactional
     public void append(String conversationId, String role, String content, String provider, String model) {
         messages.save(new ConversationMessage(conversationId, role, content, provider, model));
+        conversations.findById(conversationId).ifPresent(c -> c.messageAdded(role, content));
+    }
+
+    // ---------- conversas do painel (Recentes) ----------
+
+    /** Recentes do dono, a mais nova primeiro. Conversas vazias não entram. */
+    @Transactional(readOnly = true)
+    public List<AgentConversation> webRecent(String owner, int limit) {
+        return conversations.findByOwnerAndLastMessageAtNotNullOrderByLastMessageAtDesc(
+                owner, PageRequest.of(0, Math.min(Math.max(limit, 1), 100)));
+    }
+
+    /** Conversa nova. Reaproveita uma vazia, se houver; herda o modelo da última usada. */
+    @Transactional
+    public AgentConversation webCreate(String owner) {
+        Optional<AgentConversation> empty = conversations.findFirstByOwnerAndLastMessageAtIsNullOrderByCreatedAtDesc(owner);
+        if (empty.isPresent()) return empty.get();
+        ModelCatalog.Choice choice = conversations.findFirstByOwnerOrderByUpdatedAtDesc(owner)
+                .flatMap(c -> ModelCatalog.resolve(c.getModelAlias()))
+                .orElse(defaultChoice);
+        return conversations.save(AgentConversation.web(owner, choice));
+    }
+
+    /** Conversa que o painel abre sem escolha: a mais recente, ou uma nova. */
+    @Transactional
+    public AgentConversation webCurrent(String owner) {
+        List<AgentConversation> recent = webRecent(owner, 1);
+        return recent.isEmpty() ? webCreate(owner) : recent.get(0);
+    }
+
+    /** Conversa do painel pelo id público, conferindo o dono (de outro dono = não existe). */
+    @Transactional(readOnly = true)
+    public AgentConversation webOwned(String owner, String publicId) {
+        if (publicId == null || !WEB_ID.matcher(publicId).matches()) throw notFound();
+        return conversations.findById("web:" + publicId)
+                .filter(c -> owner.equals(c.getOwner()))
+                .orElseThrow(ConversationService::notFound);
+    }
+
+    /** Apaga a conversa e as mensagens (o registro de ferramentas e aprovações fica, para auditoria). */
+    @Transactional
+    public void webDelete(String owner, String publicId) {
+        AgentConversation c = webOwned(owner, publicId);
+        messages.deleteByConversationId(c.getConversationId());
+        conversations.delete(c);
+    }
+
+    private static final java.util.regex.Pattern WEB_ID =
+            java.util.regex.Pattern.compile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+
+    private static BusinessException notFound() {
+        return new BusinessException(org.springframework.http.HttpStatus.NOT_FOUND, "Conversa não encontrada.");
     }
 
     /** Histórico desde o último /reiniciar-conversa, em ordem cronológica. */

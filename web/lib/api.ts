@@ -55,7 +55,8 @@ export const STATE_LABEL: Record<string, string> = {
 // ---------- agente ----------
 export type ModelOption = { alias: string; provider: string; model: string | null; label: string };
 export type CurrentModel = { alias: string; provider: string; model: string | null; fallback: string | null };
-export type ChatMessage = { id: number; role: "user" | "assistant"; content: string; provider: string | null; model: string | null; createdAt: string };
+export type Conversation = { id: string; title: string | null; model: string; createdAt: string; lastMessageAt: string | null };
+export type ChatMessage ={ id: number; role: "user" | "assistant"; content: string; provider: string | null; model: string | null; createdAt: string };
 export type Session = { id: string; userAgent: string | null; createdAt: string; expiresAt: string; current: boolean };
 
 // ---------- MCP e ferramentas ----------
