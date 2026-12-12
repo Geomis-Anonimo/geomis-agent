@@ -44,6 +44,11 @@ management:
   endpoint:
     health:
       show-details: never
+  # O health não testa o SMTP do Gmail: deixava a resposta com ~1,7 s (o probe espera 1 s) e
+  # uma instabilidade no Gmail faria o Kubernetes reiniciar o backend à toa.
+  health:
+    mail:
+      enabled: false
 
 geomis:
   jwt-secret: ${JWT_SECRET:}

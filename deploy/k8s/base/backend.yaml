@@ -60,10 +60,12 @@ spec:
             capabilities: { drop: [ALL] }
           startupProbe:
             exec: { command: ["sh", "-c", "wget -qO- http://127.0.0.1:8081/actuator/health | grep -q UP"] }
+            timeoutSeconds: 5
             periodSeconds: 5
             failureThreshold: 36
           livenessProbe:
             exec: { command: ["sh", "-c", "wget -qO- http://127.0.0.1:8081/actuator/health | grep -q UP"] }
+            timeoutSeconds: 5
             periodSeconds: 30
           resources:
             requests: { cpu: 200m, memory: 512Mi }
