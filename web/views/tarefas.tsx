@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, COLUNAS, type Prioridade, type Projeto, type Squad, type StatusTarefa, type Tarefa } from "@/lib/api";
+import { api, COLUNAS, fmt, type Prioridade, type Projeto, type Squad, type StatusTarefa, type Tarefa } from "@/lib/api";
 import { loadLocal, saveLocal, useShareContext } from "@/lib/workspace";
 import { Badge, Button, Empty, Field, Modal, Notice, ViewHeader, inputCls, useAction } from "@/components/ui";
 import { Icon } from "@/components/icons";
@@ -19,6 +19,7 @@ export function TarefasView() {
   const [editing, setEditing] = useState<Tarefa | { status: StatusTarefa } | null>(null);
   const [manage, setManage] = useState(false);
   const [dragId, setDragId] = useState<number | null>(null);
+  const [focoId, setFocoId] = useState<number | null>(null); // tarefa clicada: vai inteira para o contexto do chat
   const { busy, msg, setMsg, run } = useAction();
 
   const loadSquads = useCallback(async () => {
@@ -48,10 +49,13 @@ export function TarefasView() {
     return m;
   }, [tarefas]);
 
+  const foco = tarefas.find((t) => t.id === focoId) ?? null;
+
   useShareContext(
-    `Tarefas${squad ? ` · ${squad.nome}` : ""}`,
+    `Tarefas${squad ? ` · ${squad.nome}` : ""}${foco ? ` · #${foco.id}` : ""}`,
     squad
-      ? COLUNAS.map((c) => `${c.label}:\n${byCol[c.status].slice(0, 30).map((t) => `  #${t.id} [${t.prioridade}] ${t.titulo}${t.motivoBloqueio ? ` (bloqueio: ${t.motivoBloqueio})` : ""}`).join("\n") || "  —"}`).join("\n")
+      ? (foco ? `${detalhe(foco)}\n\nBoard:\n` : "")
+        + COLUNAS.map((c) => `${c.label}:\n${byCol[c.status].slice(0, 30).map((t) => `  #${t.id} [${t.prioridade}] ${t.titulo}${t.motivoBloqueio ? ` (bloqueio: ${t.motivoBloqueio})` : ""}`).join("\n") || "  —"}`).join("\n")
       : "",
   );
 
@@ -89,6 +93,16 @@ export function TarefasView() {
         }
       />
       <div className="mb-3"><Notice msg={msg} onClose={() => setMsg(null)} /></div>
+      {foco ? (
+        <div className="mb-3 flex items-center gap-2 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-sm">
+          <Icon name="chat" className="h-4 w-4 shrink-0 text-accent" />
+          <span className="min-w-0 flex-1 truncate">No contexto do chat: <b>#{foco.id}</b> {foco.titulo}</span>
+          <Button size="sm" variant="ghost" onClick={() => setEditing(foco)}>Editar</Button>
+          <button onClick={() => setFocoId(null)} className="text-lg leading-none text-muted hover:text-ink" aria-label="Tirar a tarefa do contexto">×</button>
+        </div>
+      ) : squads.length > 0 && (
+        <p className="mb-2 text-[11px] text-faint">Clique numa tarefa para levá-la ao chat com todos os detalhes.</p>
+      )}
 
       {squads.length === 0 ? (
         <Empty>Crie um squad em “Squads e projetos” para começar o board.</Empty>
@@ -119,10 +133,19 @@ export function TarefasView() {
                     onDragEnd={() => setDragId(null)}
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={(e) => { e.preventDefault(); e.stopPropagation(); if (dragId && dragId !== t.id) move(dragId, col.status, t.id); setDragId(null); }}
-                    onClick={() => setEditing(t)}
-                    className={`cursor-pointer rounded-lg border border-line bg-panel p-2.5 text-sm shadow-sm transition hover:border-accent ${dragId === t.id ? "opacity-40" : ""} ${busy ? "pointer-events-none" : ""}`}
+                    onClick={() => setFocoId((cur) => (cur === t.id ? null : t.id))}
+                    onDoubleClick={() => setEditing(t)}
+                    title="Clique para levar ao chat · duplo clique para editar"
+                    aria-pressed={focoId === t.id}
+                    className={`group cursor-pointer rounded-lg border bg-panel p-2.5 text-sm shadow-sm transition hover:border-accent ${focoId === t.id ? "border-accent ring-2 ring-accent/40" : "border-line"} ${dragId === t.id ? "opacity-40" : ""} ${busy ? "pointer-events-none" : ""}`}
                   >
-                    <p className="leading-snug">{t.titulo}</p>
+                    <div className="flex items-start justify-between gap-1">
+                      <p className="leading-snug">{t.titulo}</p>
+                      <button onClick={(e) => { e.stopPropagation(); setEditing(t); }} aria-label={`Editar tarefa #${t.id}`}
+                        className="shrink-0 rounded p-0.5 text-faint opacity-60 hover:bg-raised hover:text-ink group-hover:opacity-100">
+                        <Icon name="edit" className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-1">
                       <Badge tone={PRIO_TONE[t.prioridade]}>{t.prioridade.toLowerCase()}</Badge>
                       {t.projetoNome && <span className="max-w-full truncate text-[11px] text-faint">{t.projetoNome}</span>}
@@ -150,6 +173,20 @@ export function TarefasView() {
       {manage && <ManageSquads squads={squads} onClose={() => setManage(false)} onChanged={async () => { await loadSquads(); await loadBoard(); }} />}
     </div>
   );
+}
+
+/** Tarefa completa para o contexto do chat (a descrição é cortada para caber no limite do contexto). */
+function detalhe(t: Tarefa): string {
+  const col = COLUNAS.find((c) => c.status === t.status)?.label ?? t.status;
+  return [
+    `Tarefa selecionada: #${t.id} ${t.titulo}`,
+    `Coluna: ${col} · Prioridade: ${t.prioridade.toLowerCase()}${t.projetoNome ? ` · Projeto: ${t.projetoNome}` : ""}`,
+    t.tags.length ? `Tags: ${t.tags.map((g) => `#${g}`).join(" ")}` : "",
+    t.motivoBloqueio ? `Bloqueio: ${t.motivoBloqueio}` : "",
+    t.link ? `Link: ${t.link}` : "",
+    `Criada em ${fmt(t.criadaEm)} · atualizada em ${fmt(t.atualizadaEm)}${t.concluidaEm ? ` · concluída em ${fmt(t.concluidaEm)}` : ""}`,
+    t.descricao ? `Descrição:\n${t.descricao.length > 3000 ? `${t.descricao.slice(0, 3000)}…` : t.descricao}` : "Sem descrição.",
+  ].filter(Boolean).join("\n");
 }
 
 function TarefaForm({ squadId, projetos, initial, status, onClose, onSaved }: {

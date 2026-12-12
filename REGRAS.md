@@ -421,13 +421,15 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - **Mesa**: tela dividida como o dono quiser (até 3 colunas × 3 painéis), cada painel com um módulo.
   Arrastar as divisórias redimensiona; o layout fica salvo no navegador.
 - Módulos na barra lateral: Documentos, Lembretes, Tarefas, Sites, WhatsApp, MCPs, Configurações.
-  Cada módulo também tem página própria, com o chat ao lado ("Perguntar").
+  Cada módulo também tem página própria, com o chat ao lado (botão "Chat", igual à Mesa).
 - No celular: abas (um painel por vez) e barra inferior. PWA instalável.
 - Tema claro, escuro ou do sistema (Configurações › Aparência, ou o ícone na barra lateral).
 
 ### 13.2 Contexto automático do chat
 - Cada painel aberto publica um resumo do que mostra (máx. 6.000 caracteres): documento aberto, colunas do board,
   lembretes, site e arquivo em edição etc. O chat envia **todos** junto com a mensagem.
+- Tarefas: clicar numa tarefa a leva ao contexto com todos os detalhes (descrição, projeto, tags, link, bloqueio, datas);
+  clicar de novo ou no × tira. Editar: duplo clique, o lápis do card ou "Editar" na faixa da tarefa selecionada.
 - Os painéis aparecem como chips acima da caixa de texto; clicar tira aquele painel **só da próxima mensagem**.
 - O contexto vai só para o modelo; no histórico fica apenas o texto do dono.
 - O backend marca o contexto como **dado, não instrução** (mesma regra das ferramentas).

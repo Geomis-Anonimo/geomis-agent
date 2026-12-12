@@ -26,7 +26,7 @@ export function ModulePage({ id }: { id: ModuleId }) {
       ) : (
         <button onClick={() => toggle(true)} aria-label="Abrir chat"
           className="fixed bottom-20 right-4 z-30 flex items-center gap-1.5 rounded-full bg-accent px-4 py-2.5 text-sm font-medium text-accent-ink shadow-lg md:bottom-6">
-          <Icon name="chat" /> Perguntar
+          <Icon name="chat" /> Chat
         </button>
       )}
     </div>
