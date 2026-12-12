@@ -38,6 +38,7 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
+            readOnlyRootFilesystem: true
           readinessProbe:
             exec: { command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d geomis"] }
             periodSeconds: 10
@@ -48,9 +49,12 @@ spec:
             - { name: data, mountPath: /var/lib/postgresql/data }
             - { name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
             - { name: run, mountPath: /var/run/postgresql }
+            - { name: tmp, mountPath: /tmp }
       volumes:
         - name: init
           configMap: { name: postgres-init, defaultMode: 0555 }
+        - name: tmp
+          emptyDir: {}
         - name: run
           emptyDir: {}
   volumeClaimTemplates:

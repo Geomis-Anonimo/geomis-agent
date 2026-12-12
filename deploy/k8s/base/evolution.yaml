@@ -30,6 +30,19 @@ spec:
     spec:
       automountServiceAccountToken: false
       securityContext: { seccompProfile: { type: RuntimeDefault } }
+      # A Evolution, ao iniciar, recria prisma/migrations e roda "prisma generate" (grava em node_modules/.prisma).
+      # O disco do container fica somente leitura; só essas pastas são graváveis, copiadas da imagem antes de subir.
+      initContainers:
+        - name: prepara-escrita
+          image: evoapicloud/evolution-api:v2.3.7
+          command: ["sh", "-c", "cp -a /evolution/prisma/. /w/prisma/ && cp -a /evolution/node_modules/.prisma/. /w/dotprisma/"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - { name: prisma, mountPath: /w/prisma }
+            - { name: dotprisma, mountPath: /w/dotprisma }
       containers:
         - name: evolution
           image: evoapicloud/evolution-api:v2.3.7
@@ -57,11 +70,20 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
+            readOnlyRootFilesystem: true
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits: { memory: 1Gi }
           volumeMounts:
             - { name: instances, mountPath: /evolution/instances }
+            - { name: prisma, mountPath: /evolution/prisma }
+            - { name: dotprisma, mountPath: /evolution/node_modules/.prisma }
+            - { name: home, mountPath: /root }   # cache e logs do npx
+            - { name: tmp, mountPath: /tmp }
       volumes:
         - name: instances
           persistentVolumeClaim: { claimName: evolution-instances }
+        - { name: prisma, emptyDir: {} }
+        - { name: dotprisma, emptyDir: {} }
+        - { name: home, emptyDir: {} }
+        - { name: tmp, emptyDir: {} }
