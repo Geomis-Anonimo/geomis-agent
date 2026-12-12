@@ -36,8 +36,8 @@ spec:
                   pg_dump -h postgres -U "$PGUSER" -d evolution -Fc -f "${F%.dump}-evolution.dump" || true
                   ls -l /backup
               env:
-                - { name: PGUSER, valueFrom: { secretKeyRef: { name: geomis-secrets, key: POSTGRES_USER } } }
-                - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: geomis-secrets, key: POSTGRES_PASSWORD } } }
+                - { name: PGUSER, valueFrom: { secretKeyRef: { name: app-env, key: POSTGRES_USER } } }
+                - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: app-env, key: POSTGRES_PASSWORD } } }
               securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
               volumeMounts: [{ name: backup, mountPath: /backup }]
           containers:

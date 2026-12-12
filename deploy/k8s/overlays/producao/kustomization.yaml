@@ -1,4 +1,4 @@
-# Produção: troque OWNER (usuário do GitHub) e o domínio. As tags das imagens são atualizadas pela pipeline.
+# Produção (VPS k3s). As imagens ficam em "latest" aqui; o deploy automático troca para sha-<commit> com "kubectl set image".
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:

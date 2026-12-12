@@ -18,7 +18,7 @@ spec:
       labels: { app: web }
     spec:
       automountServiceAccountToken: false
-      imagePullSecrets: [{ name: ghcr-pull }]   # imagens privadas no GHCR (ver deploy/README.md)
+      imagePullSecrets: [{ name: ghcr }]   # imagens privadas no GHCR (ver deploy/README.md)
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -31,7 +31,7 @@ spec:
             - configMapRef: { name: geomis-config }
           env:
             - { name: BACKEND_URL, value: "http://backend:8080" }
-            - { name: SERVICE_TOKEN, valueFrom: { secretKeyRef: { name: geomis-secrets, key: SERVICE_TOKEN } } }
+            - { name: SERVICE_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: SERVICE_TOKEN } } }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

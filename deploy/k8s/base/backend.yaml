@@ -19,7 +19,7 @@ spec:
       labels: { app: backend }
     spec:
       automountServiceAccountToken: false
-      imagePullSecrets: [{ name: ghcr-pull }]   # imagens privadas no GHCR (ver deploy/README.md)
+      imagePullSecrets: [{ name: ghcr }]   # imagens privadas no GHCR (ver deploy/README.md)
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -33,27 +33,27 @@ spec:
             - configMapRef: { name: geomis-config }
           env:
             - { name: DB_URL, value: "jdbc:postgresql://postgres:5432/geomis" }
-            - { name: DB_USER, valueFrom: { secretKeyRef: { name: geomis-secrets, key: POSTGRES_USER } } }
-            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: geomis-secrets, key: POSTGRES_PASSWORD } } }
+            - { name: DB_USER, valueFrom: { secretKeyRef: { name: app-env, key: POSTGRES_USER } } }
+            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: app-env, key: POSTGRES_PASSWORD } } }
             - { name: EVOLUTION_URL, value: "http://evolution:8080" }
             - { name: WEBHOOK_BASE_URL, value: "http://backend:8080" }
             - { name: AGENT_URL, value: "http://agent:3001" }
             - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=75 -Djava.io.tmpdir=/tmp" }
             # segredos: um a um, para o backend não receber o que não usa
-            - { name: JWT_SECRET, valueFrom: { secretKeyRef: { name: geomis-secrets, key: JWT_SECRET } } }
-            - { name: OTP_SECRET, valueFrom: { secretKeyRef: { name: geomis-secrets, key: OTP_SECRET } } }
-            - { name: SERVICE_TOKEN, valueFrom: { secretKeyRef: { name: geomis-secrets, key: SERVICE_TOKEN } } }
-            - { name: INTERNAL_TOKEN, valueFrom: { secretKeyRef: { name: geomis-secrets, key: INTERNAL_TOKEN } } }
-            - { name: AGENT_TOKEN, valueFrom: { secretKeyRef: { name: geomis-secrets, key: AGENT_TOKEN } } }
-            - { name: MCP_ENCRYPTION_KEY, valueFrom: { secretKeyRef: { name: geomis-secrets, key: MCP_ENCRYPTION_KEY } } }
-            - { name: WEBHOOK_SECRET, valueFrom: { secretKeyRef: { name: geomis-secrets, key: WEBHOOK_SECRET } } }
-            - { name: EVOLUTION_API_KEY, valueFrom: { secretKeyRef: { name: geomis-secrets, key: EVOLUTION_API_KEY } } }
-            - { name: ALLOWED_EMAILS, valueFrom: { secretKeyRef: { name: geomis-secrets, key: ALLOWED_EMAILS } } }
-            - { name: OWNER_NUMBER, valueFrom: { secretKeyRef: { name: geomis-secrets, key: OWNER_NUMBER } } }
-            - { name: SMTP_USERNAME, valueFrom: { secretKeyRef: { name: geomis-secrets, key: SMTP_USERNAME } } }
-            - { name: SMTP_PASSWORD, valueFrom: { secretKeyRef: { name: geomis-secrets, key: SMTP_PASSWORD } } }
-            - { name: GITHUB_TOKEN, valueFrom: { secretKeyRef: { name: geomis-secrets, key: GITHUB_TOKEN, optional: true } } }
-            - { name: GITHUB_REPO, valueFrom: { secretKeyRef: { name: geomis-secrets, key: GITHUB_REPO, optional: true } } }
+            - { name: JWT_SECRET, valueFrom: { secretKeyRef: { name: app-env, key: JWT_SECRET } } }
+            - { name: OTP_SECRET, valueFrom: { secretKeyRef: { name: app-env, key: OTP_SECRET } } }
+            - { name: SERVICE_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: SERVICE_TOKEN } } }
+            - { name: INTERNAL_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: INTERNAL_TOKEN } } }
+            - { name: AGENT_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: AGENT_TOKEN } } }
+            - { name: MCP_ENCRYPTION_KEY, valueFrom: { secretKeyRef: { name: app-env, key: MCP_ENCRYPTION_KEY } } }
+            - { name: WEBHOOK_SECRET, valueFrom: { secretKeyRef: { name: app-env, key: WEBHOOK_SECRET } } }
+            - { name: EVOLUTION_API_KEY, valueFrom: { secretKeyRef: { name: app-env, key: EVOLUTION_API_KEY } } }
+            - { name: ALLOWED_EMAILS, valueFrom: { secretKeyRef: { name: app-env, key: ALLOWED_EMAILS } } }
+            - { name: OWNER_NUMBER, valueFrom: { secretKeyRef: { name: app-env, key: OWNER_NUMBER } } }
+            - { name: SMTP_USERNAME, valueFrom: { secretKeyRef: { name: app-env, key: SMTP_USERNAME } } }
+            - { name: SMTP_PASSWORD, valueFrom: { secretKeyRef: { name: app-env, key: SMTP_PASSWORD } } }
+            - { name: GITHUB_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: GITHUB_TOKEN, optional: true } } }
+            - { name: GITHUB_REPO, valueFrom: { secretKeyRef: { name: app-env, key: GITHUB_REPO, optional: true } } }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

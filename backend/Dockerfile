@@ -7,6 +7,8 @@ RUN mvn -q -B package -DskipTests
 
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
+# Correções de segurança do Alpine que ainda não entraram na imagem base (openssl, busybox, sqlite...)
+RUN apk upgrade --no-cache
 RUN addgroup -S -g 10001 geomis && adduser -S -u 10001 -G geomis geomis
 COPY --from=build /app/target/geomis-backend-*.jar app.jar
 USER geomis

@@ -5,7 +5,7 @@ Local você continua usando o `docker compose` da raiz. Aqui é a produção na 
 ```
 deploy/
   k8s/base/              # workloads, NetworkPolicies, Ingress, backup (Kustomize)
-  k8s/overlays/producao/ # domínio real + tags das imagens (a pipeline atualiza)
+  k8s/overlays/producao/ # domínio real, sem Ingress (Cloudflare Tunnel), Postgres compartilhado
   k8s/cert-manager/      # certificado curinga *.geomis-technologies.tech (DNS-01 Cloudflare)
   argocd/                # GitOps opcional: o cluster acompanha o repositório
 ```
@@ -18,7 +18,7 @@ deploy/
 | Imagens | GHCR (`ghcr.io/<você>/geomis-*`) | nada se perde |
 | Sites | Postgres + branch `sites` do monorepo (ao "Salvar versão") | nada se perde |
 | Banco (conversas, lembretes, docs, MCPs…) | Postgres na VPS | **backup diário** para fora (CronJob `geomis-backup`) |
-| Segredos | Secret `geomis-secrets` | guarde o `.env` num cofre (ex.: Bitwarden) |
+| Segredos | Secret `app-env` | guarde o `.env` num cofre (ex.: Bitwarden) |
 | Sessão do WhatsApp | Evolution | lê o QR Code de novo |
 
 ## Primeira vez
@@ -38,9 +38,9 @@ deploy/
 3. **Namespace e segredos** (nunca no Git):
    ```bash
    kubectl apply -f deploy/k8s/base/namespace.yaml
-   kubectl -n geomis create secret generic geomis-secrets --from-env-file=.env
+   kubectl -n geomis create secret generic app-env --from-env-file=.env
    # imagens privadas do GHCR: token clássico só com read:packages
-   kubectl -n geomis create secret docker-registry ghcr-pull \
+   kubectl -n geomis create secret docker-registry ghcr \
      --docker-server=ghcr.io --docker-username=<seu-usuario> --docker-password=<TOKEN_READ_PACKAGES>
    ```
    O `.env` é o mesmo do compose (ver `.env.example`). Em produção use `COOKIE_SECURE=true`.
@@ -60,17 +60,21 @@ deploy/
 5. **No overlay** `deploy/k8s/overlays/producao/kustomization.yaml`, troque `OWNER` pelo seu usuário do GitHub
    (só no `newName`; a pipeline faz isso sozinha depois) e confira o domínio.
 
-6. **Aplicar**:
-   - Sem Argo CD: `kubectl apply -k deploy/k8s/overlays/producao`
-   - Com Argo CD (recomendado): instale o Argo CD, ajuste `repoURL` em `deploy/argocd/application.yaml`
-     e `kubectl apply -f deploy/argocd/application.yaml`. A partir daí, merge na main = deploy.
+6. **Aplicar** (na VPS atual, publicado pelo Cloudflare Tunnel e usando o Postgres compartilhado; ver o overlay):
+   `kubectl apply -k deploy/k8s/overlays/producao`. Uma cópia renderizada fica em `~/k8s/geomis/geomis.yaml`
+   na VPS, como a dos outros apps. O Argo CD (`deploy/argocd/`) continua opcional.
+
+7. **Deploy automático** (mesmo padrão dos outros apps da VPS): uma chave SSH só deste repositório, presa por
+   `command="/home/<usuário>/deploy-geomis.sh",restrict` no `~/.ssh/authorized_keys`. Segredos do repositório:
+   `VPS_SSH_KEY` (chave privada), `VPS_KNOWN_HOSTS`, `VPS_USER` e `VPS_HOST`.
 
 ## Fluxo do dia a dia
 
 1. Push na `main` → `ci.yml` testa (Maven, `npm audit`, build, Trivy).
-2. `images.yml` gera as 3 imagens, **bloqueia se o Trivy achar HIGH/CRITICAL com correção**, publica no GHCR
-   e abre um PR `deploy: imagens <sha>` trocando as tags no overlay.
-3. Você aprova o PR → o Argo CD aplica.
+2. `images.yml` gera as 3 imagens, **bloqueia se o Trivy achar HIGH/CRITICAL com correção** e publica no GHCR
+   com as tags `sha-<7 caracteres do commit>` e `latest`.
+3. O job `deploy` entra na VPS pela chave restrita e roda `deploy-geomis.sh <backend|agent|web> sha-xxxxxxx`
+   (`kubectl set image` + `rollout status`).
 
 Proteja a `main` no GitHub (Settings → Branches): exigir PR e checks verdes. O token que o Geomis usa para
 versionar sites só consegue escrever na branch `sites`, nunca na `main`.

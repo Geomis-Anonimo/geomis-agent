@@ -1,12 +1,12 @@
-# Na main: gera as imagens, varre com Trivy, publica no GHCR e abre um PR atualizando as tags
-# em deploy/k8s/overlays/producao. Ao fazer merge desse PR, o Argo CD aplica no cluster.
-# A main fica protegida: nada vai para produção sem você aprovar o PR.
+# Na main: gera as imagens, varre com Trivy, publica no GHCR (tags sha-<commit> e latest) e atualiza a VPS.
+# Mesmo padrão dos outros apps da VPS: a chave SSH deste repositório só consegue rodar
+# /home/<usuário>/deploy-geomis.sh (forçado pelo "command=" no authorized_keys), que faz o "set image".
 name: images
 
 on:
   push:
     branches: [main]
-    paths: ["backend/**", "agent/**", "web/**"]
+    paths: ["backend/**", "agent/**", "web/**", ".github/workflows/images.yml"]
   workflow_dispatch:
 
 permissions:
@@ -19,6 +19,7 @@ jobs:
       contents: read
       packages: write
     strategy:
+      fail-fast: false
       matrix:
         app: [backend, agent, web]
     steps:
@@ -29,49 +30,51 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Nome da imagem
+      - name: Nome e tag da imagem
         id: img
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/geomis-${{ matrix.app }}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/geomis-${{ matrix.app }}" >> "$GITHUB_OUTPUT"
+          echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.app }}
           load: true
-          tags: ${{ steps.img.outputs.name }}:${{ github.sha }}
+          tags: |
+            ${{ steps.img.outputs.name }}:${{ steps.img.outputs.tag }}
+            ${{ steps.img.outputs.name }}:latest
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}
       - name: Trivy na imagem (bloqueia HIGH/CRITICAL com correção disponível)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: ${{ steps.img.outputs.name }}:${{ github.sha }}
+          image-ref: ${{ steps.img.outputs.name }}:${{ steps.img.outputs.tag }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
       - name: Publicar
-        run: docker push "${{ steps.img.outputs.name }}:${{ github.sha }}"
+        run: |
+          docker push "${{ steps.img.outputs.name }}:${{ steps.img.outputs.tag }}"
+          docker push "${{ steps.img.outputs.name }}:latest"
 
-  bump:
+  deploy:
     needs: build
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
+    concurrency: deploy-geomis
     steps:
-      - uses: actions/checkout@v5
-      - name: Atualiza as tags no overlay de produção e abre PR
+      - name: Atualizar na VPS
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
         run: |
-          set -e
-          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
-          F=deploy/k8s/overlays/producao/kustomization.yaml
-          # "name" continua igual ao da base (é por ele que o Kustomize acha a imagem); muda só newName e newTag
-          sed -i -E "s#newName: ghcr.io/[^/]+/(geomis-[a-z]+), newTag: [^ }]+#newName: ghcr.io/${OWNER}/\1, newTag: ${GITHUB_SHA}#g" "$F"
-          git diff --quiet && exit 0
-          BR="deploy/${GITHUB_SHA::7}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$BR"
-          git commit -am "deploy: imagens ${GITHUB_SHA::7}"
-          git push origin "$BR"
-          gh pr create --base main --head "$BR" --title "deploy: imagens ${GITHUB_SHA::7}" \
-            --body "Atualiza as imagens de produção para ${GITHUB_SHA}. Ao fazer merge, o Argo CD aplica no cluster."
+          if [ -z "$SSH_KEY" ]; then
+            echo "::warning::Segredo VPS_SSH_KEY não configurado: imagens publicadas, deploy na VPS pulado."
+            exit 0
+          fi
+          mkdir -p ~/.ssh
+          echo "$SSH_KEY" > ~/.ssh/id_ed25519
+          echo "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519
+          for app in backend agent web; do
+            ssh "$TARGET" "$app sha-${GITHUB_SHA::7}"
+          done

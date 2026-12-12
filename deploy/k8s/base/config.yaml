@@ -1,4 +1,4 @@
-# Configuração não secreta. Os segredos ficam no Secret "geomis-secrets" (criado à mão, nunca no Git).
+# Configuração não secreta. Os segredos ficam no Secret "app-env" (criado à mão, nunca no Git).
 apiVersion: v1
 kind: ConfigMap
 metadata:

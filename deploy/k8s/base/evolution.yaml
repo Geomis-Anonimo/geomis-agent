@@ -37,9 +37,9 @@ spec:
           env:
             - { name: SERVER_URL, value: "http://evolution:8080" }
             - { name: AUTHENTICATION_TYPE, value: apikey }
-            - { name: AUTHENTICATION_API_KEY, valueFrom: { secretKeyRef: { name: geomis-secrets, key: EVOLUTION_API_KEY } } }
+            - { name: AUTHENTICATION_API_KEY, valueFrom: { secretKeyRef: { name: app-env, key: EVOLUTION_API_KEY } } }
             - { name: AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES, value: "false" }
-            - { name: EVOLUTION_DB_PASSWORD, valueFrom: { secretKeyRef: { name: geomis-secrets, key: EVOLUTION_DB_PASSWORD } } }
+            - { name: EVOLUTION_DB_PASSWORD, valueFrom: { secretKeyRef: { name: app-env, key: EVOLUTION_DB_PASSWORD } } }
             - { name: DATABASE_ENABLED, value: "true" }
             - { name: DATABASE_PROVIDER, value: postgresql }
             - { name: DATABASE_CONNECTION_URI, value: "postgresql://evolution:$(EVOLUTION_DB_PASSWORD)@postgres:5432/evolution?schema=public" }

@@ -27,7 +27,7 @@ spec:
       labels: { app: agent }
     spec:
       automountServiceAccountToken: false
-      imagePullSecrets: [{ name: ghcr-pull }]   # imagens privadas no GHCR (ver deploy/README.md)
+      imagePullSecrets: [{ name: ghcr }]   # imagens privadas no GHCR (ver deploy/README.md)
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000   # usuário "node" da imagem
@@ -41,12 +41,12 @@ spec:
             - { name: PORT, value: "3001" }
             - { name: BACKEND_URL, value: "http://backend:8080" }
             - { name: HOME, value: /home/node }
-            - { name: INTERNAL_TOKEN, valueFrom: { secretKeyRef: { name: geomis-secrets, key: INTERNAL_TOKEN } } }
-            - { name: AGENT_TOKEN, valueFrom: { secretKeyRef: { name: geomis-secrets, key: AGENT_TOKEN } } }
-            - { name: ANTHROPIC_API_KEY, valueFrom: { secretKeyRef: { name: geomis-secrets, key: ANTHROPIC_API_KEY, optional: true } } }
-            - { name: CLAUDE_CODE_OAUTH_TOKEN, valueFrom: { secretKeyRef: { name: geomis-secrets, key: CLAUDE_CODE_OAUTH_TOKEN, optional: true } } }
-            - { name: OPENAI_API_KEY, valueFrom: { secretKeyRef: { name: geomis-secrets, key: OPENAI_API_KEY, optional: true } } }
-            - { name: OPENAI_MODEL, valueFrom: { secretKeyRef: { name: geomis-secrets, key: OPENAI_MODEL, optional: true } } }
+            - { name: INTERNAL_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: INTERNAL_TOKEN } } }
+            - { name: AGENT_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: AGENT_TOKEN } } }
+            - { name: ANTHROPIC_API_KEY, valueFrom: { secretKeyRef: { name: app-env, key: ANTHROPIC_API_KEY, optional: true } } }
+            - { name: CLAUDE_CODE_OAUTH_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: CLAUDE_CODE_OAUTH_TOKEN, optional: true } } }
+            - { name: OPENAI_API_KEY, valueFrom: { secretKeyRef: { name: app-env, key: OPENAI_API_KEY, optional: true } } }
+            - { name: OPENAI_MODEL, valueFrom: { secretKeyRef: { name: app-env, key: OPENAI_MODEL, optional: true } } }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

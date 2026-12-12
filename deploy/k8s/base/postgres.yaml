@@ -32,9 +32,9 @@ spec:
           env:
             - { name: POSTGRES_DB, value: geomis }
             - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
-            - { name: POSTGRES_USER, valueFrom: { secretKeyRef: { name: geomis-secrets, key: POSTGRES_USER } } }
-            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: geomis-secrets, key: POSTGRES_PASSWORD } } }
-            - { name: EVOLUTION_DB_PASSWORD, valueFrom: { secretKeyRef: { name: geomis-secrets, key: EVOLUTION_DB_PASSWORD } } }
+            - { name: POSTGRES_USER, valueFrom: { secretKeyRef: { name: app-env, key: POSTGRES_USER } } }
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: app-env, key: POSTGRES_PASSWORD } } }
+            - { name: EVOLUTION_DB_PASSWORD, valueFrom: { secretKeyRef: { name: app-env, key: EVOLUTION_DB_PASSWORD } } }
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: [ALL] }
