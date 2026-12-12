@@ -575,3 +575,74 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
     PR trocando as tags → merge → Argo CD aplica.
 - O `docker-compose.yml` continua para build e testes locais.
 
+
+## 18. Evolução do código pelo painel (planejado, ainda não implementado)
+
+Objetivo: o admin conversa no painel para mudar a aplicação (ex.: um quadro a mais no kanban), testa numa
+homologação e aprova; o resto (branch, PR, testes, merge, deploy) acontece sem abrir o VS Code.
+
+### 18.1 Regras
+1. **Só o admin, pelo painel**, pede mudança de código. Nunca pelo WhatsApp nem por outro canal.
+2. **Nunca commit na `main`.** Cada pedido vira uma branch `agente/<assunto>` e um Pull Request.
+3. **CI + homologação**: o PR roda os testes e sobe em `hml.geomistechnologies.tech` para o admin testar.
+4. **Aprovação no painel** faz o merge; o deploy segue o fluxo normal da `main`. Rejeitar fecha o PR.
+   Nos dois casos a homologação desliga. Se der problema em produção: "Voltar versão" (seção 18.5).
+5. **O agente não mexe no core** (seção 18.3).
+
+### 18.2 Onde o código é escrito
+- **No GitHub Actions, não na VPS.** O painel dispara o workflow `agente-codigo.yml` (`workflow_dispatch`)
+  com o id do pedido; o Claude Code roda na máquina descartável do GitHub, altera o código, roda os testes,
+  faz commit na branch `agente/*` e abre/atualiza o PR. Mensagens seguintes do mesmo pedido continuam na mesma branch.
+- A VPS não ganha compilador, git nem acesso de escrita ao repositório. Código escrito pela IA só roda na VPS
+  dentro da homologação (seção 18.4).
+- O texto do pedido sai do backend; o workflow busca o pedido no backend (token próprio, só leitura do pedido),
+  nunca recebe texto vindo do WhatsApp.
+
+### 18.3 Core (o agente não altera)
+Lista completa e única em `backend/src/main/resources/evolucao/core-paths.txt` (classe `evolucao.CorePaths`). Resumo:
+- `.github/**` (workflows, dependabot, CODEOWNERS)
+- `deploy/**`, `scripts/**`, `docker-compose.yml`, todo `Dockerfile`
+- Dependências: `pom.xml`, `package.json`, `package-lock.json` (só o admin adiciona biblioteca)
+- Migrações existentes: alterar, apagar ou renomear é core; criar uma migração **nova** pode
+- Segurança e acesso: `application.yml`, pacotes `config`, `auth` e `tools` do backend, `SendPolicy`, `AgentClient`,
+  regras e tokens dos Sites, `agent/src/` (server, tools, prompt, providers, bridge), `web/app/api/**` (BFF, login,
+  SSO), `web/app/login/**`, `web/proxy.ts`, `web/next.config.ts`, `web/lib/` (backend, session, config, hosts)
+- O próprio módulo de evolução de código (backend, tela e workflow)
+- `REGRAS.md`: o agente propõe a mudança de regra no texto do PR; quem altera é o admin
+
+Como isso é garantido (o repositório é privado no plano gratuito: **não há proteção de branch** no GitHub):
+- **Na hora do merge**: o backend de produção lista os arquivos do PR pela API do GitHub e **recusa aprovar** se algum
+  for do core. A lista fica no backend, que é core; um PR que tentasse mudá-la seria recusado pela versão em produção.
+- **Workflows**: o job que escreve código usa o `GITHUB_TOKEN`, que não tem permissão de alterar `.github/workflows`
+  (o GitHub recusa o push). Esse job só recebe a chave do Claude; nunca os segredos da VPS nem o token de merge.
+- **CI**: um job `core-protegido` falha em PR de branch `agente/*` que toque o core (aviso visível no PR e no painel).
+- **Merge** só pelo backend, com um token do GitHub que o agente nunca vê.
+
+### 18.4 Homologação
+- Sem branch `hml` fixa: a homologação roda **a branch do PR**. Imagens com tag `pr-<número>`.
+- Namespace `geomis-hml` no k3s, com limites de CPU e memória; desligada (réplicas 0) quando o PR fecha ou é aprovado.
+  Um PR por vez: um novo substitui o anterior.
+- **Nunca toca dados de produção**:
+  - Banco próprio `geomis_hml` (usuário dono só dele), recriado a cada subida: migração de PR rejeitado não sobra.
+  - Sem WhatsApp (Evolution não sobe na homologação).
+  - Segredos próprios (`INTERNAL_TOKEN`, `AGENT_TOKEN`… diferentes dos de produção).
+  - Chave de IA: uma chave separada e com limite de gasto, ou o agente desligado na homologação.
+- Deploy por uma **chave SSH separada**, forçada a `deploy-geomis-hml.sh` (só mexe no namespace `geomis-hml`).
+- `hml` entra na lista de nomes reservados dos Sites.
+
+### 18.5 Voltar versão
+- "Voltar versão" no painel redeploya a imagem `sha-<commit>` anterior (rápido) e abre um PR de revert do merge.
+
+### 18.6 O que precisa ser feito fora do repositório (pelo admin)
+- GitHub: segredo `CLAUDE_CODE_OAUTH_TOKEN` (ou `ANTHROPIC_API_KEY`) para o workflow; token fine-grained só deste
+  repositório (Contents + Pull requests + Actions: escrita) guardado como Secret do backend no k3s.
+- VPS: banco e usuário `geomis_hml`, namespace e Secrets da homologação, script `deploy-geomis-hml.sh` e a chave SSH
+  dele, rota `hml.geomistechnologies.tech` no Cloudflare Tunnel (antes da rota curinga).
+
+### 18.7 Fases
+1. ~~Core: lista no backend + job `core-protegido` no CI + `hml` reservado.~~ Feito.
+2. Workflow `agente-codigo.yml` (Claude Code no Actions) + pedidos no backend + tela "Evoluções" (conversa e status do PR).
+3. Homologação: overlay `deploy/k8s/overlays/hml`, imagens `pr-<n>`, subir/desligar.
+4. Aprovar/rejeitar no painel (merge com checagem do core) e "Voltar versão".
+5. **Por último**, com tudo testado: tirar o push direto na `main` de quem desenvolve pelo VS Code (Claude Code
+   local) e passar a usar só PR. Até lá o desenvolvimento destas fases continua com commit e push na `main`.

@@ -1,0 +1,57 @@
+# Core: o que o agente de evolução de código NÃO altera (REGRAS.md, seção 18.3).
+# Uma regra por linha. "**" = qualquer coisa (inclusive "/"); "*" = qualquer coisa dentro de um nome.
+# Fonte única: o backend checa o PR na hora de aprovar e o job "core-protegido" do CI lê ESTE arquivo da main.
+#
+# Migrações: alterar, apagar ou renomear uma já existente é sempre core; criar uma nova é permitido
+# (regra fixa no código, não nesta lista).
+
+# Pipeline, infraestrutura e scripts
+.github/**
+deploy/**
+scripts/**
+docker-compose.yml
+**/Dockerfile
+**/.dockerignore
+
+# Dependências (só o admin adiciona biblioteca)
+backend/pom.xml
+backend/mvnw*
+backend/.mvn/**
+**/package.json
+**/package-lock.json
+
+# Configuração e segurança do backend
+backend/src/main/resources/application.yml
+backend/src/main/java/com/geomis/config/**
+backend/src/main/java/com/geomis/auth/**
+backend/src/main/java/com/geomis/tools/**
+backend/src/main/java/com/geomis/whatsapp/SendPolicy.java
+backend/src/main/java/com/geomis/agent/AgentClient.java
+backend/src/main/java/com/geomis/sites/SiteRules.java
+backend/src/main/java/com/geomis/sites/SiteTokens.java
+
+# Agente (IA)
+agent/src/server.ts
+agent/src/tools.ts
+agent/src/prompt.ts
+agent/src/providers/**
+agent/src/bridge/**
+agent/tsconfig.json
+
+# Painel: login, BFF e proxy
+web/proxy.ts
+web/next.config.ts
+web/app/api/**
+web/app/login/**
+web/lib/backend.ts
+web/lib/session.ts
+web/lib/config.ts
+web/lib/hosts.ts
+
+# O próprio módulo de evolução de código
+backend/src/main/java/com/geomis/evolucao/**
+backend/src/main/resources/evolucao/**
+web/views/evolucoes.tsx
+
+# Regras do projeto: o agente propõe no texto do PR, quem altera é o admin
+REGRAS.md

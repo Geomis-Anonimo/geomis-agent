@@ -19,7 +19,8 @@ public final class SiteRules {
     /** Subdomínios que nunca podem virar site. */
     public static final Set<String> RESERVED = Set.of("www", "api", "app", "admin", "geomis", "geomis-agent", "painel",
             "mail", "smtp", "imap", "pop", "ftp", "ns1", "ns2", "evolution", "backend", "agent", "status", "static",
-            "cdn", "assets", "auth", "login", "sso", "vpn", "git", "k8s", "kubernetes", "traefik", "grafana", "argocd");
+            "cdn", "assets", "auth", "login", "sso", "vpn", "git", "k8s", "kubernetes", "traefik", "grafana", "argocd",
+            "hml", "homolog", "homologacao", "staging", "preview");
 
     /** Tipos servidos. Nada executável no servidor: o site roda só no navegador. */
     public static final Map<String, String> CONTENT_TYPES = Map.ofEntries(

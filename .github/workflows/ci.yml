@@ -53,3 +53,50 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+
+  # PR do agente de evolução (branch agente/*): falha se tocar o core (REGRAS.md 18.3).
+  # A lista é lida da branch de destino (main), nunca do próprio PR. O backend repete a checagem ao aprovar.
+  core-protegido:
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'agente/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - name: Arquivos do PR fora do core
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          git show "$BASE:backend/src/main/resources/evolucao/core-paths.txt" > "$RUNNER_TEMP/core.txt"
+          git diff --name-status -M "$BASE...HEAD" > "$RUNNER_TEMP/changes.txt"
+          node - "$RUNNER_TEMP/core.txt" "$RUNNER_TEMP/changes.txt" <<'JS'
+          const fs = require("fs");
+          const [coreFile, changesFile] = process.argv.slice(2);
+          const MIG = "backend/src/main/resources/db/migration/";
+          const esc = (c) => c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+          const glob = (r) => {
+            let re = "";
+            for (let i = 0; i < r.length; i++) {
+              const c = r[i];
+              if (c === "*" && r[i + 1] === "*") { i++; if (r[i + 1] === "/") { i++; re += "(?:.*/)?"; } else re += ".*"; }
+              else if (c === "*") re += "[^/]*";
+              else if (c === "?") re += "[^/]";
+              else re += esc(c);
+            }
+            return new RegExp("^" + re + "$", "i");
+          };
+          const rules = fs.readFileSync(coreFile, "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map(glob);
+          const isCore = (p) => rules.some((r) => r.test(p));
+          const bad = [];
+          for (const line of fs.readFileSync(changesFile, "utf8").split("\n").filter(Boolean)) {
+            const [st, a, b] = line.split("\t");
+            const paths = b ? [a, b] : [a];
+            if (paths.some(isCore)) bad.push(`${paths.join(" -> ")}: arquivo do core`);
+            else if (!st.startsWith("A") && paths.some((p) => p.startsWith(MIG))) bad.push(`${paths.join(" -> ")}: migração existente (crie uma nova)`);
+          }
+          if (bad.length) {
+            for (const b of bad) console.log(`::error::${b}`);
+            console.log(`\nEste PR toca o core (${bad.length} arquivo(s)). Só o admin altera esses arquivos.`);
+            process.exit(1);
+          }
+          console.log("Nenhum arquivo do core alterado.");
+          JS
