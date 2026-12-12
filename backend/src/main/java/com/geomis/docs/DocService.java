@@ -21,13 +21,21 @@ public class DocService {
     public record SearchHit(String path, String snippet) {}
 
     private final DocNodeRepository repo;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
-    public DocService(DocNodeRepository repo) {
+    public DocService(DocNodeRepository repo, org.springframework.context.ApplicationEventPublisher events) {
         this.repo = repo;
+        this.events = events;
     }
 
     public List<DocEntry> tree() {
         return repo.tree();
+    }
+
+    /** Avisos do padrão de pastas para criar este caminho (DocPattern). Caminho que já existe não gera aviso. */
+    public List<String> avisos(String rawPath, boolean folder) {
+        String path = path(rawPath);
+        return repo.existsByPath(path) ? List.of() : DocPattern.avisos(path, folder);
     }
 
     public DocNode read(String rawPath) {
@@ -48,6 +56,7 @@ public class DocService {
         if (n == null) {
             if (repo.countByFolderFalse() >= MAX_FILES) throw new BusinessException("Limite de " + MAX_FILES + " documentos.");
             ensureFolders(path);
+            events.publishEvent(new DocsChanged()); // arquivo novo (ex.: README de projeto)
             n = new DocNode(path, false);
         }
         n.setContent(c);
@@ -59,6 +68,7 @@ public class DocService {
         String path = path(rawPath);
         if (repo.existsByPath(path)) throw new BusinessException(HttpStatus.CONFLICT, "Já existe: " + path);
         ensureFolders(path + "/x");
+        events.publishEvent(new DocsChanged());
         return repo.findByPath(path).orElseThrow();
     }
 
@@ -68,6 +78,7 @@ public class DocService {
         List<DocNode> nodes = repo.subtree(path);
         if (nodes.isEmpty()) throw new BusinessException(HttpStatus.NOT_FOUND, "Não encontrado: " + path);
         repo.deleteAll(nodes);
+        events.publishEvent(new DocsChanged());
         return nodes.size();
     }
 
@@ -82,6 +93,7 @@ public class DocService {
         if (nodes.isEmpty()) throw new BusinessException(HttpStatus.NOT_FOUND, "Não encontrado: " + from);
         ensureFolders(to);
         for (DocNode n : nodes) n.setPath(to + n.getPath().substring(from.length()));
+        events.publishEvent(new DocsChanged());
     }
 
     public List<SearchHit> search(String q, int limit) {

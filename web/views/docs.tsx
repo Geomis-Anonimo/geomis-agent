@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, fmt, type DocEntry, type DocFile, type DocHit } from "@/lib/api";
 import { Markdown, resolveDocLink } from "@/lib/markdown";
-import { loadLocal, saveLocal, useShareContext } from "@/lib/workspace";
+import { loadLocal, OPEN_DOC_EVENT, saveLocal, useShareContext, type OpenDocDetail } from "@/lib/workspace";
 import { Button, Empty, Notice, inputCls, useAction } from "@/components/ui";
 import { Icon } from "@/components/icons";
 
@@ -25,6 +25,18 @@ function buildTree(entries: DocEntry[]): Node[] {
   return root.children;
 }
 
+/** Nenhum arquivo aberto: o chat recebe a lista de caminhos (o agente lê o conteúdo com ler_doc). */
+function docList(entries: DocEntry[]): string {
+  const files = entries.filter((e) => !e.folder).map((e) => e.path);
+  if (files.length === 0) return "Nenhum documento.";
+  let out = `${files.length} documentos (nenhum aberto). Caminhos:\n`;
+  for (const [i, p] of files.entries()) {
+    if (out.length + p.length > 5400) { out += `… e mais ${files.length - i}.`; break; }
+    out += `${p}\n`;
+  }
+  return out.trim();
+}
+
 export function DocsView() {
   const [entries, setEntries] = useState<DocEntry[]>([]);
   const [open, setOpen] = useState<Set<string>>(() => new Set(loadLocal<string[]>("geomis_docs_open", [])));
@@ -42,11 +54,29 @@ export function DocsView() {
   useEffect(() => { loadTree().catch((e: Error) => setMsg({ kind: "err", text: e.message })); }, [loadTree, setMsg]);
   useEffect(() => { saveLocal("geomis_docs_open", [...open]); }, [open]);
 
+  // Link clicado em outro painel (ex.: tarefa): o primeiro painel de Documentos aberto atende
+  const openRef = useRef<(path: string) => Promise<void>>(async () => {});
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const d = (e as CustomEvent<OpenDocDetail>).detail;
+      if (d.handled) return;
+      d.handled = true;
+      openRef.current(d.path).catch(() => {});
+    };
+    window.addEventListener(OPEN_DOC_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_DOC_EVENT, onOpen);
+  }, []);
+  // Página /docs?path=…: abre o arquivo pedido
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search).get("path");
+    if (p) openRef.current(p).catch(() => {});
+  }, []);
+
   const tree = useMemo(() => buildTree(entries), [entries]);
 
   useShareContext(
     current ? `Documento · ${current.path}` : "Documentos",
-    current ? `Arquivo aberto: ${current.path}\n\n${(editing ? draft : current.content).slice(0, 5500)}` : `${entries.filter((e) => !e.folder).length} documentos. Nenhum aberto.`,
+    current ? `Arquivo aberto: ${current.path}\n\n${(editing ? draft : current.content).slice(0, 5500)}` : docList(entries),
   );
 
   async function openFile(path: string) {
@@ -62,6 +92,8 @@ export function DocsView() {
     });
   }
 
+  openRef.current = openFile;
+
   async function save() {
     if (!current) return;
     await run(async () => {
@@ -72,10 +104,22 @@ export function DocsView() {
     }, "Salvo.");
   }
 
+  /** Confere o caminho contra o padrão de pastas (README.md da raiz de Documentos). Fora do padrão: pergunta se cria assim mesmo. */
+  async function segueOPadrao(path: string, folder: boolean): Promise<boolean> {
+    try {
+      const { avisos } = await api<{ avisos: string[] }>("docs/check", { method: "POST", body: JSON.stringify({ path, folder }) });
+      if (avisos.length === 0) return true;
+      return confirm(`Fora do padrão de pastas (README.md da raiz de Documentos):\n\n• ${avisos.join("\n• ")}\n\nCriar assim mesmo?`);
+    } catch {
+      return true; // sem a checagem, não trava a criação
+    }
+  }
+
   async function newItem(folder: boolean) {
     const base = current ? current.path.split("/").slice(0, -1).join("/") : "";
     const name = prompt(folder ? "Nome da pasta (caminho completo):" : "Caminho do novo arquivo:", base ? `${base}/${folder ? "" : "novo.md"}` : folder ? "" : "novo.md")?.trim();
     if (!name) return;
+    if (!(await segueOPadrao(name, folder))) return;
     await run(async () => {
       if (folder) await api("docs/folder", { method: "POST", body: JSON.stringify({ path: name }) });
       else {
@@ -89,6 +133,7 @@ export function DocsView() {
   async function rename(path: string) {
     const to = prompt("Novo caminho:", path)?.trim();
     if (!to || to === path) return;
+    if (!(await segueOPadrao(to, entries.find((e) => e.path === path)?.folder ?? false))) return;
     await run(async () => {
       await api("docs/move", { method: "POST", body: JSON.stringify({ from: path, to }) });
       await loadTree();

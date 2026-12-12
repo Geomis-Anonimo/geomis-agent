@@ -40,6 +40,21 @@ function when(iso: string | null): string {
   return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", ...(d.getFullYear() !== now.getFullYear() ? { year: "2-digit" } : {}) });
 }
 
+type Attached = { id: string; name: string; chars: number; preview: string };
+const MAX_ATTACHMENTS = 5;
+const MAX_ATTACHMENT_BYTES = 7 * 1024 * 1024;
+const ACCEPT = ".txt,.md,.pdf,.vtt,.srt,.csv,.json,.log";
+const ACCEPT_EXT = /\.(txt|md|markdown|pdf|vtt|srt|csv|json|log|ya?ml|xml|html)$/i;
+
+function toBase64(f: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
+    r.onerror = () => reject(new Error("Não consegui ler o arquivo."));
+    r.readAsDataURL(f);
+  });
+}
+
 /**
  * Chat com o Geomis. O contexto de todos os painéis abertos vai junto automaticamente;
  * o dono pode tirar um painel da próxima mensagem clicando no chip.
@@ -54,6 +69,9 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
+  const [attachments, setAttachments] = useState<Attached[]>([]);
+  const [uploading, setUploading] = useState(0);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [models, setModels] = useState<ModelOption[]>([]);
   const [current, setCurrent] = useState<CurrentModel | null>(null);
   const [showRecent, setShowRecent] = useState(false);
@@ -120,20 +138,47 @@ export function Chat({ onClose }: { onClose?: () => void }) {
     if (showRecent) loadRecent();
   }, [showRecent, loadRecent]);
 
+  /** Anexa arquivos (TXT, PDF…): o backend extrai o texto e devolve um id que vai junto da próxima mensagem. */
+  async function attach(files: FileList | File[] | null) {
+    if (!files) return;
+    for (const f of Array.from(files)) {
+      if (attachments.length + uploading >= MAX_ATTACHMENTS) { setError(`No máximo ${MAX_ATTACHMENTS} anexos por mensagem.`); break; }
+      if (!ACCEPT_EXT.test(f.name)) { setError(`${f.name}: envie TXT ou PDF (também .md, .vtt, .srt, .csv, .json).`); continue; }
+      if (f.size > MAX_ATTACHMENT_BYTES) { setError(`${f.name} passa de 7 MB.`); continue; }
+      setUploading((n) => n + 1);
+      setError(null);
+      try {
+        const a = await api<Attached>("agent/attachments", {
+          method: "POST",
+          body: JSON.stringify({ name: f.name, contentBase64: await toBase64(f) }),
+        });
+        setAttachments((cur) => [...cur, a]);
+      } catch (err) {
+        setError(`${f.name}: ${(err as Error).message}`);
+      } finally {
+        setUploading((n) => n - 1);
+      }
+    }
+    if (fileRef.current) fileRef.current.value = "";
+  }
+
   async function send(e?: React.FormEvent) {
     e?.preventDefault();
-    const t = text.trim();
-    if (!t || sending || !conversation) return;
+    const sent = attachments;
+    const t = text.trim() || (sent.length ? "Segue o anexo." : "");
+    if (!t || sending || uploading > 0 || !conversation) return;
     setSending(true);
     setError(null);
     setText("");
-    const optimistic: ChatMessage = { id: -Date.now(), role: "user", content: t, provider: null, model: null, createdAt: new Date().toISOString() };
+    setAttachments([]);
+    const shown = sent.length ? `${t}\n${sent.map((a) => `\n📎 ${a.name} · ${a.chars} caracteres`).join("")}` : t;
+    const optimistic: ChatMessage = { id: -Date.now(), role: "user", content: shown, provider: null, model: null, createdAt: new Date().toISOString() };
     setMessages((m) => [...m, optimistic]);
     try {
       const context = contexts.filter((c) => !excluded.has(c.title));
       const res = await api<{ reply: string; conversation: string }>("agent/chat", {
         method: "POST",
-        body: JSON.stringify({ text: t, context, conversation }),
+        body: JSON.stringify({ text: t, context, conversation, attachments: sent.map((a) => a.id) }),
       });
       setMessages((m) => [...m, { id: -Date.now() - 1, role: "assistant", content: res.reply, provider: null, model: null, createdAt: new Date().toISOString() }]);
       setExcluded(new Set());
@@ -141,7 +186,8 @@ export function Chat({ onClose }: { onClose?: () => void }) {
       if (showRecent) loadRecent();
     } catch (err) {
       setError((err as Error).message);
-      setText(t);
+      setText(text.trim() ? t : "");
+      setAttachments(sent);
       setMessages((m) => m.filter((x) => x.id !== optimistic.id));
     } finally {
       setSending(false);
@@ -303,7 +349,30 @@ export function Chat({ onClose }: { onClose?: () => void }) {
           </div>
         )}
         {error && <p className="mb-2 text-xs text-danger">{error}</p>}
-        <div className="flex items-end gap-2 rounded-xl border border-line bg-ground px-2 py-1.5 focus-within:border-accent">
+        {(attachments.length > 0 || uploading > 0) && (
+          <div className="mb-2 flex flex-wrap gap-1.5" aria-label="Anexos">
+            {attachments.map((a) => (
+              <span key={a.id} title={a.preview} className="flex max-w-full items-center gap-1 rounded-lg border border-line bg-raised px-2 py-0.5 text-[11px]">
+                <span className="truncate">📎 {a.name}</span>
+                <span className="shrink-0 text-faint">{a.chars.toLocaleString("pt-BR")} car.</span>
+                <button type="button" onClick={() => setAttachments((cur) => cur.filter((x) => x.id !== a.id))}
+                  className="shrink-0 text-muted hover:text-ink" aria-label={`Tirar ${a.name}`}>×</button>
+              </span>
+            ))}
+            {uploading > 0 && <span className="rounded-lg border border-dashed border-line px-2 py-0.5 text-[11px] text-faint">Lendo arquivo…</span>}
+          </div>
+        )}
+        <div
+          onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+          onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); attach(e.dataTransfer.files); } }}
+          className="flex items-end gap-2 rounded-xl border border-line bg-ground px-2 py-1.5 focus-within:border-accent"
+        >
+          <input ref={fileRef} type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => attach(e.target.files)} />
+          <button type="button" onClick={() => fileRef.current?.click()} disabled={sending}
+            className="rounded-lg p-1.5 text-muted hover:bg-raised hover:text-ink disabled:opacity-40"
+            aria-label="Anexar arquivo (TXT ou PDF)" title="Anexar arquivo (TXT ou PDF, até 7 MB)">
+            <Icon name="plus" />
+          </button>
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -315,11 +384,11 @@ export function Chat({ onClose }: { onClose?: () => void }) {
             placeholder="Mensagem para o Geomis…"
             className="min-h-6 flex-1 resize-none bg-transparent py-1 text-base outline-none md:text-sm"
           />
-          <button type="submit" disabled={!text.trim() || sending || !conversation} className="rounded-lg bg-accent p-1.5 text-accent-ink disabled:opacity-40" aria-label="Enviar">
+          <button type="submit" disabled={(!text.trim() && attachments.length === 0) || sending || uploading > 0 || !conversation} className="rounded-lg bg-accent p-1.5 text-accent-ink disabled:opacity-40" aria-label="Enviar">
             <Icon name="send" />
           </button>
         </div>
-        <p className="mt-1 text-[10px] text-faint">Enter envia · Shift+Enter quebra linha · ações sensíveis pedem sua aprovação</p>
+        <p className="mt-1 text-[10px] text-faint">Enter envia · Shift+Enter quebra linha · + ou arraste para anexar TXT/PDF · ações sensíveis pedem sua aprovação</p>
       </form>
     </div>
   );

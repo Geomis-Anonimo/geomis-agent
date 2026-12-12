@@ -82,8 +82,10 @@ export type Lembrete = {
 // ---------- tarefas ----------
 export type StatusTarefa = "A_FAZER" | "FAZENDO" | "BLOQUEADO" | "FEITO";
 export type Prioridade = "BAIXA" | "MEDIA" | "ALTA" | "URGENTE";
-export type Squad = { id: number; slug: string; nome: string; ordem: number; arquivado: boolean; contagem: Record<string, number> };
-export type Projeto = { id: number; squadId: number; slug: string; nome: string; descricao: string | null; contextoMd: string | null; arquivado: boolean; contagem: Record<string, number> };
+/** Empresa = pasta da raiz de Documentos (o board espelha as pastas). */
+export type Empresa = { id: number; slug: string; nome: string; pasta: string; arquivado: boolean };
+export type Squad = { id: number; slug: string; nome: string; ordem: number; arquivado: boolean; contagem: Record<string, number>; empresaId: number | null; pasta: string | null };
+export type Projeto = { id: number; squadId: number; slug: string; nome: string; descricao: string | null; contextoMd: string | null; arquivado: boolean; contagem: Record<string, number>; pasta: string | null };
 export type Tarefa = {
   id: number; squadId: number; squadSlug: string | null; projetoId: number | null; projetoSlug: string | null; projetoNome: string | null;
   titulo: string; descricao: string | null; status: StatusTarefa; prioridade: Prioridade; tags: string[]; link: string | null;

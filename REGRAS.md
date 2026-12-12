@@ -218,7 +218,8 @@ Squad e projeto são achados pelo slug ou pelo nome, sem acento. Comandos de rem
 - Migrations com Flyway (`backend/src/main/resources/db/migration`).
 - Tabelas: `login_code`, `auth_session`, `agent_conversation`, `conversation_message`, `app_setting`, `monitor_rule`, `agent_sent_message`, `monitor_alert`, `mcp_server`, `tool_permission`, `tool_event`, `tool_approval`,
   `lembrete`, `lembrete_disparo`, `squad`, `projeto`, `tarefa`, `doc_node`, `site`, `site_file`, `site_sso_code`,
-  `notification_rule`, `push_subscription`, `agent_write_target`, `agent_scheduled_message`, `whatsapp_group`.
+  `notification_rule`, `push_subscription`, `agent_write_target`, `agent_scheduled_message`, `whatsapp_group`, `empresa`,
+  `agent_attachment`.
 - **Não** guardamos todas as mensagens. Só regras, alertas (trecho da mensagem) e IDs enviados.
 - Remoção de regra é soft delete (`active = false`).
 
@@ -375,9 +376,15 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 | `geomis__remover_monitoramento` | Perguntar antes (destrutiva) |
 | `geomis__enviar_mensagem_whatsapp` | Perguntar antes (só nas conversas liberadas na tela WhatsApp; envia na hora ou agendado; seção 4.1) |
 | `geomis__listar_conversas_liberadas`, `geomis__listar_mensagens_agendadas`, `geomis__cancelar_mensagem_agendada` | Liberada |
+| Lembretes: `listar_lembretes`, `criar_lembrete`, `atualizar_lembrete` | Liberada |
+| Tarefas: `listar_squads_projetos`, `criar_squad`, `criar_projeto`, `listar_tarefas`, `criar_tarefa`, `mover_tarefa` | Liberada |
+| Documentos: `listar_docs`, `ler_doc`, `buscar_docs`, `salvar_doc` | Liberada |
+| Anexos do chat: `ler_anexo` | Liberada |
+| Sites: `listar_sites`, `criar_site`, `listar_arquivos_site`, `ler_arquivo_site`, `salvar_arquivo_site`, `salvar_versao_site` | Liberada |
+| `remover_lembrete`, `remover_tarefa`, `apagar_doc`, `apagar_arquivo_site` | Perguntar antes (destrutiva) |
 
 - **Não existe** `criar_monitoramento`: monitoramento novo continua só pelo modelo preenchido (seção 6). O agente devolve o modelo pronto para o dono reenviar.
-- Lembretes, Tarefas, Documentos e Sites viram skills quando forem migrados para o backend (é só registrar um bean `InternalSkill`).
+- Todas com o prefixo `geomis__`. Skill nova = registrar um bean `InternalSkill`.
 
 ### 12.3 Caminho de uma chamada
 1. O backend monta a lista de ferramentas da conversa: skills internas + MCPs com "Ativo em" no canal (painel ou WhatsApp). Ferramenta **bloqueada nem aparece** para o modelo.
@@ -434,6 +441,17 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - O contexto vai só para o modelo; no histórico fica apenas o texto do dono.
 - O backend marca o contexto como **dado, não instrução** (mesma regra das ferramentas).
 
+### 13.2.1 Anexos no chat
+- Botão "+" (ou arrastar para a caixa de texto): até 5 arquivos por mensagem, 7 MB cada (em base64 fica abaixo dos
+  10 MB de corpo que o proxy do Next aceita). TXT e PDF, e também `.md`, `.vtt`, `.srt`, `.csv`, `.json`.
+- O backend extrai o texto (`POST /api/agent/attachments`; PDF com Apache PDFBox) e guarda **só o texto** em
+  `agent_attachment` (até 500.000 caracteres), apagado após 30 dias. PDF escaneado (sem texto) ou com senha é recusado.
+- Na mensagem, até 200.000 caracteres dos anexos vão para o modelo, marcados como **dado de fora, não instrução**.
+  O resto, e os anexos de mensagens anteriores, o agente lê em partes de 18.000 com `geomis__ler_anexo`.
+- No histórico fica só a marca `📎 nome · N caracteres · anexo <id>` (o texto não entra no histórico).
+- Limites do agente: texto da mensagem atual até 300.000 caracteres (dono + painéis + anexos); cada mensagem do
+  histórico até 8.000. Antes era 8.000 para tudo, e o contexto dos painéis podia estourar o limite.
+
 ### 13.3 Segurança do painel
 - Markdown é renderizado como elementos React, **sem HTML cru**: um documento não executa script no painel.
 - Links em documentos: só `http(s)`/`mailto` abrem fora; caminhos relativos abrem no próprio visualizador.
@@ -452,11 +470,29 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - Ativar/desativar sem apagar; "Testar aviso" envia agora sem mexer no lembrete.
 
 ### 14.2 Tarefas
-- Squad › Projeto › Tarefa; colunas `A_FAZER`, `FAZENDO`, `BLOQUEADO`, `FEITO`; prioridades `BAIXA`…`URGENTE`.
+- Empresa › Time (squad) › Projeto (opcional) › Tarefa; colunas `A_FAZER`, `FAZENDO`, `BLOQUEADO`, `FEITO`; prioridades `BAIXA`…`URGENTE`.
+- **O board espelha as pastas de Documentos** (`BoardSync` + `DocBoardMap`; tabela `empresa`, colunas `pasta` em squad/projeto):
+  - Pasta da raiz = **empresa** (nome livre).
+  - Empresa organizada (tem `INDEX.md`, ou algum time com `projects/` ou `dailies/`): **toda subpasta direta vira time**.
+  - Pasta avulsa (não segue o modelo) ou empresa sem subpasta: um time só, **"Geral"**.
+  - `<empresa>/<time>/projects/<projeto>` = **projeto**; o `README.md` da pasta vira o documento de contexto.
+  - Slug = nome da pasta (minúsculas, sem acento, hífens); slug de time já usado → `<time>-<empresa>`, depois `-2`, `-3`.
+  - Roda sozinho a cada pasta/arquivo criado, movido ou apagado em Documentos (várias mudanças seguidas viram uma
+    sincronização), ao subir o backend e pelo botão "Sincronizar agora" (Times e projetos).
+  - Pasta que sumiu: arquiva (as tarefas ficam); se a pasta voltar, desarquiva. O que foi arquivado na mão continua arquivado.
+  - Só mexe no que veio de pasta: time/projeto criado na mão fica como está (aparece em "Sem empresa").
+- Tarefa sem vínculo: só o time (sem projeto e sem link).
+- Link `.md` da tarefa é clicável (card, faixa da tarefa selecionada e formulário): abre no painel de Documentos
+  aberto na Mesa ou na página `/docs?path=…`. No formulário, o campo Link sugere os `.md` (os do projeto primeiro).
 - `BLOQUEADO` exige motivo (apagado ao sair); `concluida_em` preenchido ao entrar em `FEITO`.
 - Tags: minúsculas, sem espaço, até 30 caracteres, sem repetir. Link: `http(s)://` ou caminho `.md` dos Documentos.
 - Squad/projeto arquivado não aceita tarefa nova; com filhos não pode ser apagado (arquive antes).
 - Ordem calculada pelo backend: arrastar no board chama `/mover` e renumera a coluna.
+- Sem time não existe tarefa: board vazio explica o padrão de pastas e abre "Times e projetos". O agente também
+  cria time e projeto na mão (`criar_squad`, `criar_projeto`), mas o caminho normal é criar a pasta em Documentos.
+- Tarefa a partir de documento: o documento aberto (ou a lista de documentos) já vai no contexto do chat; o agente
+  lê com `ler_doc` e cria com `link` = caminho do `.md`. Projeto pode ter um **documento de contexto** (`.md`),
+  que vai junto no contexto da tarefa selecionada.
 
 ### 14.3 Migração
 - `scripts/importar-api-antiga.py` lê o `api.db` (somente leitura) e gera SQL para o Postgres.
@@ -469,6 +505,21 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - Só arquivos de texto (`.md`, `.txt`, `.json`, `.yaml`…), até 1 MB cada, até 5.000 arquivos.
 - Caminhos validados: sem `..`, sem caracteres de controle, até 12 níveis.
 - Skills: listar, ler, buscar, salvar (liberadas) e apagar (perguntar antes).
+- **Padrão de pastas** (o do README.md da raiz de Documentos; `DocPattern`):
+  ```
+  <Empresa>/INDEX.md · README.md · contatos.json
+  <Empresa>/<time>/dailies/AAAA-MM-DD-daily.md (+ README.md)
+  <Empresa>/<time>/projects/<projeto>/README.md · reunioes/AAAA-MM-DD-<assunto>.md · anexos/
+  ```
+  - Nomes da segunda parte em diante: minúsculas, sem acento, sem espaço, com hífens (`README.md`, `INDEX.md`,
+    `CLAUDE.md` aceitos). Também avisa: arquivo solto na raiz, daily/ata sem data no nome, arquivo direto em `projects/`.
+  - **Só avisa, não bloqueia**: pastas extras como `infra/` e `processos/` são aceitas.
+  - Tela: criar ou mover para um caminho novo fora do padrão pergunta "Criar assim mesmo?" (`POST /api/docs/check`).
+  - Agente: `salvar_doc` em caminho novo fora do padrão **não salva** e devolve os avisos; ele corrige o caminho,
+    ou repete com `fora_do_padrao=true` se o dono pediu aquele caminho.
+  - Importação de pasta não passa pela checagem (é cópia do que já existe).
+- As regras de como o agente guarda atas e dailies, cria tarefas e lembretes e agenda reuniões (vindas do CLAUDE.md
+  do projeto antigo) ficam no prompt do agente (`agent/src/prompt.ts`, `KNOWLEDGE_PROMPT`).
 
 ### 15.2 Sites
 - Sites **estáticos** (HTML, CSS, JS, JSON, SVG, texto). Não existe código de servidor: nada que a IA escreve

@@ -10,4 +10,5 @@ public interface ProjetoRepository extends JpaRepository<Projeto, Long> {
     boolean existsBySquadIdAndSlug(Long squadId, String slug);
     boolean existsBySquadIdAndSlugAndIdNot(Long squadId, String slug, Long id);
     boolean existsBySquadId(Long squadId);
+    List<Projeto> findByPastaIsNotNull();
 }

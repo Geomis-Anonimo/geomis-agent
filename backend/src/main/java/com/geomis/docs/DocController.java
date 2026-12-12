@@ -20,6 +20,8 @@ public class DocController {
     public record MoveRequest(@NotBlank @Size(max = 500) String from, @NotBlank @Size(max = 500) String to) {}
     public record ImportRequest(@Size(max = 500) String prefix, List<DocService.ImportFile> files) {}
     public record CountDto(int removed) {}
+    public record CheckRequest(@NotBlank @Size(max = 500) String path, boolean folder) {}
+    public record CheckDto(List<String> avisos) {}
 
     private final DocService service;
 
@@ -42,6 +44,12 @@ public class DocController {
     public FileDto write(@Valid @RequestBody WriteRequest r) {
         DocNode n = service.write(r.path(), r.content());
         return new FileDto(n.getPath(), n.getContent(), n.getUpdatedAt());
+    }
+
+    /** Confere um caminho novo contra o padrão de pastas antes de criar (a tela pergunta se quer seguir assim). */
+    @PostMapping("/check")
+    public CheckDto check(@Valid @RequestBody CheckRequest r) {
+        return new CheckDto(service.avisos(r.path(), r.folder()));
     }
 
     @PostMapping("/folder")

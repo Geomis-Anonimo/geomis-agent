@@ -8,4 +8,5 @@ public interface SquadRepository extends JpaRepository<Squad, Long> {
     List<Squad> findAllByOrderByOrdemAscNomeAsc();
     boolean existsBySlug(String slug);
     boolean existsBySlugAndIdNot(String slug, Long id);
+    List<Squad> findByPastaIsNotNull();
 }

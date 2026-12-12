@@ -18,7 +18,7 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["GET", /^agent\/models$/],
   ["GET", /^agent\/model$/],
   ["PUT", /^agent\/model$/],
-  ["POST", /^agent\/chat$/],
+  ["POST", /^agent\/(chat|attachments)$/],
   ["GET", /^agent\/conversations(\/current)?$/],
   ["POST", /^agent\/conversations$/],
   ["GET", new RegExp(`^agent/conversations/${UUID}(/messages|/model)?$`)],
@@ -59,7 +59,8 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["DELETE", new RegExp(`^lembretes/${ID}$`)],
   ["POST", new RegExp(`^lembretes/${ID}/testar$`)],
   // tarefas
-  ["GET", /^(squads|projetos|tarefas)$/],
+  ["GET", /^(empresas|squads|projetos|tarefas)$/],
+  ["POST", /^empresas\/sincronizar$/],
   ["POST", /^(squads|projetos|tarefas)$/],
   ["GET", new RegExp(`^tarefas/${ID}$`)],
   ["PUT", new RegExp(`^(squads|projetos|tarefas)/${ID}$`)],
@@ -68,7 +69,7 @@ const ALLOWED: Array<[Method, RegExp]> = [
   // documentos
   ["GET", /^docs\/(tree|file|search)$/],
   ["PUT", /^docs\/file$/],
-  ["POST", /^docs\/(folder|delete|move|import)$/],
+  ["POST", /^docs\/(folder|delete|move|import|check)$/],
   // sites
   ["GET", /^sites$/],
   ["POST", /^sites$/],
@@ -89,9 +90,12 @@ const ALLOWED: Array<[Method, RegExp]> = [
 const BIG_BODY = /^(docs\/(file|import)|sites\/[a-z0-9-]{1,40}\/file)$/;
 const MAX_BODY = 64 * 1024;
 const MAX_BIG_BODY = 2 * 1024 * 1024;
+/** Anexo do chat: arquivo de até 7 MB em base64 (+33%); o proxy do Next aceita até 10 MB de corpo. */
+const ATTACHMENT = /^agent\/attachments$/;
+const MAX_ATTACHMENT_BODY = 10 * 1000 * 1000;
 
 /** Chat e ações que podem chamar MCP/GitHub demoram mais. */
-const SLOW = /^(agent\/chat|approvals\/\d+\/approve|mcp\/servers(\/\d+\/refresh)?|sites\/[a-z0-9-]{1,40}\/versao|notifications\/test|lembretes\/\d+\/testar)$/;
+const SLOW = /^(agent\/(chat|attachments)|approvals\/\d+\/approve|mcp\/servers(\/\d+\/refresh)?|sites\/[a-z0-9-]{1,40}\/versao|notifications\/test|lembretes\/\d+\/testar)$/;
 
 /** Parâmetros de query aceitos (qualquer outro é descartado). */
 const QUERY: Record<string, RegExp> = {
@@ -140,7 +144,7 @@ async function handle(req: Request, method: Method, params: Promise<{ path: stri
   let body: string | undefined;
   if (method === "POST" || method === "PUT") {
     const text = await req.text();
-    const max = BIG_BODY.test(joined) ? MAX_BIG_BODY : MAX_BODY;
+    const max = ATTACHMENT.test(joined) ? MAX_ATTACHMENT_BODY : BIG_BODY.test(joined) ? MAX_BIG_BODY : MAX_BODY;
     if (text.length > max) return NextResponse.json({ message: "Corpo grande demais" }, { status: 413 });
     body = text || undefined;
   }

@@ -7,9 +7,12 @@ import type { Channel, ChatRequest, HistoryMessage, Provider } from "./types.js"
 
 const PORT = Number(process.env.PORT ?? 3001);
 const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN ?? "";
-const MAX_BODY_BYTES = 512 * 1024;
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_HISTORY = 40;
-const MAX_TEXT_CHARS = 8_000;
+/** Mensagem atual: texto do dono + contexto dos painéis (8 × 6.000) + anexos (até 200.000). */
+const MAX_TEXT_CHARS = 300_000;
+/** Cada mensagem do histórico (o histórico guarda só o texto do dono). */
+const MAX_HISTORY_CHARS = 8_000;
 
 if (INTERNAL_TOKEN.length < 32) {
   console.error("INTERNAL_TOKEN ausente ou curto demais (mínimo 32 caracteres).");
@@ -78,7 +81,7 @@ function parseChatRequest(raw: unknown): ChatRequest {
     for (const item of body.history.slice(-MAX_HISTORY)) {
       const m = item as Record<string, unknown>;
       if ((m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim()) {
-        history.push({ role: m.role, content: m.content.slice(0, MAX_TEXT_CHARS) });
+        history.push({ role: m.role, content: m.content.slice(0, MAX_HISTORY_CHARS) });
       }
     }
   }

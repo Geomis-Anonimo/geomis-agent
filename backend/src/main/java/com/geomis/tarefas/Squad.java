@@ -10,6 +10,9 @@ public class Squad {
     @Column(nullable = false) private String nome;
     @Column(nullable = false) private int ordem;
     @Column(nullable = false) private boolean arquivado;
+    @Column(name = "empresa_id") private Long empresaId;
+    private String pasta; // pasta de Documentos de origem; null = criado na mão
+    @Column(name = "pasta_ausente", nullable = false) private boolean pastaAusente;
 
     protected Squad() {}
 
@@ -26,7 +29,20 @@ public class Squad {
         this.arquivado = arquivado;
     }
 
+    /** Criado pela sincronização com Documentos. */
+    public static Squad daPasta(String slug, String nome, Long empresaId, String pasta) {
+        Squad s = new Squad(slug, nome, 0);
+        s.empresaId = empresaId;
+        s.pasta = pasta;
+        return s;
+    }
+
+    public void presente() { if (pastaAusente) { pastaAusente = false; arquivado = false; } }
+    public void ausente() { if (!pastaAusente) { pastaAusente = true; arquivado = true; } }
+
     public Long getId() { return id; }
+    public Long getEmpresaId() { return empresaId; }
+    public String getPasta() { return pasta; }
     public String getSlug() { return slug; }
     public String getNome() { return nome; }
     public int getOrdem() { return ordem; }

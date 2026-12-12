@@ -179,17 +179,44 @@ public class ModuleSkills {
     }
 
     @Bean
-    InternalSkill listarSquadsProjetosSkill(TarefaService svc) {
-        return skill("listar_squads_projetos", "Lista squads e projetos do board (ids e slugs) para criar ou filtrar tarefas.",
+    InternalSkill listarSquadsProjetosSkill(TarefaService svc, com.geomis.tarefas.EmpresaRepository empresas) {
+        return skill("listar_squads_projetos", "Lista empresas, times (squads) e projetos do board (ids, slugs e pasta de Documentos) para criar ou filtrar tarefas.",
                 InternalSkill.noArgs(), ToolPolicy.ALLOW, false, (a, c) -> {
                     StringBuilder sb = new StringBuilder();
+                    Map<Long, String> nomes = new java.util.HashMap<>();
+                    empresas.findAll().forEach(e -> nomes.put(e.getId(), e.getNome()));
                     for (var sq : svc.listarSquads(false)) {
-                        sb.append("Squad #").append(sq.getId()).append(' ').append(sq.getSlug()).append(" (").append(sq.getNome()).append(")\n");
+                        sb.append("Squad #").append(sq.getId()).append(' ').append(sq.getSlug()).append(" (").append(sq.getNome()).append(")")
+                                .append(sq.getEmpresaId() == null ? " · sem empresa" : " · empresa: " + nomes.get(sq.getEmpresaId()))
+                                .append(sq.getPasta() == null ? "" : " · pasta: " + sq.getPasta()).append("\n");
                         for (var p : svc.listarProjetos(sq.getId(), false)) {
-                            sb.append("  Projeto #").append(p.getId()).append(' ').append(p.getSlug()).append(" (").append(p.getNome()).append(")\n");
+                            sb.append("  Projeto #").append(p.getId()).append(' ').append(p.getSlug()).append(" (").append(p.getNome()).append(")")
+                                    .append(p.getContextoMd() == null ? "" : " · documento: " + p.getContextoMd()).append("\n");
                         }
                     }
                     return sb.length() == 0 ? "Nenhum squad cadastrado." : sb.toString().trim();
+                });
+    }
+
+    @Bean
+    InternalSkill criarSquadSkill(TarefaService svc) {
+        return skill("criar_squad", "Cria um squad no board (sem squad não dá para criar tarefa). Slug: minúsculas, números, - ou _.",
+                obj(props("slug", str("Ex.: guardian", 60), "nome", str("Nome de exibição", 120)), "slug", "nome"),
+                ToolPolicy.ALLOW, false, (a, c) -> {
+                    var sq = svc.salvarSquad(null, new TarefaService.SquadInput(s(a, "slug"), s(a, "nome"), null, false));
+                    return "Squad criado: #" + sq.getId() + " " + sq.getSlug() + " (" + sq.getNome() + ")";
+                });
+    }
+
+    @Bean
+    InternalSkill criarProjetoSkill(TarefaService svc) {
+        return skill("criar_projeto", "Cria um projeto dentro de um squad. documento = caminho .md dos Documentos que dá o contexto do projeto.",
+                obj(props("squadId", integer("Squad"), "slug", str("Ex.: guardian_whatsapp", 60), "nome", str("Nome", 120),
+                        "descricao", str("Descrição", 4000), "documento", str("Caminho .md (opcional)", 500)), "squadId", "slug", "nome"),
+                ToolPolicy.ALLOW, false, (a, c) -> {
+                    var p = svc.salvarProjeto(null, new TarefaService.ProjetoInput(l(a, "squadId"), s(a, "slug"), s(a, "nome"),
+                            s(a, "descricao"), s(a, "documento"), false));
+                    return "Projeto criado: #" + p.getId() + " " + p.getSlug() + " (" + p.getNome() + ")";
                 });
     }
 
@@ -211,7 +238,8 @@ public class ModuleSkills {
 
     @Bean
     InternalSkill criarTarefaSkill(TarefaService svc) {
-        return skill("criar_tarefa", "Cria uma tarefa no fim da coluna. BLOQUEADO exige motivoBloqueio.",
+        return skill("criar_tarefa", "Cria uma tarefa no fim da coluna. BLOQUEADO exige motivoBloqueio. "
+                        + "Tarefa feita a partir de um documento: link = caminho .md do documento.",
                 obj(props("squadId", integer("Squad"), "projetoId", integer("Projeto (opcional)"), "titulo", str("Título", 200),
                         "descricao", str("Descrição", 8000),
                         "status", Map.of("type", "string", "enum", List.of("A_FAZER", "FAZENDO", "BLOQUEADO", "FEITO")),
@@ -262,6 +290,23 @@ public class ModuleSkills {
     }
 
     @Bean
+    InternalSkill lerAnexoSkill(com.geomis.agent.AttachmentService svc) {
+        return skill("ler_anexo", "Lê o texto de um arquivo anexado no chat (marca \"📎 … anexo <id>\"), em partes de 18.000 caracteres. "
+                        + "Use para anexos grandes (a mensagem diz onde continuar) ou de mensagens anteriores. Anexos somem após 30 dias.",
+                obj(props("id", str("Id do anexo (uuid)", 36), "inicio", integer("Caractere inicial (padrão 0)")), "id"),
+                ToolPolicy.ALLOW, false, (a, c) -> {
+                    java.util.UUID id;
+                    try {
+                        id = java.util.UUID.fromString(s(a, "id"));
+                    } catch (IllegalArgumentException e) {
+                        return "Id de anexo inválido.";
+                    }
+                    Long inicio = l(a, "inicio");
+                    return svc.pagina(id, inicio == null ? 0 : (int) Math.min(inicio, Integer.MAX_VALUE));
+                });
+    }
+
+    @Bean
     InternalSkill lerDocSkill(DocService svc) {
         return skill("ler_doc", "Lê um documento pelo caminho.", obj(props("caminho", str("Caminho do arquivo", 500)), "caminho"),
                 ToolPolicy.ALLOW, false, (a, c) -> svc.read(s(a, "caminho")).getContent());
@@ -281,9 +326,19 @@ public class ModuleSkills {
 
     @Bean
     InternalSkill salvarDocSkill(DocService svc) {
-        return skill("salvar_doc", "Cria ou substitui um documento de texto (ex.: ata, daily, README). Substituir apaga o conteúdo anterior.",
-                obj(props("caminho", str("Caminho, ex. guardian/dailies/2026-12-11.md", 500), "conteudo", str("Conteúdo completo", 1_000_000)),
+        return skill("salvar_doc", "Cria ou substitui um documento de texto (ex.: ata, daily, README). Substituir apaga o conteúdo anterior. "
+                        + "Caminho novo segue o padrão Empresa/<time>/dailies/AAAA-MM-DD-daily.md ou "
+                        + "Empresa/<time>/projects/<projeto>/(README.md | reunioes/AAAA-MM-DD-<assunto>.md); fora dele, a ferramenta "
+                        + "avisa e não salva: corrija o caminho, ou repita com fora_do_padrao=true se o dono pediu esse caminho.",
+                obj(props("caminho", str("Caminho, ex. GAC/guardian/dailies/2026-12-11-daily.md", 500), "conteudo", str("Conteúdo completo", 1_000_000),
+                        "fora_do_padrao", Map.of("type", "boolean", "description", "Só se o dono pediu um caminho fora do padrão")),
                         "caminho", "conteudo"), ToolPolicy.ALLOW, false, (a, c) -> {
+                    List<String> avisos = svc.avisos(s(a, "caminho"), false);
+                    if (!avisos.isEmpty() && !Boolean.TRUE.equals(a.get("fora_do_padrao"))) {
+                        return "Não salvei: caminho fora do padrão de pastas (README.md da raiz de Documentos).\n- "
+                                + String.join("\n- ", avisos)
+                                + "\nCorrija o caminho, ou repita com fora_do_padrao=true se o dono pediu exatamente esse caminho.";
+                    }
                     var n = svc.write(s(a, "caminho"), s(a, "conteudo"));
                     return "Salvo: " + n.getPath() + " (" + n.getSizeBytes() + " bytes)";
                 });

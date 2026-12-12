@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 /**
  * Contexto automático do chat: cada painel aberto publica um resumo do que mostra
@@ -77,4 +78,20 @@ export function saveLocal(key: string, value: unknown) {
   } catch {
     // sem armazenamento: segue sem lembrar
   }
+}
+
+/** Pedido para abrir um documento: o painel de Documentos aberto atende; sem painel, vai para a página. */
+export const OPEN_DOC_EVENT = "geomis:open-doc";
+export type OpenDocDetail = { path: string; handled: boolean };
+
+/** Link de tarefa/projeto: caminho .md abre em Documentos; http(s) abre em outra aba. */
+export function useOpenLink(): (link: string) => void {
+  const router = useRouter();
+  return useCallback((link: string) => {
+    const l = link.trim();
+    if (/^https?:\/\//i.test(l)) { window.open(l, "_blank", "noopener,noreferrer"); return; }
+    const detail: OpenDocDetail = { path: l.replace(/^\/+/, ""), handled: false };
+    window.dispatchEvent(new CustomEvent<OpenDocDetail>(OPEN_DOC_EVENT, { detail }));
+    if (!detail.handled) router.push(`/docs?path=${encodeURIComponent(detail.path)}`);
+  }, [router]);
 }

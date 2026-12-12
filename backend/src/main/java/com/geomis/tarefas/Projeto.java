@@ -12,6 +12,8 @@ public class Projeto {
     private String descricao;
     @Column(name = "contexto_md") private String contextoMd;
     @Column(nullable = false) private boolean arquivado;
+    private String pasta; // pasta de Documentos de origem; null = criado na mão
+    @Column(name = "pasta_ausente", nullable = false) private boolean pastaAusente;
 
     protected Projeto() {}
 
@@ -26,7 +28,23 @@ public class Projeto {
         this.arquivado = arquivado;
     }
 
+    /** Criado pela sincronização com Documentos. */
+    public static Projeto daPasta(Long squadId, String slug, String nome, String contextoMd, String pasta) {
+        Projeto p = new Projeto(squadId);
+        p.slug = slug;
+        p.nome = nome;
+        p.contextoMd = contextoMd;
+        p.pasta = pasta;
+        return p;
+    }
+
+    public void presente() { if (pastaAusente) { pastaAusente = false; arquivado = false; } }
+    public void ausente() { if (!pastaAusente) { pastaAusente = true; arquivado = true; } }
+    /** README da pasta apareceu e o projeto ainda não tem documento: passa a usar o README. */
+    public void documentoPadrao(String readme) { if (contextoMd == null && readme != null) contextoMd = readme; }
+
     public Long getId() { return id; }
+    public String getPasta() { return pasta; }
     public Long getSquadId() { return squadId; }
     public String getSlug() { return slug; }
     public String getNome() { return nome; }
