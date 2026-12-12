@@ -4,16 +4,20 @@ kind: Kustomization
 resources:
   - ../../base
 images:
-  - { name: ghcr.io/OWNER/geomis-backend, newName: ghcr.io/OWNER/geomis-backend, newTag: latest }
-  - { name: ghcr.io/OWNER/geomis-agent, newName: ghcr.io/OWNER/geomis-agent, newTag: latest }
-  - { name: ghcr.io/OWNER/geomis-web, newName: ghcr.io/OWNER/geomis-web, newTag: latest }
+  - { name: ghcr.io/OWNER/geomis-backend, newName: ghcr.io/geomis-anonimo/geomis-backend, newTag: latest }
+  - { name: ghcr.io/OWNER/geomis-agent, newName: ghcr.io/geomis-anonimo/geomis-agent, newTag: latest }
+  - { name: ghcr.io/OWNER/geomis-web, newName: ghcr.io/geomis-anonimo/geomis-web, newTag: latest }
 patches:
   - target: { kind: ConfigMap, name: geomis-config }
     patch: |
       - { op: replace, path: /data/PANEL_ORIGIN, value: "https://geomis-agent.geomis-technologies.tech" }
       - { op: replace, path: /data/SITES_DOMAIN, value: "geomis-technologies.tech" }
-  - target: { kind: Ingress, name: geomis }
-    patch: |
-      - { op: replace, path: /spec/tls/0/hosts, value: ["geomis-agent.geomis-technologies.tech", "*.geomis-technologies.tech"] }
-      - { op: replace, path: /spec/rules/0/host, value: "geomis-agent.geomis-technologies.tech" }
-      - { op: replace, path: /spec/rules/1/host, value: "*.geomis-technologies.tech" }
+  # A VPS não usa Ingress: o Cloudflare Tunnel (namespace cloudflared) publica o serviço "web" e cuida do HTTPS.
+  # Rotas no painel da Cloudflare (Zero Trust → Tunnels → Public Hostnames), ambas para
+  # http://web.geomis.svc.cluster.local:3000 :
+  #   geomis-agent.geomis-technologies.tech   e   *.geomis-technologies.tech (por último)
+  - patch: |
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata: { name: geomis }
