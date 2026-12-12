@@ -23,7 +23,8 @@ import java.util.Map;
 public class EvolutionClient {
     private static final Logger log = LoggerFactory.getLogger(EvolutionClient.class);
 
-    public record Group(String jid, String name) {}
+    /** size = número de participantes (null se a Evolution não informar). */
+    public record Group(String jid, String name, Integer size) {}
     public record QrCode(String base64, String pairingCode) {}
 
     private final RestClient http;
@@ -105,7 +106,8 @@ public class EvolutionClient {
                 String jid = Json.str(g, "id");
                 if (jid == null) continue;
                 String name = Json.str(g, "subject");
-                out.add(new Group(jid, name == null || name.isBlank() ? "(sem nome)" : name));
+                Integer size = Json.at(g, "size") instanceof Number n ? n.intValue() : null;
+                out.add(new Group(jid, name == null || name.isBlank() ? "(sem nome)" : name, size));
             }
         }
         return out;

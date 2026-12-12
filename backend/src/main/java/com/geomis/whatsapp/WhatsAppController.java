@@ -15,14 +15,17 @@ import java.util.List;
 @RequestMapping("/api/whatsapp")
 public class WhatsAppController {
 
-    public record StatusDto(String state, String agentGroupJid, String agentGroupName) {}
+    /** agentGroupShared: o grupo do agente tem outras pessoas (o agente não lê nem responde nele). */
+    public record StatusDto(String state, String agentGroupJid, String agentGroupName, boolean agentGroupShared) {}
     public record AgentGroupRequest(@NotBlank String jid, String name) {}
     public record MentionNumbersDto(@NotNull @Size(max = 20) List<@Size(max = 30) String> numbers) {}
 
     private final EvolutionClient evolution;
     private final SettingsService settings;
+    private final SendPolicy policy;
 
-    public WhatsAppController(EvolutionClient evolution, SettingsService settings) {
+    public WhatsAppController(EvolutionClient evolution, SettingsService settings, SendPolicy policy) {
+        this.policy = policy;
         this.evolution = evolution;
         this.settings = settings;
     }
@@ -32,7 +35,8 @@ public class WhatsAppController {
         return new StatusDto(
                 evolution.connectionState(),
                 settings.agentGroupJid().orElse(null),
-                settings.agentGroupName().orElse(null));
+                settings.agentGroupName().orElse(null),
+                policy.agentGroupIsShared());
     }
 
     /** Cria a instância se preciso, configura o webhook e devolve o QR Code. */
@@ -67,6 +71,8 @@ public class WhatsAppController {
     @PutMapping("/agent-group")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void setAgentGroup(@Valid @RequestBody AgentGroupRequest req) {
+        policy.requirePrivateGroup(req.jid()); // grupo com outras pessoas nunca vira grupo do agente
         settings.setAgentGroup(req.jid(), req.name());
+        policy.forget();
     }
 }

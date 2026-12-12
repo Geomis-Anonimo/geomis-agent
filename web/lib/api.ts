@@ -22,7 +22,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
-export type Status = { state: string; agentGroupJid: string | null; agentGroupName: string | null };
+export type Status = { state: string; agentGroupJid: string | null; agentGroupName: string | null; agentGroupShared: boolean };
 export type Group = { jid: string; name: string };
 export type Rule = {
   id: number;
@@ -119,3 +119,7 @@ export function fmt(iso: string | null | undefined, withYear = false): string {
     hour: "2-digit", minute: "2-digit",
   });
 }
+
+// ---------- escrita do agente no WhatsApp ----------
+export type WriteTarget = { id: number; chatJid: string; chatName: string; isGroup: boolean; createdAt: string };
+export type ScheduledMessage = { id: number; chatName: string; text: string; sendAt: string; status: "pending" | "sent" | "failed" | "canceled"; error: string | null; sentAt: string | null };

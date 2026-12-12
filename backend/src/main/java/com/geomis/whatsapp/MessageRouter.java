@@ -30,11 +30,13 @@ public class MessageRouter {
     private final AgentClient agent;
     private final Executor webhookExecutor;
     private final Executor agentExecutor;
+    private final SendPolicy policy;
 
     public MessageRouter(AgentMessenger messenger, SettingsService settings, CommandService commands,
                          List<TemplateHandler> templates, MonitorWatcher watcher, AgentClient agent,
                          @Qualifier("webhookExecutor") Executor webhookExecutor,
-                         @Qualifier("agentExecutor") Executor agentExecutor) {
+                         @Qualifier("agentExecutor") Executor agentExecutor, SendPolicy policy) {
+        this.policy = policy;
         this.messenger = messenger;
         this.settings = settings;
         this.commands = commands;
@@ -58,13 +60,16 @@ public class MessageRouter {
         // /definir-grupo-agente funciona em qualquer grupo, desde que enviado por mim
         if (msg.fromMe() && msg.isGroup() && firstWord(text).equals(GeneralCommands.DEFINIR_GRUPO)) {
             String reply = commands.run(GeneralCommands.DEFINIR_GRUPO, new Command.Context(msg.chatJid(), ""));
-            messenger.send(msg.chatJid(), reply);
+            // Recusado (grupo com outras pessoas): a resposta não vai para esse grupo, vai para o grupo do agente
+            if (!messenger.send(msg.chatJid(), reply)) messenger.toAgentGroup(reply);
             return;
         }
 
         Optional<String> agentGroup = settings.agentGroupJid();
         if (agentGroup.isPresent() && agentGroup.get().equals(msg.chatJid())) {
             if (!msg.fromMe() || text.startsWith(AgentMessenger.PREFIX)) return;
+            // Grupo do agente com outras pessoas: não lê nem responde (o painel mostra o aviso)
+            if (policy.agentGroupIsShared()) return;
             // fila de uma thread: mantém a ordem da conversa com o agente
             agentExecutor.execute(() -> safely(() -> handleOwner(msg.chatJid(), text)));
             return;

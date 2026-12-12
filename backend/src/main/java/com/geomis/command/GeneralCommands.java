@@ -6,6 +6,7 @@ import com.geomis.agent.ModelCatalog;
 import com.geomis.common.BusinessException;
 import com.geomis.settings.SettingsService;
 import com.geomis.whatsapp.EvolutionClient;
+import com.geomis.whatsapp.SendPolicy;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -16,13 +17,19 @@ public class GeneralCommands {
     public static final String DEFINIR_GRUPO = "/definir-grupo-agente";
 
     @Bean
-    Command definirGrupoAgente(SettingsService settings, EvolutionClient evolution) {
+    Command definirGrupoAgente(SettingsService settings, EvolutionClient evolution, SendPolicy policy) {
         return new Command() {
             public String name() { return DEFINIR_GRUPO; }
             public String description() { return "Define este grupo como o grupo do agente"; }
             public String run(Context ctx) {
                 if (!ctx.chatJid().endsWith("@g.us"))
                     return "⚠️ Envie este comando dentro de um grupo (crie um grupo só com você).";
+                try {
+                    policy.requirePrivateGroup(ctx.chatJid()); // grupo com outras pessoas nunca vira grupo do agente
+                } catch (BusinessException e) {
+                    return "⚠️ " + e.getMessage();
+                }
+                policy.forget();
                 String name = evolution.fetchGroups().stream()
                         .filter(g -> g.jid().equals(ctx.chatJid()))
                         .map(EvolutionClient.Group::name)

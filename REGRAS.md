@@ -43,13 +43,31 @@ Regras:
 ### 4.1 Conexão
 - Conexão via **QR Code** exibido na tela de WhatsApp do front.
 - Usa API não oficial (Evolution/Baileys) → **risco de banimento**. Para reduzir:
-  - o agente **só envia mensagens no grupo do agente**;
+  - o agente **só envia mensagens no grupo do agente**, a não ser nas conversas que o dono liberou em
+    **Configurações → Agente no WhatsApp** (padrão: **só leitura** em todas as outras);
   - nunca responde sozinho em conversas/grupos de terceiros;
   - de preferência, testar antes com um número secundário.
+- **Quem garante isso é o código, não o prompt**: todo envio passa pelo `AgentMessenger`, que pergunta à
+  `SendPolicy`. Fora do grupo do agente (só com o dono) ou de uma conversa liberada, o envio é
+  bloqueado e registrado no log, venha de onde vier.
+- Conversas liberadas: qualquer grupo (da lista da Evolution) ou contato (número), tabela `agent_write_target`.
+  Independe dos monitoramentos. Tirar uma conversa cancela o que estava agendado para ela.
+- O agente envia pela ferramenta `geomis__enviar_mensagem_whatsapp`, só quando o dono pede, na hora ou agendado
+  (`quando`: `AAAA-MM-DDTHH:MM` ou `HH:MM`, horário de Brasília, até 30 dias). Ex.: no grupo do agente,
+  "às 15h manda 'finalizamos os testes' no grupo GAC Guardian".
+  - "Pedir minha aprovação antes de cada envio" (mesmo card) = permissão da ferramenta: ligado → "Perguntar antes"
+    (padrão; cada envio espera `/aprovar-acao` ou o painel), desligado → "Liberada".
+  - Agendadas ficam em `agent_scheduled_message`; o backend confere a cada 30 s e envia o que venceu,
+    **conferindo a permissão de novo** na hora (se a conversa deixou de estar liberada, marca como falha).
+  - Horário que já passou: recusado, exceto até 15 min de atraso (aprovação que chegou depois), que envia na hora.
 
 ### 4.2 Grupo do agente
 - Um grupo em que o dono é o único membro. É o canal de conversa com o agente.
 - Definido pelo comando `/definir-grupo-agente`, enviado **dentro do grupo**, ou pela tela do front.
+- **Grupo com outras pessoas é recusado** (participantes contados pela Evolution). Se o grupo do agente atual
+  ganhar outras pessoas, o agente para de ler e de escrever nele (avisos inclusive) e o painel mostra o alerta,
+  até o dono definir um grupo só dele. Sem a contagem da Evolution, não bloqueia.
+- Se `/definir-grupo-agente` for recusado, a resposta vai para o grupo do agente atual, nunca para o grupo recusado.
 - Só mensagens **do próprio dono** (`fromMe = true`) no grupo do agente são tratadas como comando/conversa.
 
 ### 4.3 Separação dono × agente
@@ -346,6 +364,8 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 | `geomis__listar_alertas` | Liberada |
 | `geomis__listar_grupos_whatsapp` | Liberada |
 | `geomis__remover_monitoramento` | Perguntar antes (destrutiva) |
+| `geomis__enviar_mensagem_whatsapp` | Perguntar antes (só nas conversas liberadas em Configurações; envia na hora ou agendado; seção 4.1) |
+| `geomis__listar_conversas_liberadas`, `geomis__listar_mensagens_agendadas`, `geomis__cancelar_mensagem_agendada` | Liberada |
 
 - **Não existe** `criar_monitoramento`: monitoramento novo continua só pelo modelo preenchido (seção 6). O agente devolve o modelo pronto para o dono reenviar.
 - Lembretes, Tarefas, Documentos e Sites viram skills quando forem migrados para o backend (é só registrar um bean `InternalSkill`).

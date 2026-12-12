@@ -136,6 +136,12 @@ export function WhatsAppView() {
         <p className="mt-4 text-sm">
           Atual: <b>{status?.agentGroupName ?? "não definido"}</b>
         </p>
+        {status?.agentGroupShared && (
+          <p className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] px-3 py-2 text-sm text-danger">
+            Esse grupo tem outras pessoas. Por segurança, o agente não lê nem responde nele. Crie um grupo só com você e
+            defina ele aqui (ou envie <code className="font-mono">/definir-grupo-agente</code> dentro dele).
+          </p>
+        )}
         {connected && groups.length > 0 && (
           <AgentGroupPicker
             groups={groups}
