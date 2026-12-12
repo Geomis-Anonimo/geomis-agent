@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * Escrita do agente fora do grupo dele (Configurações → Agente no WhatsApp):
+ * Escrita do agente fora do grupo dele (WhatsApp → Escrita do agente):
  * conversas liberadas pelo dono, envio na hora ou agendado. Quem decide se pode enviar
  * é sempre a {@link SendPolicy}, conferida de novo no momento do envio.
  */
@@ -91,7 +91,7 @@ public class OutboundService {
     public WriteTarget resolve(String query) {
         List<WriteTarget> all = targets();
         if (all.isEmpty()) {
-            throw new BusinessException("Nenhuma conversa liberada para escrita. O dono libera em Configurações → Agente no WhatsApp.");
+            throw new BusinessException("Nenhuma conversa liberada para escrita. O dono libera em WhatsApp → Escrita do agente.");
         }
         String q = Text.fold(query == null ? "" : query).strip();
         String digits = query == null ? "" : query.replaceAll("\\D", "");
@@ -107,7 +107,7 @@ public class OutboundService {
         String names = String.join(", ", all.stream().map(t -> "\"" + t.getChatName() + "\"").toList());
         if (partial.size() > 1) throw new BusinessException("Mais de uma conversa combina com \"" + query + "\". Liberadas: " + names + ".");
         throw new BusinessException("\"" + query + "\" não está entre as conversas liberadas para escrita: " + names
-                + ". O dono pode liberar outras em Configurações → Agente no WhatsApp.");
+                + ". O dono pode liberar outras em WhatsApp → Escrita do agente.");
     }
 
     // ---------- envio ----------

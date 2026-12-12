@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.*;
 import java.time.OffsetDateTime;
 import java.util.List;
 
-/** Configurações → Agente no WhatsApp: conversas em que o agente pode escrever e mensagens agendadas. */
+/** WhatsApp → Escrita do agente: conversas em que o agente pode escrever e mensagens agendadas. */
 @RestController
 @RequestMapping("/api/whatsapp")
 public class OutboundController {

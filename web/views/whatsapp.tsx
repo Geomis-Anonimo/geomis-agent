@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, fmt, STATE_LABEL, type Alert, type Group, type Rule, type Status } from "@/lib/api";
 import { useShareContext } from "@/lib/workspace";
 import { ViewHeader } from "@/components/ui";
+import { AgentWriteSection } from "@/components/agent-write";
 
 export function WhatsAppView() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -71,7 +72,7 @@ export function WhatsAppView() {
 
   return (
     <div className="space-y-6">
-      <ViewHeader title="WhatsApp" subtitle="Conexão por QR Code, grupo do agente, menções e monitoramentos" />
+      <ViewHeader title="WhatsApp" subtitle="Conexão por QR Code, grupo do agente, menções, escrita do agente e monitoramentos" />
 
       {msg && (
         <p className={`whitespace-pre-line rounded-lg px-4 py-3 text-sm ${msg.kind === "ok" ? "bg-accent-soft text-accent" : "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-danger"}`}>
@@ -211,6 +212,9 @@ export function WhatsAppView() {
           </button>
         </form>
       </section>
+
+      {/* Escrita do agente fora do grupo dele */}
+      <AgentWriteSection />
 
       {/* Monitoramentos */}
       <section className="space-y-4">

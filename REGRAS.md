@@ -44,7 +44,7 @@ Regras:
 - Conexão via **QR Code** exibido na tela de WhatsApp do front.
 - Usa API não oficial (Evolution/Baileys) → **risco de banimento**. Para reduzir:
   - o agente **só envia mensagens no grupo do agente**, a não ser nas conversas que o dono liberou em
-    **Configurações → Agente no WhatsApp** (padrão: **só leitura** em todas as outras);
+    **WhatsApp → Escrita do agente** (padrão: **só leitura** em todas as outras);
   - nunca responde sozinho em conversas/grupos de terceiros;
   - de preferência, testar antes com um número secundário.
 - **Quem garante isso é o código, não o prompt**: todo envio passa pelo `AgentMessenger`, que pergunta à
@@ -55,7 +55,7 @@ Regras:
 - O agente envia pela ferramenta `geomis__enviar_mensagem_whatsapp`, só quando o dono pede, na hora ou agendado
   (`quando`: `AAAA-MM-DDTHH:MM` ou `HH:MM`, horário de Brasília, até 30 dias). Ex.: no grupo do agente,
   "às 15h manda 'finalizamos os testes' no grupo GAC Guardian".
-  - "Pedir minha aprovação antes de cada envio" (mesmo card) = permissão da ferramenta: ligado → "Perguntar antes"
+  - "Pedir minha aprovação antes de cada envio" (mesma seção) = permissão da ferramenta: ligado → "Perguntar antes"
     (padrão; cada envio espera `/aprovar-acao` ou o painel), desligado → "Liberada".
   - Agendadas ficam em `agent_scheduled_message`; o backend confere a cada 30 s e envia o que venceu,
     **conferindo a permissão de novo** na hora (se a conversa deixou de estar liberada, marca como falha).
@@ -364,7 +364,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 | `geomis__listar_alertas` | Liberada |
 | `geomis__listar_grupos_whatsapp` | Liberada |
 | `geomis__remover_monitoramento` | Perguntar antes (destrutiva) |
-| `geomis__enviar_mensagem_whatsapp` | Perguntar antes (só nas conversas liberadas em Configurações; envia na hora ou agendado; seção 4.1) |
+| `geomis__enviar_mensagem_whatsapp` | Perguntar antes (só nas conversas liberadas na tela WhatsApp; envia na hora ou agendado; seção 4.1) |
 | `geomis__listar_conversas_liberadas`, `geomis__listar_mensagens_agendadas`, `geomis__cancelar_mensagem_agendada` | Liberada |
 
 - **Não existe** `criar_monitoramento`: monitoramento novo continua só pelo modelo preenchido (seção 6). O agente devolve o modelo pronto para o dono reenviar.

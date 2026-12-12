@@ -16,7 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Onde o agente pode escrever no WhatsApp (REGRAS.md, seções 4.1 e 4.2):
  * - no grupo do agente, desde que só o dono participe dele;
- * - numa conversa que o dono liberou em Configurações → Agente no WhatsApp (padrão: só leitura).
+ * - numa conversa que o dono liberou em WhatsApp → Escrita do agente (padrão: só leitura).
  * Em qualquer outra conversa o envio é bloqueado, mesmo que algum código peça.
  */
 @Component

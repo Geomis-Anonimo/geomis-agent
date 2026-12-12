@@ -12,7 +12,7 @@ import java.util.Map;
 
 /**
  * Escrita do agente em conversas de terceiros (REGRAS.md, seção 4.1). Só nas conversas que o dono liberou em
- * Configurações → Agente no WhatsApp; o envio é conferido de novo pela SendPolicy no AgentMessenger.
+ * WhatsApp → Escrita do agente; o envio é conferido de novo pela SendPolicy no AgentMessenger.
  */
 @Configuration
 public class WhatsAppSendSkills {
@@ -54,7 +54,7 @@ public class WhatsAppSendSkills {
             public Map<String, Object> inputSchema() { return InternalSkill.noArgs(); }
             public String run(Map<String, Object> args, Context ctx) {
                 List<WriteTarget> all = service.targets();
-                if (all.isEmpty()) return "Nenhuma conversa liberada. O dono libera em Configurações → Agente no WhatsApp.";
+                if (all.isEmpty()) return "Nenhuma conversa liberada. O dono libera em WhatsApp → Escrita do agente.";
                 StringBuilder sb = new StringBuilder();
                 for (WriteTarget t : all) sb.append(t.isGroup() ? "grupo: " : "contato: ").append(t.getChatName()).append('\n');
                 return sb.toString().trim();
