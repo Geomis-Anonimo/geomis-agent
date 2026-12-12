@@ -5,6 +5,7 @@ import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
@@ -32,7 +33,24 @@ import java.security.NoSuchAlgorithmException;
 @Configuration
 public class SecurityConfig {
 
+    /**
+     * Health check do Actuator, usado pelo startupProbe/livenessProbe e pelo healthcheck do compose.
+     * O Actuator só escuta em 127.0.0.1:8081 (de dentro do container) e não mostra detalhes,
+     * então não pede X-Service-Token nem JWT. Sem esta cadeia, a de baixo responde 401 e o pod nunca fica pronto.
+     */
     @Bean
+    @Order(1)
+    SecurityFilterChain actuatorHealth(HttpSecurity http) throws Exception {
+        http
+            .securityMatcher("/actuator/health", "/actuator/health/**")
+            .csrf(csrf -> csrf.disable())
+            .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .authorizeHttpRequests(auth -> auth.anyRequest().permitAll());
+        return http.build();
+    }
+
+    @Bean
+    @Order(2)
     SecurityFilterChain securityFilterChain(HttpSecurity http, GeomisProperties props) throws Exception {
         http
             .csrf(csrf -> csrf.disable())
