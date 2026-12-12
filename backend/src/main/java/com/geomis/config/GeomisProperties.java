@@ -17,7 +17,6 @@ public record GeomisProperties(
         String mailFrom,
         /** Token que o BFF (Next) envia em toda chamada ao backend. */
         String serviceToken,
-        String ownerNumber,
         /** Token backend -> agente. */
         String internalToken,
         /** Token agente -> backend (/internal/**). */

@@ -49,7 +49,6 @@ spec:
             - { name: WEBHOOK_SECRET, valueFrom: { secretKeyRef: { name: app-env, key: WEBHOOK_SECRET } } }
             - { name: EVOLUTION_API_KEY, valueFrom: { secretKeyRef: { name: app-env, key: EVOLUTION_API_KEY } } }
             - { name: ALLOWED_EMAILS, valueFrom: { secretKeyRef: { name: app-env, key: ALLOWED_EMAILS } } }
-            - { name: OWNER_NUMBER, valueFrom: { secretKeyRef: { name: app-env, key: OWNER_NUMBER } } }
             - { name: SMTP_USERNAME, valueFrom: { secretKeyRef: { name: app-env, key: SMTP_USERNAME } } }
             - { name: SMTP_PASSWORD, valueFrom: { secretKeyRef: { name: app-env, key: SMTP_PASSWORD } } }
             - { name: GITHUB_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: GITHUB_TOKEN, optional: true } } }

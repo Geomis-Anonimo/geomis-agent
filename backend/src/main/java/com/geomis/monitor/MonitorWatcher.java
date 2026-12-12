@@ -1,8 +1,8 @@
 package com.geomis.monitor;
 
 import com.geomis.common.Text;
-import com.geomis.config.GeomisProperties;
 import com.geomis.notify.NotificationService;
+import com.geomis.settings.SettingsService;
 import com.geomis.whatsapp.IncomingMessage;
 import org.springframework.stereotype.Component;
 
@@ -15,14 +15,14 @@ public class MonitorWatcher {
     private final MonitorRuleRepository rules;
     private final MonitorAlertRepository alerts;
     private final NotificationService notifications;
-    private final String ownerDigits;
+    private final SettingsService settings;
 
     public MonitorWatcher(MonitorRuleRepository rules, MonitorAlertRepository alerts,
-                          NotificationService notifications, GeomisProperties props) {
+                          NotificationService notifications, SettingsService settings) {
         this.rules = rules;
         this.alerts = alerts;
         this.notifications = notifications;
-        this.ownerDigits = props.ownerNumber() == null ? "" : props.ownerNumber().replaceAll("\\D", "");
+        this.settings = settings;
     }
 
     public void check(IncomingMessage msg) {
@@ -51,9 +51,8 @@ public class MonitorWatcher {
                 title + "\nDe: " + msg.senderName() + "\nMotivo: " + reason + "\n\n\"" + excerpt + "\"", "/whatsapp"));
     }
 
+    /** Números de Configurações → Menções no WhatsApp. Lista vazia = alerta de menção desligado. */
     boolean mentionsOwner(IncomingMessage msg) {
-        if (ownerDigits.isEmpty()) return false;
-        boolean tagged = msg.mentionedJids().stream().anyMatch(j -> j.startsWith(ownerDigits + "@"));
-        return tagged || msg.text().contains("@" + ownerDigits);
+        return MentionNumbers.mentioned(settings.mentionNumbers(), msg.mentionedJids(), msg.text());
     }
 }

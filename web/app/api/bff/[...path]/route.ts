@@ -30,6 +30,8 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["POST", /^whatsapp\/logout$/],
   ["GET", /^whatsapp\/groups$/],
   ["PUT", /^whatsapp\/agent-group$/],
+  ["GET", /^whatsapp\/mention-numbers$/],
+  ["PUT", /^whatsapp\/mention-numbers$/],
   ["GET", /^monitor-rules$/],
   ["POST", /^monitor-rules$/],
   ["DELETE", new RegExp(`^monitor-rules/${ID}$`)],

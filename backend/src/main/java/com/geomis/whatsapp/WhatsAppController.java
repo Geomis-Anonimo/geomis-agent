@@ -1,8 +1,11 @@
 package com.geomis.whatsapp;
 
+import com.geomis.monitor.MentionNumbers;
 import com.geomis.settings.SettingsService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
@@ -14,6 +17,7 @@ public class WhatsAppController {
 
     public record StatusDto(String state, String agentGroupJid, String agentGroupName) {}
     public record AgentGroupRequest(@NotBlank String jid, String name) {}
+    public record MentionNumbersDto(@NotNull @Size(max = 20) List<@Size(max = 30) String> numbers) {}
 
     private final EvolutionClient evolution;
     private final SettingsService settings;
@@ -46,6 +50,18 @@ public class WhatsAppController {
     @GetMapping("/groups")
     public List<EvolutionClient.Group> groups() {
         return evolution.fetchGroups();
+    }
+
+    /** Configurações → Menções no WhatsApp: números que contam como "me mencionaram" nos monitoramentos. */
+    @GetMapping("/mention-numbers")
+    public MentionNumbersDto mentionNumbers() {
+        return new MentionNumbersDto(settings.mentionNumbers());
+    }
+
+    @PutMapping("/mention-numbers")
+    public MentionNumbersDto setMentionNumbers(@Valid @RequestBody MentionNumbersDto req) {
+        settings.setMentionNumbers(MentionNumbers.normalize(req.numbers()));
+        return mentionNumbers();
     }
 
     @PutMapping("/agent-group")

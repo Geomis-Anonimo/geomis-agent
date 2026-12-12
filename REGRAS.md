@@ -140,7 +140,9 @@ Avisar quando me mencionarem?: sim
 
 ### 6.3 Disparo
 - Comparação de palavra-chave **sem acento e sem diferenciar maiúsculas**, por palavra inteira.
-- Menção: quando a mensagem marca o número do dono.
+- Menção: quando a mensagem marca um dos números de **Configurações → Menções no WhatsApp** (o do dono e,
+  se ele quiser, outros; até 10). Ficam em `app_setting` (`mention_numbers`), não em variável de ambiente.
+  Celular do Brasil vale com e sem o 9 extra. Lista vazia = alerta de menção desligado.
 - Disparo **não usa IA**: salva em `monitor_alert` e envia aviso no grupo do agente.
 - Uma conversa só pode ter **uma** regra ativa.
 
