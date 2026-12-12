@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { backendFetch, sameOrigin } from "@/lib/backend";
+import { bloqueio, clientIp } from "@/lib/login-errors";
 import { SESSION_COOKIE, cookieOptions } from "@/lib/session";
 
 export async function POST(req: Request) {
@@ -19,15 +20,11 @@ export async function POST(req: Request) {
     const res = await backendFetch("/auth/verify-code", {
       method: "POST",
       userAgent: req.headers.get("user-agent"),
+      headers: clientIp(req) ? { "X-Client-IP": clientIp(req)! } : {},
       body: JSON.stringify({ email: body.email.trim(), code: body.code, remember: body.remember === true }),
     });
-    if (!res.ok) {
-      const tooMany = res.status === 429;
-      return NextResponse.json(
-        { message: tooMany ? "Muitas tentativas. Aguarde alguns minutos." : "Código inválido ou expirado." },
-        { status: tooMany ? 429 : 401 },
-      );
-    }
+    if (res.status === 429) return NextResponse.json({ message: await bloqueio(res) }, { status: 429 });
+    if (!res.ok) return NextResponse.json({ message: "Código inválido ou expirado." }, { status: 401 });
     const { token, expiresAt } = (await res.json()) as { token: string; expiresAt: string };
     const response = NextResponse.json({ ok: true });
     response.cookies.set(SESSION_COOKIE, token, cookieOptions(new Date(expiresAt)));

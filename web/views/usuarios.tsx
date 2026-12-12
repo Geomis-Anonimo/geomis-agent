@@ -14,6 +14,7 @@ type Usuario = {
   chaveAdminAte: string | null;
   chaveAdminValida: boolean;
   criadoEm: string;
+  temSenha: boolean;
 };
 type WhatsAppConfig = { ligado: boolean; limite: number; conectados: number };
 
@@ -36,6 +37,7 @@ export function UsuariosView() {
   const [novo, setNovo] = useState(false);
   const [chave, setChave] = useState<Usuario | null>(null);
   const [remover, setRemover] = useState<Usuario | null>(null);
+  const [senha, setSenha] = useState<Usuario | null>(null);
   const { busy, msg, setMsg, run } = useAction();
 
   const load = useCallback(async () => {
@@ -69,7 +71,7 @@ export function UsuariosView() {
             {lista.map((u) => (
               <li key={u.id} className="flex flex-wrap items-center gap-3 py-3">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">{u.nome} {!u.ativo && <Badge tone="danger">bloqueado</Badge>}</p>
+                  <p className="truncate text-sm font-medium">{u.nome} {!u.ativo && <Badge tone="danger">bloqueado</Badge>} {!u.temSenha && <Badge tone="warn">sem senha</Badge>}</p>
                   <p className="truncate text-xs text-muted">{u.email} · desde {fmt(u.criadoEm)}</p>
                   {u.chaveAdminValida && <p className="text-xs text-warn">Usa a sua chave de API até {fmt(u.chaveAdminAte!)}</p>}
                 </div>
@@ -79,6 +81,7 @@ export function UsuariosView() {
                     onChange={(v) => run(async () => { await api(`usuarios/${u.id}/ativo`, { method: "PUT", body: JSON.stringify({ ativo: v }) }); await load(); },
                       v ? "Desbloqueado." : "Bloqueado: as sessões dele caíram.")} />
                 </label>
+                <Button size="sm" variant="outline" onClick={() => setSenha(u)}>Senha temporária</Button>
                 <Button size="sm" variant="outline" onClick={() => setChave(u)}>Chave do admin</Button>
                 <Button size="sm" variant="danger" onClick={() => setRemover(u)}>Remover</Button>
               </li>
@@ -108,7 +111,8 @@ export function UsuariosView() {
         )}
       </Card>
 
-      {novo && <NovoUsuario onClose={() => setNovo(false)} onCreated={async () => { setNovo(false); await load(); setMsg({ kind: "ok", text: "Usuário cadastrado. Ele entra com o código enviado ao e-mail." }); }} />}
+      {novo && <NovoUsuario onClose={() => setNovo(false)} onCreated={async () => { setNovo(false); await load(); setMsg({ kind: "ok", text: "Usuário cadastrado. Passe a senha temporária para ele; no primeiro acesso ele cria a própria." }); }} />}
+      {senha && <SenhaTemporaria usuario={senha} onClose={() => setSenha(null)} onSaved={async () => { setSenha(null); await load(); setMsg({ kind: "ok", text: "Senha temporária definida. As sessões dele caíram; no próximo acesso ele troca." }); }} />}
       {chave && <ChaveAdmin usuario={chave} onClose={() => setChave(null)} onSaved={async () => { setChave(null); await load(); }} />}
       {remover && (
         <Modal title="Remover usuário" onClose={() => setRemover(null)}>
@@ -131,21 +135,25 @@ export function UsuariosView() {
 function NovoUsuario({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
   const [email, setEmail] = useState("");
   const [nome, setNome] = useState("");
+  const [senha, setSenha] = useState("");
   const { busy, msg, run } = useAction();
   return (
     <Modal title="Novo usuário" onClose={onClose}>
-      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); run(async () => { await api("usuarios", { method: "POST", body: JSON.stringify({ email, nome }) }); onCreated(); }); }}>
+      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); run(async () => { await api("usuarios", { method: "POST", body: JSON.stringify({ email, nome, senha }) }); onCreated(); }); }}>
         <Notice msg={msg} />
-        <Field label="E-mail" hint="Ele entra com o código que chega neste e-mail.">
+        <Field label="E-mail" hint="Para entrar: este e-mail, a senha e o código que chega aqui.">
           <input type="email" required maxLength={255} value={email} onChange={(e) => setEmail(e.target.value)} className={inputCls} autoComplete="off" />
         </Field>
         <Field label="Nome" hint="Aparece nas conversas compartilhadas.">
           <input maxLength={120} value={nome} onChange={(e) => setNome(e.target.value)} className={inputCls} />
         </Field>
+        <Field label="Senha temporária" hint="Mínimo 10 caracteres. Ele troca no primeiro acesso.">
+          <input type="text" required minLength={10} maxLength={200} value={senha} onChange={(e) => setSenha(e.target.value)} className={inputCls} autoComplete="off" />
+        </Field>
         <p className="text-xs text-muted">Para usar o chat, ele cadastra a própria chave de IA em Configurações (ou você libera a sua por um prazo).</p>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button>
-          <Button type="submit" disabled={busy || !email}>Cadastrar</Button>
+          <Button type="submit" disabled={busy || !email || senha.length < 10}>Cadastrar</Button>
         </div>
       </form>
     </Modal>
@@ -175,6 +183,26 @@ function ChaveAdmin({ usuario, onClose, onSaved }: { usuario: Usuario; onClose: 
           <Button disabled={busy || !ate} onClick={() => salvar(ate)}>Salvar</Button>
         </div>
       </div>
+    </Modal>
+  );
+}
+
+/** Senha temporária (cadastro antigo sem senha ou "esqueci a senha"): as sessões dele caem e ele troca no próximo acesso. */
+function SenhaTemporaria({ usuario, onClose, onSaved }: { usuario: Usuario; onClose: () => void; onSaved: () => void }) {
+  const [senha, setSenha] = useState("");
+  const { busy, msg, run } = useAction();
+  return (
+    <Modal title={`Senha temporária · ${usuario.nome}`} onClose={onClose}>
+      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); run(async () => { await api(`usuarios/${usuario.id}/senha`, { method: "PUT", body: JSON.stringify({ senha }) }); onSaved(); }); }}>
+        <Notice msg={msg} />
+        <Field label="Nova senha temporária" hint="Mínimo 10 caracteres. Passe para ele por um canal seguro.">
+          <input type="text" required minLength={10} maxLength={200} value={senha} onChange={(e) => setSenha(e.target.value)} className={inputCls} autoComplete="off" />
+        </Field>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button>
+          <Button type="submit" disabled={busy || senha.length < 10}>Definir</Button>
+        </div>
+      </form>
     </Modal>
   );
 }

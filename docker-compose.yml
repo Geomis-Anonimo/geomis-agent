@@ -78,6 +78,7 @@ services:
       DB_PASSWORD: ${POSTGRES_PASSWORD}
       JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET}
       OTP_SECRET: ${OTP_SECRET:?defina OTP_SECRET}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
       SERVICE_TOKEN: ${SERVICE_TOKEN:?defina SERVICE_TOKEN}
       ALLOWED_EMAILS: ${ALLOWED_EMAILS:?defina ALLOWED_EMAILS}
       SMTP_USERNAME: ${SMTP_USERNAME:?defina SMTP_USERNAME}
@@ -137,6 +138,7 @@ services:
     environment:
       BACKEND_URL: http://backend:8080
       SERVICE_TOKEN: ${SERVICE_TOKEN}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       # Painel e sites. Local: http://localhost:3000 e localhost:3000 (site-x.localhost:3000 funciona no Chrome/Firefox)
       PANEL_ORIGIN: ${PANEL_ORIGIN:-http://localhost:3000}

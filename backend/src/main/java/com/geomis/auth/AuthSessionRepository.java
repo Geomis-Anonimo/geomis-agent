@@ -14,4 +14,8 @@ public interface AuthSessionRepository extends JpaRepository<AuthSession, String
     @Modifying
     @Query("update AuthSession s set s.revokedAt = :now where s.email = :email and s.revokedAt is null")
     int revokeAll(String email, OffsetDateTime now);
+
+    @Modifying
+    @Query("update AuthSession s set s.revokedAt = :now where s.email = :email and s.revokedAt is null and s.jti <> :keep")
+    int revokeOthers(String email, String keep, OffsetDateTime now);
 }

@@ -25,6 +25,38 @@ public class LoginMailer {
         this.executor = executor;
     }
 
+    /**
+     * Aviso de tentativa errada na conta (REGRAS.md 10.4). Sem dados sensíveis: nem a senha tentada nem o código.
+     * bloqueio = "10 min" quando esta tentativa bloqueou o acesso; null se não.
+     */
+    public void sendAlert(String to, String oQue, String quando, String ip, String aparelho, String bloqueio) {
+        executor.execute(() -> {
+            try {
+                SimpleMailMessage msg = new SimpleMailMessage();
+                msg.setFrom("Geomis <" + from + ">");
+                msg.setTo(to);
+                msg.setSubject(bloqueio != null ? "Acesso ao Geomis bloqueado por tentativas erradas" : "Tentativa de acesso ao Geomis com erro");
+                msg.setText("""
+                        Houve uma tentativa de entrar na sua conta do Geomis Agent com %s.
+
+                            Quando: %s
+                            IP: %s
+                            Aparelho: %s
+                        %s
+                        Se foi você, pode ignorar.
+                        Se não foi: troque a sua senha em Configurações › Senha. Sem o código enviado ao seu e-mail
+                        ninguém entra, mas a senha pode ter vazado.
+
+                        (Enviamos no máximo um aviso a cada 10 minutos.)
+                        """.formatted(oQue, quando, ip, aparelho,
+                        bloqueio != null ? "\nO acesso ficou bloqueado por " + bloqueio + ".\n" : ""));
+                mail.send(msg);
+            } catch (Exception e) {
+                log.error("Falha ao enviar aviso de tentativa de login: {}", e.getClass().getSimpleName());
+            }
+        });
+    }
+
     public void sendCode(String to, String code, int ttlMinutes) {
         executor.execute(() -> {
             try {

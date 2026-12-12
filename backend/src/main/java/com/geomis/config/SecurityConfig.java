@@ -57,7 +57,8 @@ public class SecurityConfig {
 
     @Bean
     @Order(2)
-    SecurityFilterChain securityFilterChain(HttpSecurity http, GeomisProperties props, ObjectProvider<UsuarioService> usuarios)
+    SecurityFilterChain securityFilterChain(HttpSecurity http, GeomisProperties props, ObjectProvider<UsuarioService> usuarios,
+                                            ObjectProvider<com.geomis.auth.SenhaService> senhas)
             throws Exception {
         http
             .csrf(csrf -> csrf.disable())
@@ -66,6 +67,7 @@ public class SecurityConfig {
             .addFilterBefore(new AgentTokenFilter(props.agentToken()), BearerTokenAuthenticationFilter.class)
             // depois do JWT: o usuário logado vira o dono dos dados da requisição (REGRAS.md 19)
             .addFilterAfter(new AtualFilter(), BearerTokenAuthenticationFilter.class)
+            .addFilterAfter(new com.geomis.auth.SenhaObrigatoriaFilter(senhas), AtualFilter.class)
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/auth/request-code", "/auth/verify-code", "/auth/hml-sso").permitAll()
                 .requestMatchers("/webhook/evolution/**").permitAll()

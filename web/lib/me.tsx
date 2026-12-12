@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 
 /** Quem está logado (REGRAS.md 19). admin = e-mail em ALLOWED_EMAILS. */
-export type Me = { email: string; nome: string; admin: boolean };
+export type Me = { email: string; nome: string; admin: boolean; trocarSenha: boolean };
 
 let cache: Promise<Me> | null = null;
 

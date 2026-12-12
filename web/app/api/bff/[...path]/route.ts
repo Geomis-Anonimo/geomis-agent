@@ -13,6 +13,7 @@ const ALLOWED: Array<[Method, RegExp]> = [
   // sessão
   ["GET", /^me$/],
   ["PUT", /^me\/nome$/],
+  ["PUT", /^me\/senha$/],
   ["GET", /^pessoas$/],
   ["GET", /^sessions$/],
   ["POST", /^sessions\/revoke-all$/],
@@ -92,7 +93,7 @@ const ALLOWED: Array<[Method, RegExp]> = [
   // usuários e configurações do sistema (só admin: o backend exige ROLE_ADMIN, REGRAS.md 19)
   ["GET", /^usuarios$/],
   ["POST", /^usuarios$/],
-  ["PUT", new RegExp(`^usuarios/${ID}/(nome|ativo|chave-admin)$`)],
+  ["PUT", new RegExp(`^usuarios/${ID}/(nome|ativo|chave-admin|senha)$`)],
   ["DELETE", new RegExp(`^usuarios/${ID}$`)],
   // sugestões (todos; o backend filtra: usuário vê as próprias, admin vê todas e só apaga)
   ["GET", /^sugestoes$/],

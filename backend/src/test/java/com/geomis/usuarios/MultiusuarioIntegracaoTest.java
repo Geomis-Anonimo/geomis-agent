@@ -4,12 +4,17 @@ import com.geomis.agent.AgentConversation;
 import com.geomis.agent.ConversationService;
 import com.geomis.auth.AuthSession;
 import com.geomis.auth.AuthSessionRepository;
+import com.geomis.auth.CaptchaVerifier;
+import com.geomis.auth.LoginMailer;
+import com.geomis.auth.LoginService;
+import com.geomis.auth.SenhaService;
 import com.geomis.common.BusinessException;
 import com.geomis.lembretes.LembreteRepository;
 import com.geomis.segredos.CofreDeSegredos;
 import com.geomis.settings.SettingsService;
 import com.geomis.tools.ToolCatalog;
 import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,6 +24,7 @@ import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -106,6 +112,16 @@ class MultiusuarioIntegracaoTest {
     @Autowired AuthSessionRepository sessoes;
     @Autowired JwtEncoder jwt;
     @Autowired CofreDeSegredos cofre;
+    @Autowired SenhaService senhas;
+    @Autowired LoginService login;
+    @MockitoSpyBean LoginMailer mailer;
+    @MockitoSpyBean CaptchaVerifier captcha;
+
+    /** Os testes usam tokens prontos: a troca obrigatória da senha inicial só vale no teste dela. */
+    @BeforeEach
+    void senhasJaTrocadas() {
+        jdbc.update("UPDATE user_password SET trocar = false");
+    }
     @LocalServerPort int port;
 
     @Test
@@ -262,6 +278,87 @@ class MultiusuarioIntegracaoTest {
         assertEquals(404, send("DELETE", "/api/sugestoes/" + id, tBia, null).statusCode(), "não apaga a de outro");
         assertEquals(204, send("DELETE", "/api/sugestoes/" + id, admin, null).statusCode(), "admin apaga");
         assertFalse(get("/api/sugestoes", ana).body().contains("Modo escuro no PDF"));
+    }
+
+    @Test
+    void loginPedeSenhaEPrimeiroAcessoObrigaATroca() throws Exception {
+        assertTrue(senhas.confere(ADMIN, "@admin123"), "seed do admin");
+        assertThrows(BusinessException.class, () -> login.requestCode(ADMIN, "senha-errada-123", null, LoginService.Origem.DESCONHECIDA));
+        assertThrows(BusinessException.class, () -> login.requestCode("ninguem@teste.com", "@admin123", null, LoginService.Origem.DESCONHECIDA));
+        assertDoesNotThrow(() -> login.requestCode(ADMIN, "@admin123", null, LoginService.Origem.DESCONHECIDA));
+
+        jdbc.update("UPDATE user_password SET trocar = true WHERE email = ?", ADMIN);
+        String t = token(ADMIN), outra = token(ADMIN);
+        assertEquals(403, get("/api/lembretes", t).statusCode(), "nada antes de trocar");
+        assertTrue(get("/api/me", t).body().contains("\"trocarSenha\":true"));
+        assertEquals(400, send("PUT", "/api/me/senha", t, "{\"atual\":\"@admin123\",\"nova\":\"curta\"}").statusCode());
+        assertEquals(400, send("PUT", "/api/me/senha", t, "{\"atual\":\"errada\",\"nova\":\"Nova-Senha-Forte-42\"}").statusCode());
+        assertEquals(204, send("PUT", "/api/me/senha", t, "{\"atual\":\"@admin123\",\"nova\":\"Nova-Senha-Forte-42\"}").statusCode());
+        assertEquals(200, get("/api/lembretes", t).statusCode());
+        assertEquals(401, get("/api/me", outra).statusCode(), "as outras sessões caem");
+        assertFalse(senhas.confere(ADMIN, "@admin123"));
+        assertTrue(senhas.confere(ADMIN, "Nova-Senha-Forte-42"));
+        assertTrue(jdbc.queryForObject("SELECT hash FROM user_password WHERE email = ?", String.class, ADMIN).startsWith("$2"), "BCrypt");
+    }
+
+    @Test
+    void adminDaSenhaTemporariaAoUsuario() throws Exception {
+        usuarioAna();
+        long id = usuarios.buscar(ANA).orElseThrow().getId();
+        String admin = token(ADMIN), ana = token(ANA);
+        assertEquals(400, send("PUT", "/api/usuarios/" + id + "/senha", admin, "{\"senha\":\"1234567890\"}").statusCode(), "senha fraca");
+        assertEquals(403, send("PUT", "/api/usuarios/" + id + "/senha", ana, "{\"senha\":\"Temporaria-123\"}").statusCode(), "só o admin");
+        assertEquals(204, send("PUT", "/api/usuarios/" + id + "/senha", admin, "{\"senha\":\"Temporaria-123\"}").statusCode());
+        assertEquals(401, get("/api/me", ana).statusCode(), "as sessões dela caem");
+        assertTrue(senhas.precisaTrocar(ANA));
+        assertTrue(senhas.confere(ANA, "Temporaria-123"));
+        jdbc.update("UPDATE user_password SET trocar = false WHERE email = ?", ANA);
+    }
+
+    @Test
+    void tentativaErradaAvisaPorEmailSemSpam() {
+        String carla = "carla@teste.com";
+        if (usuarios.buscar(carla).isEmpty()) usuarios.criar(carla, "Carla", ADMIN);
+        var origem = new LoginService.Origem("203.0.113.7", "Navegador de teste");
+        for (int i = 0; i < 4; i++) {
+            assertThrows(BusinessException.class, () -> login.requestCode(carla, "senha-errada-123", null, origem));
+        }
+        // 1º erro avisa; 2º a 4º, dentro de 10 min, não
+        org.mockito.Mockito.verify(mailer, org.mockito.Mockito.times(1)).sendAlert(
+                org.mockito.ArgumentMatchers.eq(carla), org.mockito.ArgumentMatchers.eq("senha errada"),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq("203.0.113.7"),
+                org.mockito.ArgumentMatchers.eq("Navegador de teste"), org.mockito.ArgumentMatchers.isNull());
+        // 5º erro bloqueia: 429 com o tempo e aviso de bloqueio
+        BusinessException e = assertThrows(BusinessException.class, () -> login.requestCode(carla, "senha-errada-123", null, origem));
+        assertEquals(429, e.status().value());
+        assertTrue(e.getMessage().contains("10 min"), e.getMessage());
+        org.mockito.Mockito.verify(mailer).sendAlert(org.mockito.ArgumentMatchers.eq(carla), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq("10 min"));
+        // E-mail sem conta: erra, mas ninguém recebe aviso
+        assertThrows(BusinessException.class, () -> login.requestCode("fantasma@teste.com", "x-123456789", null, origem));
+        org.mockito.Mockito.verify(mailer, org.mockito.Mockito.never()).sendAlert(org.mockito.ArgumentMatchers.eq("fantasma@teste.com"),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void captchaErradoNaoTestaSenhaNemContaErro() {
+        String duda = "duda@teste.com";
+        if (usuarios.buscar(duda).isEmpty()) usuarios.criar(duda, "Duda", ADMIN);
+        org.mockito.Mockito.doReturn(false).when(captcha).confere(org.mockito.ArgumentMatchers.eq("token-de-robo"), org.mockito.ArgumentMatchers.any());
+        for (int i = 0; i < 8; i++) {
+            BusinessException e = assertThrows(BusinessException.class,
+                    () -> login.requestCode(duda, "qualquer-senha-1", "token-de-robo", LoginService.Origem.DESCONHECIDA));
+            assertEquals(400, e.status().value(), "captcha errado = 400, nunca 429: não trava a conta de quem é dono");
+        }
+        org.mockito.Mockito.verify(mailer, org.mockito.Mockito.never()).sendAlert(org.mockito.ArgumentMatchers.eq(duda),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        // Com captcha certo, a senha volta a ser conferida normalmente (aqui errada: 401)
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> login.requestCode(duda, "qualquer-senha-1", "token-bom", LoginService.Origem.DESCONHECIDA));
+        assertEquals(401, e.status().value());
     }
 
     // ---------- apoio ----------

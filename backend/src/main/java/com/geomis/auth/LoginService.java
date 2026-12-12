@@ -22,7 +22,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Login sem senha: código de 6 dígitos por e-mail. Ver REGRAS.md, seção 10.4.
+ * Login em dois passos: e-mail + senha, depois o código de 6 dígitos enviado por e-mail. Ver REGRAS.md, seção 10.4.
  */
 @Service
 public class LoginService {
@@ -44,15 +44,30 @@ public class LoginService {
     private final OtpCodes otp;
     /** Admin (ALLOWED_EMAILS) ou usuário cadastrado e ativo (REGRAS.md 19). */
     private final UsuarioService usuarios;
+    private final SenhaService senhas;
+    private final CaptchaVerifier captcha;
     /** Só na homologação (HML_SSO_PUBLIC_KEY): confere a entrada assinada pela produção. */
     private final HmlTicket.Verifier hml;
     private final Clock clock = Clock.systemUTC();
-    // Falhas de verificação por e-mail: 5 em 15 min bloqueiam por 15 min
-    private final LoginRateLimiter limiter = new LoginRateLimiter(5, Duration.ofMinutes(15), Clock.systemUTC());
+    // Erros de senha ou código por e-mail (REGRAS.md 10.4): 5 erros = 10 min de espera; mais 5 = 30 min (e assim por diante)
+    static final List<Duration> ESPERAS = List.of(Duration.ofMinutes(10), Duration.ofMinutes(30));
+    private final LoginRateLimiter limiter = new LoginRateLimiter(5, ESPERAS, Clock.systemUTC());
+    // Aviso por e-mail de tentativa errada: no máximo 1 a cada 10 min por conta (o de bloqueio sempre vai)
+    static final Duration AVISO_INTERVALO = Duration.ofMinutes(10);
+    private static final java.time.ZoneId FUSO = java.time.ZoneId.of("America/Sao_Paulo");
+    private static final java.time.format.DateTimeFormatter QUANDO = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+    private final java.util.Map<String, java.time.Instant> ultimoAviso = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** De onde veio a tentativa (o BFF manda o IP do navegador e o User-Agent). */
+    public record Origem(String ip, String userAgent) {
+        public static final Origem DESCONHECIDA = new Origem(null, null);
+    }
 
     public LoginService(LoginCodeRepository codes, AuthSessionRepository sessions, LoginMailer mailer,
                         JwtEncoder jwtEncoder, GeomisProperties props, EvolucaoProperties evolucao,
-                        UsuarioService usuarios) {
+                        UsuarioService usuarios, SenhaService senhas, CaptchaVerifier captcha) {
+        this.senhas = senhas;
+        this.captcha = captcha;
         this.codes = codes;
         this.sessions = sessions;
         this.mailer = mailer;
@@ -64,17 +79,25 @@ public class LoginService {
     }
 
     /**
-     * Sempre "dá certo" para quem chama: a resposta é a mesma para e-mail autorizado ou não,
-     * para não revelar quem tem acesso.
+     * 1º passo: confere e-mail + senha e manda o código. E-mail sem acesso, sem senha ou senha errada dão a mesma
+     * resposta (e o mesmo tempo, ver SenhaService.confere): não revela quem tem acesso.
+     * Erros contam no mesmo limite do código: 5 erros = 10 min de espera; mais 5 = 30 min.
      */
     @Transactional
-    public void requestCode(String rawEmail) {
+    public void requestCode(String rawEmail, String senha, String captchaToken, Origem origem) {
         String email = OtpCodes.normalizeEmail(rawEmail);
-        if (!usuarios.podeEntrar(email)) {
-            log.warn("Pedido de código para e-mail não autorizado");
-            return;
+        bloqueado(email);
+        // Captcha antes da senha: bot nem chega a testar senha. Não conta como erro do e-mail (senão qualquer um
+        // travaria a conta de outra pessoa mandando lixo) e não avisa ninguém.
+        if (!captcha.confere(captchaToken, origem.ip())) {
+            throw new BusinessException(HttpStatus.BAD_REQUEST, "Confirme que você não é um robô e tente de novo.");
         }
-        if (limiter.isBlocked(email)) return;
+        boolean ok = senhas.confere(email, senha) && usuarios.podeEntrar(email);
+        if (!ok) {
+            log.warn("Login recusado: e-mail ou senha inválidos");
+            falhou(email, "senha errada", origem);
+            throw new BusinessException(HttpStatus.UNAUTHORIZED, "E-mail ou senha inválidos.");
+        }
 
         OffsetDateTime now = OffsetDateTime.now(clock);
         if (codes.countByEmailAndCreatedAtAfter(email, now.minus(CODE_WINDOW)) >= MAX_CODES_PER_WINDOW) {
@@ -88,11 +111,10 @@ public class LoginService {
 
     // noRollbackFor: a tentativa errada precisa ficar gravada mesmo com a exceção
     @Transactional(noRollbackFor = BusinessException.class)
-    public Session verify(String rawEmail, String code, boolean remember, String userAgent) {
+    public Session verify(String rawEmail, String code, boolean remember, Origem origem) {
+        String userAgent = origem.userAgent();
         String email = OtpCodes.normalizeEmail(rawEmail);
-        if (limiter.isBlocked(email)) {
-            throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS, "Muitas tentativas. Aguarde alguns minutos.");
-        }
+        bloqueado(email);
         OffsetDateTime now = OffsetDateTime.now(clock);
 
         Optional<LoginCode> latest = usuarios.podeEntrar(email)
@@ -102,7 +124,7 @@ public class LoginService {
         LoginCode lc = latest.filter(c -> c.usable(now, MAX_ATTEMPTS_PER_CODE)).orElse(null);
         if (lc == null || !otp.matches(email, code, lc.getCodeHash())) {
             if (lc != null) lc.registerFailure();
-            limiter.recordFailure(email);
+            falhou(email, "código errado ou expirado", origem);
             throw new BusinessException(HttpStatus.UNAUTHORIZED, "Código inválido ou expirado.");
         }
 
@@ -110,6 +132,36 @@ public class LoginService {
         limiter.reset(email);
 
         return openSession(email, remember, userAgent);
+    }
+
+    /**
+     * Conta o erro, avisa o dono da conta por e-mail (só se a conta existe; no máximo 1 aviso a cada 10 min,
+     * mas o de bloqueio sempre vai) e, se este erro bloqueou, já responde 429 com o tempo de espera.
+     */
+    private void falhou(String email, String oQue, Origem origem) {
+        limiter.recordFailure(email);
+        var bloqueio = limiter.restante(email);
+        if (usuarios.podeEntrar(email)) {
+            java.time.Instant agora = clock.instant();
+            java.time.Instant ultimo = ultimoAviso.get(email);
+            if (bloqueio.isPresent() || ultimo == null || ultimo.plus(AVISO_INTERVALO).isBefore(agora)) {
+                ultimoAviso.put(email, agora);
+                mailer.sendAlert(email, oQue, QUANDO.format(agora.atZone(FUSO)) + " (horário de Brasília)",
+                        origem.ip() == null ? "desconhecido" : origem.ip(),
+                        origem.userAgent() == null ? "desconhecido" : origem.userAgent(),
+                        bloqueio.map(LoginRateLimiter::minutos).orElse(null));
+            }
+        }
+        bloqueado(email);
+    }
+
+    /** Bloqueado por erros demais: 429 dizendo quanto falta. */
+    private void bloqueado(String email) {
+        var falta = limiter.restante(email);
+        if (falta.isPresent()) {
+            throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS,
+                    "Muitas tentativas erradas. Tente de novo em " + LoginRateLimiter.minutos(falta.get()) + ".");
+        }
     }
 
     /** Homologação: entrada pelo ticket da produção (REGRAS.md 18.4). Desligado fora da homologação. */
@@ -144,6 +196,11 @@ public class LoginService {
     @Transactional
     public void logout(String jti) {
         sessions.findById(jti).ifPresent(s -> s.revoke(OffsetDateTime.now(clock)));
+    }
+
+    @Transactional
+    public int logoutOthers(String email, String keepJti) {
+        return sessions.revokeOthers(email, keepJti, OffsetDateTime.now(clock));
     }
 
     @Transactional

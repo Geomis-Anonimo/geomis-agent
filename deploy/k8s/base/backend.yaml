@@ -42,6 +42,8 @@ spec:
             # segredos: um a um, para o backend não receber o que não usa
             - { name: JWT_SECRET, valueFrom: { secretKeyRef: { name: app-env, key: JWT_SECRET } } }
             - { name: OTP_SECRET, valueFrom: { secretKeyRef: { name: app-env, key: OTP_SECRET } } }
+            # captcha do login (Cloudflare Turnstile); sem a chave, desligado
+            - { name: TURNSTILE_SECRET_KEY, valueFrom: { secretKeyRef: { name: app-env, key: TURNSTILE_SECRET_KEY, optional: true } } }
             - { name: SERVICE_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: SERVICE_TOKEN } } }
             - { name: INTERNAL_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: INTERNAL_TOKEN } } }
             - { name: AGENT_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: AGENT_TOKEN } } }

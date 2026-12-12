@@ -119,6 +119,18 @@ public class UsuarioService {
         return u;
     }
 
+    /** Derruba todas as sessões do usuário (ex.: o admin deu uma senha temporária). */
+    @Transactional
+    public void revogarSessoes(String email) {
+        sessions.revokeAll(email, OffsetDateTime.now());
+    }
+
+    /** E-mail do usuário cadastrado (404 se não existe; o admin não é alterado por aqui). */
+    @Transactional(readOnly = true)
+    public String emailDe(long id) {
+        return usuario(id).getEmail();
+    }
+
     /** O próprio usuário (inclusive o admin) troca o nome que aparece para os outros. */
     @Transactional
     public void meuNome(String email, String nome) {
@@ -165,6 +177,7 @@ public class UsuarioService {
         jdbc.update("DELETE FROM auth_session WHERE email = ?", email);
         jdbc.update("DELETE FROM login_code WHERE email = ?", email);
         jdbc.update("DELETE FROM sugestao WHERE autor = ?", email);
+        jdbc.update("DELETE FROM user_password WHERE email = ?", email);
         users.delete(u);
         log.info("Usuário #{} removido com os dados", id);
     }

@@ -7,6 +7,7 @@ import { WorkspaceProvider } from "@/lib/workspace";
 import { applyTheme, getTheme, type Theme } from "@/lib/theme";
 import { Icon } from "./icons";
 import { useMe } from "@/lib/me";
+import { TrocaObrigatoria } from "@/components/trocar-senha";
 import { MODULES, visibleModules } from "./modules";
 
 /** Barra de módulos desta pessoa: Evoluções e Usuários só aparecem para o admin. */
@@ -42,6 +43,9 @@ export function Shell({ children, sitesDomain, sitesScheme }: { children: React.
   }
 
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+
+  // Senha inicial ou temporária: nada do painel abre antes da troca (o backend também bloqueia, REGRAS.md 10.4)
+  if (me?.trocarSenha) return <TrocaObrigatoria onLogout={logout} />;
 
   return (
     <WorkspaceProvider sitesDomain={sitesDomain} sitesScheme={sitesScheme}>

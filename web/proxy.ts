@@ -10,12 +10,13 @@ const PUBLIC = [/^\/login$/, /^\/api\//, /^\/brand\//, /^\/icons\//, /^\/manifes
 
 function panelHeaders(res: NextResponse): NextResponse {
   // Pré-visualização dos sites no painel: só os subdomínios dos sites podem aparecer em iframe
-  const frames = SITES_DOMAIN ? `${SITES_SCHEME}://*.${SITES_DOMAIN}` : "'none'";
+  const sites = SITES_DOMAIN ? `${SITES_SCHEME}://*.${SITES_DOMAIN}` : "";
+  const frames = [sites, "https://challenges.cloudflare.com"].filter(Boolean).join(" "); // + captcha do login
   res.headers.set(
     "Content-Security-Policy",
     [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline'",
+      "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com", // captcha do login (Turnstile)
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:", // QR Code vem como data:image/png;base64
       "font-src 'self'",

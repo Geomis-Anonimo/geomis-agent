@@ -41,6 +41,8 @@ web/views/usuarios.tsx
 web/app/(painel)/usuarios/**
 web/components/modules.tsx
 web/lib/me.tsx
+web/components/trocar-senha.tsx
+web/components/turnstile.tsx
 
 # Gateway de segredos: nada sensível sai para o provedor de IA (REGRAS.md 21)
 backend/src/main/java/com/geomis/segredos/**

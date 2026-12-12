@@ -7,6 +7,7 @@ import { currentSubscription, deviceLabel, disablePush, enablePush, pushSupporte
 import { useShareContext } from "@/lib/workspace";
 import { Badge, Button, Card, Field, Notice, Toggle, ViewHeader, inputCls, useAction } from "@/components/ui";
 import { ChavesIA, MeuNome } from "./conta";
+import { TrocarSenhaForm } from "@/components/trocar-senha";
 
 const EVENTS: { id: NotifyRule["event"]; label: string; desc: string }[] = [
   { id: "LEMBRETE", label: "Lembretes", desc: "Na hora do aviso de cada lembrete" },
@@ -52,6 +53,7 @@ export function ConfigView() {
       <Notice msg={msg} onClose={() => setMsg(null)} />
 
       <MeuNome />
+      <Card title="Senha"><TrocarSenhaForm /></Card>
       <ChavesIA onChange={() => load().catch(() => {})} />
 
       <Card title="Modelo do agente">

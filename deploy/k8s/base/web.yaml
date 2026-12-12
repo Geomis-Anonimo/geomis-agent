@@ -32,6 +32,8 @@ spec:
           env:
             - { name: BACKEND_URL, value: "http://backend:8080" }
             - { name: SERVICE_TOKEN, valueFrom: { secretKeyRef: { name: app-env, key: SERVICE_TOKEN } } }
+            # chave PÚBLICA do captcha do login (Turnstile); sem ela, a tela não mostra o captcha
+            - { name: TURNSTILE_SITE_KEY, valueFrom: { secretKeyRef: { name: app-env, key: TURNSTILE_SITE_KEY, optional: true } } }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

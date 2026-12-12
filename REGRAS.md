@@ -265,14 +265,33 @@ Segurança é requisito, não etapa final. Nenhum deploy sai com vulnerabilidade
 - Gmail: só **senha de app** (exige verificação em duas etapas na conta). Nunca a senha da conta.
 - Nunca logar tokens, senhas, códigos de login ou o conteúdo completo das mensagens.
 
-### 10.4 Login e sessão (sem senha)
-- Fluxo: e-mail → código de 6 dígitos enviado pelo Gmail → sessão.
-- Só e-mails em `ALLOWED_EMAILS` recebem código. A resposta é **idêntica** para qualquer e-mail
-  (não revela quem tem acesso) e o envio é assíncrono (o tempo de resposta também não revela).
+### 10.4 Login e sessão (senha + código por e-mail)
+- Fluxo: **e-mail + senha** → código de 6 dígitos enviado pelo Gmail → sessão. Os dois fatores são obrigatórios.
+- Só quem pode entrar (admin ou usuário ativo, seção 19) **e** acerta a senha recebe código. E-mail sem acesso, sem senha
+  ou senha errada dão o **mesmo erro** ("E-mail ou senha inválidos") e o mesmo tempo (BCrypt conferido contra um hash
+  falso): não revela quem tem acesso. O envio do código é assíncrono.
+- **Senha**: BCrypt custo 12 (`user_password`), mínimo 10 caracteres, máximo 72 bytes, sem senhas óbvias nem o e-mail.
+  Erros de senha contam no mesmo limite do código (abaixo).
+- **Senha inicial do admin**: todo e-mail de `ALLOWED_EMAILS` sem senha recebe `@admin123` ao subir o backend, com
+  **troca obrigatória**. Senha temporária dada pelo admin (cadastro do usuário ou "esqueci a senha", em Usuários) também.
+  Até trocar, a sessão só acessa `/api/me`, `/api/me/senha` e o logout (`SenhaObrigatoriaFilter`, 403 `TROCAR_SENHA`);
+  o painel mostra só a tela de troca.
+- Trocar a senha (Configurações › Senha) derruba as outras sessões. O admin dar uma senha temporária derruba todas as do usuário.
+- Admin esqueceu a senha: apagar a linha dele em `user_password` no banco e reiniciar o backend (volta para a inicial,
+  com troca obrigatória). O código por e-mail continua exigido.
 - O código **nunca é gravado**: só o HMAC-SHA256 dele, com segredo do servidor (`OTP_SECRET`) e o e-mail.
   Comparação em tempo constante.
 - Código vale **10 minutos**, uso único, no máximo **5 tentativas**. No máximo **3 códigos por 15 minutos** por e-mail.
-- Força bruta: 5 falhas em 15 minutos bloqueiam o e-mail por 15 minutos (HTTP 429).
+- Força bruta (bots), por e-mail: **5 erros** (senha ou código) = **10 min** de espera; **mais 5 = 30 min** (e 30 min a cada
+  5 depois disso). HTTP 429 dizendo quanto falta. Acertar o login zera; 24 h sem erros também. Durante a espera nada é conferido.
+- **Captcha** (Cloudflare Turnstile) no 1º passo: o navegador resolve o desafio e o backend confere o token com a
+  Cloudflare (`TURNSTILE_SECRET_KEY`, só no backend; `TURNSTILE_SITE_KEY`, pública, no web). Conferido **antes** da senha;
+  captcha errado responde 400 e **não conta** como erro do e-mail (ninguém trava a conta de outra pessoa) nem gera aviso.
+  Token de uso único e só da ação `login`. Sem as chaves, desligado (login segue com senha + código). Com as chaves, falha
+  fechado: se a Cloudflare não responder, o login é recusado. Reenviar o código também passa pelo captcha.
+- **Aviso por e-mail**: tentativa errada numa conta que existe manda um e-mail ao dono (o quê, quando, IP e aparelho;
+  nunca a senha tentada). No máximo 1 a cada 10 min por conta; o aviso de bloqueio sempre vai. E-mail sem conta não
+  recebe nada. O IP vem do Cloudflare (`CF-Connecting-IP`), repassado pelo BFF em `X-Client-IP`.
 - Código por e-mail, e não link mágico: o link abriria no navegador e não no PWA instalado.
 - Sessão: JWT HS256 com `jti`, gravado em `auth_session`. Duração: 12h, ou 30 dias com "lembrar este aparelho".
 - **Todo** JWT é conferido contra a tabela de sessões: logout e "sair de todos os aparelhos" valem na hora.
