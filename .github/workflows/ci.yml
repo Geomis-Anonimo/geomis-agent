@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with: { ref: "${{ inputs.ref }}" }
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with: { node-version: "22", cache: npm, cache-dependency-path: agent/package-lock.json }
       - run: npm ci
       - run: npm audit --audit-level=high
@@ -42,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with: { ref: "${{ inputs.ref }}" }
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with: { node-version: "22", cache: npm, cache-dependency-path: web/package-lock.json }
       - run: npm ci
       - run: npm audit --audit-level=high
