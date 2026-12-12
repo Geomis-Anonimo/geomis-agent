@@ -60,13 +60,21 @@ Regras:
   - Agendadas ficam em `agent_scheduled_message`; o backend confere a cada 30 s e envia o que venceu,
     **conferindo a permissão de novo** na hora (se a conversa deixou de estar liberada, marca como falha).
   - Horário que já passou: recusado, exceto até 15 min de atraso (aprovação que chegou depois), que envia na hora.
+- **Grupos ficam no banco do Geomis** (tabela `whatsapp_group`: JID, nome, número de participantes). A Evolution é só
+  o transporte: telas, `SendPolicy`, monitoramentos, comandos e ferramentas leem do banco, sem esperar a Evolution.
+  - Atualização: eventos do webhook (`groups.upsert`, `groups.update`, `group-participants.update` → atualiza o grupo
+    citado; `connection.update` com `open` → sincroniza tudo), ao subir o backend e uma vez por dia (04:40).
+    O backend liga esses eventos no webhook da instância sozinho.
+  - Sincronizar tudo inclui, atualiza e apaga os grupos que saíram. Banco vazio: sincroniza antes de responder.
+  - Checagem de segurança (definir o grupo do agente) consulta o grupo **ao vivo** na Evolution e atualiza o banco.
+  - O status do WhatsApp só pergunta à Evolution o estado da conexão.
 
 ### 4.2 Grupo do agente
 - Um grupo em que o dono é o único membro. É o canal de conversa com o agente.
 - Definido pelo comando `/definir-grupo-agente`, enviado **dentro do grupo**, ou pela tela do front.
-- **Grupo com outras pessoas é recusado** (participantes contados pela Evolution). Se o grupo do agente atual
+- **Grupo com outras pessoas é recusado** (participantes contados na Evolution, na hora). Se o grupo do agente atual
   ganhar outras pessoas, o agente para de ler e de escrever nele (avisos inclusive) e o painel mostra o alerta,
-  até o dono definir um grupo só dele. Sem a contagem da Evolution, não bloqueia.
+  até o dono definir um grupo só dele (a contagem do banco muda pelo evento de participantes). Sem contagem, não bloqueia.
 - Se `/definir-grupo-agente` for recusado, a resposta vai para o grupo do agente atual, nunca para o grupo recusado.
 - Só mensagens **do próprio dono** (`fromMe = true`) no grupo do agente são tratadas como comando/conversa.
 
@@ -152,7 +160,8 @@ Avisar quando me mencionarem?: sim
 - Validação 100% no Java. Campo faltando/inválido → erro apontando o campo.
 
 ### 6.2 Resolução do grupo
-- O nome do grupo é buscado na lista de grupos da Evolution e salvo como **JID** (identificador fixo).
+- O nome do grupo é buscado na lista de grupos (`whatsapp_group`) e salvo como **JID** (identificador fixo).
+  Sem nenhum resultado, sincroniza com a Evolution uma vez e procura de novo (grupo recém-criado).
 - Nome exato tem prioridade; senão, busca parcial. Mais de um resultado → lista as opções e pede o nome exato.
 - O nome fica salvo só para exibição.
 
@@ -209,7 +218,7 @@ Squad e projeto são achados pelo slug ou pelo nome, sem acento. Comandos de rem
 - Migrations com Flyway (`backend/src/main/resources/db/migration`).
 - Tabelas: `login_code`, `auth_session`, `agent_conversation`, `conversation_message`, `app_setting`, `monitor_rule`, `agent_sent_message`, `monitor_alert`, `mcp_server`, `tool_permission`, `tool_event`, `tool_approval`,
   `lembrete`, `lembrete_disparo`, `squad`, `projeto`, `tarefa`, `doc_node`, `site`, `site_file`, `site_sso_code`,
-  `notification_rule`, `push_subscription`.
+  `notification_rule`, `push_subscription`, `agent_write_target`, `agent_scheduled_message`, `whatsapp_group`.
 - **Não** guardamos todas as mensagens. Só regras, alertas (trecho da mensagem) e IDs enviados.
 - Remoção de regra é soft delete (`active = false`).
 

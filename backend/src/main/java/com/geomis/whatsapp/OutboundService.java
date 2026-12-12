@@ -35,21 +35,21 @@ public class OutboundService {
     private final WriteTargetRepository targets;
     private final ScheduledMessageRepository scheduled;
     private final AgentMessenger messenger;
-    private final EvolutionClient evolution;
+    private final GroupDirectory groups;
     private final Clock clock;
 
     @org.springframework.beans.factory.annotation.Autowired // dois construtores: o Spring precisa saber qual usar
     public OutboundService(WriteTargetRepository targets, ScheduledMessageRepository scheduled,
-                           AgentMessenger messenger, EvolutionClient evolution) {
-        this(targets, scheduled, messenger, evolution, Clock.system(ZONE));
+                           AgentMessenger messenger, GroupDirectory groups) {
+        this(targets, scheduled, messenger, groups, Clock.system(ZONE));
     }
 
     OutboundService(WriteTargetRepository targets, ScheduledMessageRepository scheduled,
-                    AgentMessenger messenger, EvolutionClient evolution, Clock clock) {
+                    AgentMessenger messenger, GroupDirectory groups, Clock clock) {
         this.targets = targets;
         this.scheduled = scheduled;
         this.messenger = messenger;
-        this.evolution = evolution;
+        this.groups = groups;
         this.clock = clock;
     }
 
@@ -65,7 +65,7 @@ public class OutboundService {
         if (targets.count() >= MAX_TARGETS) throw new BusinessException("No máximo " + MAX_TARGETS + " conversas.");
         WriteTarget t;
         if (group) {
-            EvolutionClient.Group g = evolution.fetchGroups().stream().filter(x -> x.jid().equals(value)).findFirst()
+            EvolutionClient.Group g = groups.find(value).or(() -> groups.refresh(value))
                     .orElseThrow(() -> new BusinessException("Grupo não encontrado no WhatsApp conectado."));
             t = new WriteTarget(g.jid(), g.name(), true);
         } else {

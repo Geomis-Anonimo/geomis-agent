@@ -92,7 +92,7 @@ public class InternalSkills {
     }
 
     @Bean
-    InternalSkill listarGruposWhatsappSkill(EvolutionClient evolution) {
+    InternalSkill listarGruposWhatsappSkill(com.geomis.whatsapp.GroupDirectory groups) {
         return new InternalSkill() {
             public String name() { return "listar_grupos_whatsapp"; }
             public String description() { return "Lista os nomes dos grupos do WhatsApp conectado (útil para achar o nome exato antes de monitorar)."; }
@@ -103,7 +103,7 @@ public class InternalSkills {
             }
             public String run(Map<String, Object> args, Context ctx) {
                 String f = args.get("filtro") instanceof String s ? com.geomis.common.Text.fold(s) : "";
-                List<String> names = evolution.fetchGroups().stream()
+                List<String> names = groups.list().stream()
                         .map(EvolutionClient.Group::name)
                         .filter(n -> f.isEmpty() || com.geomis.common.Text.fold(n).contains(f))
                         .sorted().limit(100).toList();

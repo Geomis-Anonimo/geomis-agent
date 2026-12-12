@@ -11,9 +11,8 @@ const SCHEDULE_LABEL: Record<ScheduledMessage["status"], string> = { pending: "a
  * Onde o agente pode escrever além do grupo dele. Lista vazia = só leitura em todas as outras conversas.
  * Com a conversa liberada, dá para pedir no grupo do agente: "às 15h manda 'X' no grupo Y".
  */
-export function AgentWriteSection() {
+export function AgentWriteSection({ groups }: { groups: Group[] }) {
   const [targets, setTargets] = useState<WriteTarget[]>([]);
-  const [groups, setGroups] = useState<Group[]>([]);
   const [scheduled, setScheduled] = useState<ScheduledMessage[]>([]);
   const [askFirst, setAskFirst] = useState<boolean | null>(null);
   const [kind, setKind] = useState<"group" | "contact">("group");
@@ -34,7 +33,6 @@ export function AgentWriteSection() {
 
   useEffect(() => {
     load().catch((e: Error) => setMsg({ kind: "err", text: e.message }));
-    api<Group[]>("whatsapp/groups").then(setGroups).catch(() => setGroups([])); // só com o WhatsApp conectado
   }, [load, setMsg]);
 
   const available = groups.filter((g) => !targets.some((t) => t.chatJid === g.jid)).sort((a, b) => a.name.localeCompare(b.name));

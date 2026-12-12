@@ -13,10 +13,12 @@ import java.util.Map;
 public class WebhookController {
 
     private final MessageRouter router;
+    private final GroupDirectory groups;
     private final byte[] secret;
 
-    public WebhookController(MessageRouter router, GeomisProperties props) {
+    public WebhookController(MessageRouter router, GroupDirectory groups, GeomisProperties props) {
         this.router = router;
+        this.groups = groups;
         this.secret = props.evolution().webhookSecret().getBytes(StandardCharsets.UTF_8);
     }
 
@@ -27,6 +29,9 @@ public class WebhookController {
             return ResponseEntity.status(401).build();
         }
         IncomingMessage.fromWebhook(body).ifPresent(router::dispatch);
+        // Grupos e conexão: mantêm a tabela whatsapp_group atualizada (processado fora desta thread)
+        groups.onGroupEvent(WebhookEvents.groupJids(body));
+        if ("open".equals(WebhookEvents.connectionState(body))) groups.onConnected();
         return ResponseEntity.ok().build();
     }
 }

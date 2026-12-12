@@ -68,6 +68,15 @@ public class EvolutionClient {
                             "qrcode", true))
                     .retrieve().toBodilessEntity();
         }
+        configureWebhook();
+    }
+
+    /** Eventos que o backend recebe: mensagens, conexão e mudanças de grupo (mantêm a tabela whatsapp_group). */
+    static final List<String> WEBHOOK_EVENTS = List.of(
+            "MESSAGES_UPSERT", "CONNECTION_UPDATE", "GROUPS_UPSERT", "GROUPS_UPDATE", "GROUP_PARTICIPANTS_UPDATE");
+
+    /** Aponta o webhook da instância para o backend, com os eventos acima. */
+    public void configureWebhook() {
         String url = cfg.webhookBaseUrl() + "/webhook/evolution/" + cfg.webhookSecret();
         http.post().uri("/webhook/set/{i}", cfg.instance())
                 .contentType(MediaType.APPLICATION_JSON)
@@ -76,7 +85,7 @@ public class EvolutionClient {
                         "url", url,
                         "webhookByEvents", false,
                         "webhookBase64", false,
-                        "events", List.of("MESSAGES_UPSERT", "CONNECTION_UPDATE"))))
+                        "events", WEBHOOK_EVENTS)))
                 .retrieve().toBodilessEntity();
     }
 
@@ -96,6 +105,28 @@ public class EvolutionClient {
         }
     }
 
+    /**
+     * Um grupo só (rota findGroupInfos). Mais leve que buscar todos. O tamanho vem de "size" ou,
+     * se faltar, da lista de participantes. Vazio se a Evolution não achar o grupo.
+     */
+    public java.util.Optional<Group> fetchGroup(String jid) {
+        Object res;
+        try {
+            res = http.get()
+                    .uri(b -> b.path("/group/findGroupInfos/{i}").queryParam("groupJid", jid).build(cfg.instance()))
+                    .retrieve().body(Object.class);
+        } catch (HttpClientErrorException.NotFound e) {
+            return java.util.Optional.empty();
+        }
+        if (res instanceof List<?> l) res = l.isEmpty() ? null : l.get(0);
+        String id = Json.str(res, "id");
+        if (id == null) return java.util.Optional.empty();
+        Integer size = Json.at(res, "size") instanceof Number n ? n.intValue()
+                : (Json.at(res, "participants") instanceof List<?> p ? p.size() : null);
+        return java.util.Optional.of(new Group(id, Json.str(res, "subject"), size));
+    }
+
+    /** Todos os grupos. Lento com muitos grupos: use GroupDirectory (banco) para ler; isto é só para sincronizar. */
     public List<Group> fetchGroups() {
         Object res = http.get()
                 .uri(b -> b.path("/group/fetchAllGroups/{i}").queryParam("getParticipants", "false").build(cfg.instance()))

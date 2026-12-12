@@ -26,31 +26,40 @@ export function WhatsAppView() {
       + `Avisos recentes:\n${alerts.slice(0, 10).map((a) => `${fmt(a.createdAt)} ${a.chatName} · ${a.sender}: ${a.excerpt}`).join("\n") || "nenhum"}`,
   );
 
-  const refresh = useCallback(async () => {
-    const [s, r, a, m] = await Promise.all([
-      api<Status>("whatsapp/status"), api<Rule[]>("monitor-rules"), api<Alert[]>("alerts?limit=20"),
-      api<{ numbers: string[] }>("whatsapp/mention-numbers"),
-    ]);
+  const loadStatus = useCallback(async () => {
+    const s = await api<Status>("whatsapp/status");
     setStatus(s);
-    setMentions(m.numbers);
-    setRules(r);
-    setAlerts(a);
-    if (s.state === "open") {
-      setQr(null);
-      api<Group[]>("whatsapp/groups").then(setGroups).catch(() => setGroups([]));
-    }
+    if (s.state === "open") setQr(null);
   }, []);
+
+  // Cada bloco aparece assim que a sua parte responde, sem esperar a mais lenta
+  const refresh = useCallback(async () => {
+    const results = await Promise.allSettled([
+      loadStatus(),
+      api<Rule[]>("monitor-rules").then(setRules),
+      api<Alert[]>("alerts?limit=20").then(setAlerts),
+      api<{ numbers: string[] }>("whatsapp/mention-numbers").then((m) => setMentions(m.numbers)),
+    ]);
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (failed) throw failed.reason;
+  }, [loadStatus]);
 
   useEffect(() => {
     refresh().catch((e: Error) => setMsg({ kind: "err", text: e.message }));
   }, [refresh]);
 
-  // Enquanto o QR estiver na tela, confere o status a cada 3s
+  // Grupos: uma busca só por tela (vem do banco do Geomis), usada também em "Escrita do agente"
+  useEffect(() => {
+    if (!connected) return;
+    api<Group[]>("whatsapp/groups").then(setGroups).catch(() => setGroups([]));
+  }, [connected]);
+
+  // Enquanto o QR estiver na tela, confere só o status a cada 3s
   useEffect(() => {
     if (!qr) return;
-    const t = setInterval(() => refresh().catch(() => {}), 3000);
+    const t = setInterval(() => loadStatus().catch(() => {}), 3000);
     return () => clearInterval(t);
-  }, [qr, refresh]);
+  }, [qr, loadStatus]);
 
   async function run(action: () => Promise<void>, okText?: string) {
     setBusy(true);
@@ -214,7 +223,7 @@ export function WhatsAppView() {
       </section>
 
       {/* Escrita do agente fora do grupo dele */}
-      <AgentWriteSection />
+      <AgentWriteSection groups={groups} />
 
       {/* Monitoramentos */}
       <section className="space-y-4">

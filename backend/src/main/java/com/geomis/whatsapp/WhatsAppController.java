@@ -23,9 +23,12 @@ public class WhatsAppController {
     private final EvolutionClient evolution;
     private final SettingsService settings;
     private final SendPolicy policy;
+    private final GroupDirectory groups;
 
-    public WhatsAppController(EvolutionClient evolution, SettingsService settings, SendPolicy policy) {
+    public WhatsAppController(EvolutionClient evolution, SettingsService settings, SendPolicy policy,
+                              GroupDirectory groups) {
         this.policy = policy;
+        this.groups = groups;
         this.evolution = evolution;
         this.settings = settings;
     }
@@ -53,7 +56,7 @@ public class WhatsAppController {
 
     @GetMapping("/groups")
     public List<EvolutionClient.Group> groups() {
-        return evolution.fetchGroups();
+        return groups.list(); // do banco do Geomis, sem esperar a Evolution
     }
 
     /** WhatsApp → Menções: números que contam como "me mencionaram" nos monitoramentos. */
@@ -73,6 +76,5 @@ public class WhatsAppController {
     public void setAgentGroup(@Valid @RequestBody AgentGroupRequest req) {
         policy.requirePrivateGroup(req.jid()); // grupo com outras pessoas nunca vira grupo do agente
         settings.setAgentGroup(req.jid(), req.name());
-        policy.forget();
     }
 }

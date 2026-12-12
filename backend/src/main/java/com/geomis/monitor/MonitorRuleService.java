@@ -3,6 +3,7 @@ package com.geomis.monitor;
 import com.geomis.common.BusinessException;
 import com.geomis.common.Text;
 import com.geomis.whatsapp.EvolutionClient;
+import com.geomis.whatsapp.GroupDirectory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -16,12 +17,12 @@ public class MonitorRuleService {
 
     private final MonitorRuleRepository rules;
     private final MonitorAlertRepository alerts;
-    private final EvolutionClient evolution;
+    private final GroupDirectory groups;
 
-    public MonitorRuleService(MonitorRuleRepository rules, MonitorAlertRepository alerts, EvolutionClient evolution) {
+    public MonitorRuleService(MonitorRuleRepository rules, MonitorAlertRepository alerts, GroupDirectory groups) {
         this.rules = rules;
         this.alerts = alerts;
-        this.evolution = evolution;
+        this.groups = groups;
     }
 
     @Transactional
@@ -71,13 +72,15 @@ public class MonitorRuleService {
 
     private EvolutionClient.Group resolveGroup(String nameQuery) {
         String q = Text.fold(nameQuery);
-        List<EvolutionClient.Group> groups = evolution.fetchGroups();
+        List<EvolutionClient.Group> all = groups.list();
+        // grupo novo que ainda não chegou pelo webhook: sincroniza uma vez e procura de novo
+        if (all.stream().noneMatch(g -> Text.fold(g.name()).contains(q)) && groups.syncAll()) all = groups.list();
 
-        List<EvolutionClient.Group> exact = groups.stream().filter(g -> Text.fold(g.name()).equals(q)).toList();
+        List<EvolutionClient.Group> exact = all.stream().filter(g -> Text.fold(g.name()).equals(q)).toList();
         if (exact.size() == 1) return exact.get(0);
 
         List<EvolutionClient.Group> candidates = exact.isEmpty()
-                ? groups.stream().filter(g -> Text.fold(g.name()).contains(q)).toList()
+                ? all.stream().filter(g -> Text.fold(g.name()).contains(q)).toList()
                 : exact;
 
         if (candidates.size() == 1) return candidates.get(0);

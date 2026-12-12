@@ -19,7 +19,7 @@ class OutboundServiceTest {
     WriteTargetRepository targets = mock(WriteTargetRepository.class);
     ScheduledMessageRepository scheduled = mock(ScheduledMessageRepository.class);
     AgentMessenger messenger = mock(AgentMessenger.class);
-    EvolutionClient evolution = mock(EvolutionClient.class);
+    GroupDirectory groups = mock(GroupDirectory.class);
     OutboundService service;
 
     final WriteTarget gac = new WriteTarget("120363000000000009@g.us", "GAC Guardian", true);
@@ -28,7 +28,7 @@ class OutboundServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new OutboundService(targets, scheduled, messenger, evolution, Clock.fixed(NOW.toInstant(), OutboundService.ZONE));
+        service = new OutboundService(targets, scheduled, messenger, groups, Clock.fixed(NOW.toInstant(), OutboundService.ZONE));
         when(targets.findAllByOrderByChatNameAsc()).thenReturn(List.of(ana, gacDev, gac));
         when(scheduled.save(any())).thenAnswer(i -> i.getArgument(0));
     }
