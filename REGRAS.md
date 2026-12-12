@@ -508,7 +508,16 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   (faixa acima da árvore; × tira).
 - **PDF**: impressão do navegador só com o documento (fundo branco e texto escuro em qualquer tema, várias páginas);
   escolha "Salvar como PDF". O agente escreve em `.md`; o PDF é a forma de levar o documento para fora.
-- Só arquivos de texto (`.md`, `.txt`, `.json`, `.yaml`…), até 1 MB cada, até 5.000 arquivos.
+- Só arquivos de texto, até 1 MB cada, até 5.000 arquivos. Extensões (`DocPaths.TEXT_EXT`, igual ao `TEXT_EXT` da
+  importação em `views/docs.tsx`): texto e dados (md, txt, log, csv, tsv, vtt, srt, json, yaml, toml, ini, conf, cfg,
+  properties, xml, svg), web (html, vue, css, scss, sass, less, js/mjs/cjs/jsx, ts/tsx), código (java, kt, gradle,
+  groovy, scala, cs, go, rs, c/h/cpp/hpp, swift, dart, php, py, rb, lua, r, sql, graphql, proto, tf), scripts (sh,
+  bash, zsh, ps1, bat, cmd), diff/patch, `.gitignore`, `.editorconfig`, `.env.example` e README/LICENSE/Dockerfile
+  sem extensão. **`.env` fica de fora** (costuma guardar segredos).
+- **Destaque de sintaxe** (`web/lib/highlight.tsx`, sem dependência e sem HTML cru): arquivo que não é markdown abre
+  colorido pela extensão; no markdown (documentos e respostas do chat), blocos ` ```json `, ` ```php `… são coloridos
+  pelo nome da linguagem, como no Discord. JSON válido aparece indentado só na leitura (o arquivo não muda).
+  Acima de 300 mil caracteres mostra sem cor.
 - Caminhos validados: sem `..`, sem caracteres de controle, até 12 níveis.
 - Skills: listar, ler, buscar, salvar (liberadas) e apagar (perguntar antes).
 - **Padrão de pastas** (o do README.md da raiz de Documentos; `DocPattern`):

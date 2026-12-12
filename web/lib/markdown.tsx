@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment } from "react";
+import { CodeBlock, langOf } from "./highlight";
 
 /**
  * Markdown -> elementos React. Sem HTML cru e sem dangerouslySetInnerHTML: nada no documento
@@ -29,7 +30,8 @@ function blocks(lines: string[], onLink?: LinkHandler): React.ReactNode[] {
       i++;
       while (i < lines.length && !lines[i].trim().startsWith(fence[1])) body.push(lines[i++]);
       i++;
-      out.push(<pre key={key++}><code>{body.join("\n")}</code></pre>);
+      const label = fence[2].trim().split(/\s+/)[0] || null; // ```json, ```php… (estilo Discord)
+      out.push(<CodeBlock key={key++} code={body.join("\n")} lang={langOf(label)} label={label} />);
       continue;
     }
     const h = line.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/);

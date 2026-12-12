@@ -10,8 +10,14 @@ public final class DocPaths {
 
     public static final int MAX_DEPTH = 12;
     public static final int MAX_FILE_BYTES = 1_000_000;
-    public static final Set<String> TEXT_EXT = Set.of("md", "markdown", "txt", "json", "yaml", "yml", "csv", "sql",
-            "xml", "html", "css", "js", "ts", "java", "py", "sh", "properties", "env.example", "log");
+    /** Só texto. ".env" fica de fora de propósito: costuma guardar segredos. */
+    public static final Set<String> TEXT_EXT = Set.of("md", "markdown", "txt", "log", "csv", "tsv", "vtt", "srt",
+            "json", "jsonc", "yaml", "yml", "toml", "ini", "conf", "cfg", "properties", "xml", "svg",
+            "html", "htm", "vue", "css", "scss", "sass", "less",
+            "js", "mjs", "cjs", "jsx", "ts", "tsx", "java", "kt", "kts", "gradle", "groovy", "scala",
+            "cs", "go", "rs", "c", "h", "cpp", "hpp", "cc", "swift", "dart", "php", "py", "rb", "lua", "r",
+            "sh", "bash", "zsh", "ps1", "bat", "cmd", "sql", "graphql", "gql", "proto", "tf",
+            "diff", "patch", "gitignore", "editorconfig");
     private static final Pattern SEGMENT = Pattern.compile("^[^/\\\\:*?\"<>|\\x00-\\x1f]{1,120}$");
 
     /** Normaliza e valida. Lança IllegalArgumentException com a mensagem para o usuário. */

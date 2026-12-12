@@ -4,13 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, fmt, type DocEntry, type DocFile, type DocHit } from "@/lib/api";
 import { Markdown, resolveDocLink } from "@/lib/markdown";
+import { CodeBlock, langOf, prettyIfJson } from "@/lib/highlight";
 import { loadLocal, OPEN_DOC_EVENT, saveLocal, useShareContext, type OpenDocDetail } from "@/lib/workspace";
 import { Button, Notice, inputCls, useAction, type Msg } from "@/components/ui";
 import { Icon } from "@/components/icons";
 
 type Node = { name: string; path: string; folder: boolean; children: Node[] };
 
-const TEXT_EXT = /\.(md|markdown|txt|json|ya?ml|csv|sql|xml|html|css|js|ts|java|py|sh|properties|log)$/i;
+// Igual a DocPaths.TEXT_EXT no backend (sem ".env": costuma guardar segredos).
+const TEXT_EXT = /\.(md|markdown|txt|log|csv|tsv|vtt|srt|jsonc?|ya?ml|toml|ini|conf|cfg|properties|xml|svg|html?|vue|css|scss|sass|less|[mc]?js|jsx|tsx?|java|kts?|gradle|groovy|scala|cs|go|rs|c|h|cpp|hpp|cc|swift|dart|php|py|rb|lua|r|sh|bash|zsh|ps1|bat|cmd|sql|graphql|gql|proto|tf|diff|patch|gitignore|editorconfig|env\.example)$|^(readme|license|dockerfile)$/i;
 
 function buildTree(entries: DocEntry[]): Node[] {
   const root: Node = { name: "", path: "", folder: true, children: [] };
@@ -362,7 +364,7 @@ function DocReader({ doc, editing, draft, busy, msg, onMsgClose, onDraft, onEdit
             <article className={`print-area mx-auto px-6 py-5 ${expanded ? "max-w-4xl" : ""}`}>
               {isMd
                 ? <Markdown source={doc.content} onLink={onLink} />
-                : <pre className="whitespace-pre-wrap font-mono text-[13px]">{doc.content}</pre>}
+                : <FileBody doc={doc} />}
             </article>
           </div>
         )}
@@ -370,4 +372,12 @@ function DocReader({ doc, editing, draft, busy, msg, onMsgClose, onDraft, onEdit
     </div>,
     document.body,
   );
+}
+
+/** Arquivo que não é markdown: realce pela extensão (json, php, sql, yaml…); JSON válido aparece indentado. */
+function FileBody({ doc }: { doc: DocFile }) {
+  const lang = langOf(doc.path);
+  const code = useMemo(() => prettyIfJson(doc.content, lang), [doc.content, lang]);
+  if (!lang) return <pre className="whitespace-pre-wrap font-mono text-[13px]">{doc.content}</pre>;
+  return <div className="md"><CodeBlock code={code} lang={lang} /></div>;
 }

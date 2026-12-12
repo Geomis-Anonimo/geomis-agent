@@ -82,6 +82,46 @@ body {
 /* Barra fina nos painéis */
 .thin-scroll { scrollbar-width: thin; scrollbar-color: var(--color-line) transparent; }
 
+/* Realce de código (lib/highlight.tsx): cores por tipo de trecho, claro e escuro */
+:root {
+  --hl-kw: #8a3ab9; --hl-str: #1a7f37; --hl-num: #b35900; --hl-com: #6e7781; --hl-key: #0550ae;
+  --hl-type: #0b7a75; --hl-fn: #6639ba; --hl-tag: #b31d28; --hl-attr: #b35900; --hl-lit: #0550ae;
+  --hl-add: #1a7f37; --hl-del: #b31d28; --hl-meta: #8250df; --hl-var: #953800; --hl-punct: #57606a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --hl-kw: #d2a8ff; --hl-str: #a5d6a7; --hl-num: #ffb86b; --hl-com: #7d8ba1; --hl-key: #79c0ff;
+    --hl-type: #56d4c8; --hl-fn: #e2c08d; --hl-tag: #ff7b72; --hl-attr: #ffa657; --hl-lit: #79c0ff;
+    --hl-add: #7ee787; --hl-del: #ffa198; --hl-meta: #bc8cff; --hl-var: #ffa657; --hl-punct: #93a3bb;
+  }
+}
+:root[data-theme="dark"] {
+  --hl-kw: #d2a8ff; --hl-str: #a5d6a7; --hl-num: #ffb86b; --hl-com: #7d8ba1; --hl-key: #79c0ff;
+  --hl-type: #56d4c8; --hl-fn: #e2c08d; --hl-tag: #ff7b72; --hl-attr: #ffa657; --hl-lit: #79c0ff;
+  --hl-add: #7ee787; --hl-del: #ffa198; --hl-meta: #bc8cff; --hl-var: #ffa657; --hl-punct: #93a3bb;
+}
+.hl-kw { color: var(--hl-kw); }
+.hl-str { color: var(--hl-str); }
+.hl-num { color: var(--hl-num); }
+.hl-com { color: var(--hl-com); font-style: italic; }
+.hl-key { color: var(--hl-key); }
+.hl-type { color: var(--hl-type); }
+.hl-fn { color: var(--hl-fn); }
+.hl-tag { color: var(--hl-tag); }
+.hl-attr { color: var(--hl-attr); }
+.hl-lit { color: var(--hl-lit); }
+.hl-add { color: var(--hl-add); background: color-mix(in srgb, var(--hl-add) 12%, transparent); }
+.hl-del { color: var(--hl-del); background: color-mix(in srgb, var(--hl-del) 12%, transparent); }
+.hl-meta { color: var(--hl-meta); }
+.hl-var { color: var(--hl-var); }
+.hl-punct { color: var(--hl-punct); }
+.md pre.code-block { position: relative; font-family: var(--font-mono); font-size: 13px; line-height: 1.55; }
+.md pre.code-block:has(.code-lang) { padding-top: 22px; }
+.code-lang {
+  position: absolute; top: 4px; right: 8px; font-family: var(--font-sans); font-size: 10px;
+  text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-faint); user-select: none;
+}
+
 /* "PDF" do documento (DocReader): imprime só a janela de leitura, por várias páginas,
    em fundo branco e texto escuro em qualquer tema */
 @media print {
@@ -97,6 +137,10 @@ body {
     --color-faint: #666666 !important;
     --color-accent: #0b5c88 !important;
     --color-accent-soft: #eef4f8 !important;
+    --hl-kw: #8a3ab9 !important; --hl-str: #1a7f37 !important; --hl-num: #b35900 !important; --hl-com: #6e7781 !important;
+    --hl-key: #0550ae !important; --hl-type: #0b7a75 !important; --hl-fn: #6639ba !important; --hl-tag: #b31d28 !important;
+    --hl-attr: #b35900 !important; --hl-lit: #0550ae !important; --hl-meta: #8250df !important; --hl-var: #953800 !important;
+    --hl-punct: #57606a !important;
     color-scheme: light;
   }
   @page { margin: 16mm 14mm; }
@@ -108,5 +152,6 @@ body {
   .print-root .no-print { display: none !important; }
   .print-area { max-width: none !important; padding: 0 !important; }
   .print-area pre, .print-area table, .print-area blockquote { break-inside: avoid; }
+  .print-area pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .print-area h1, .print-area h2, .print-area h3 { break-after: avoid; }
 }
