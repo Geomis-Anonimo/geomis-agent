@@ -6,7 +6,7 @@ Local você continua usando o `docker compose` da raiz. Aqui é a produção na 
 deploy/
   k8s/base/              # workloads, NetworkPolicies, Ingress, backup (Kustomize)
   k8s/overlays/producao/ # domínio real, sem Ingress (Cloudflare Tunnel), Postgres compartilhado
-  k8s/cert-manager/      # certificado curinga *.geomis-technologies.tech (DNS-01 Cloudflare)
+  k8s/cert-manager/      # certificado curinga *.geomistechnologies.tech (DNS-01 Cloudflare)
   argocd/                # GitOps opcional: o cluster acompanha o repositório
 ```
 
@@ -23,7 +23,7 @@ deploy/
 
 ## Primeira vez
 
-1. **DNS (uma vez só)**: na Cloudflare, `geomis-agent.geomis-technologies.tech` e `*.geomis-technologies.tech`
+1. **DNS (uma vez só)**: na Cloudflare, `geomis-agent.geomistechnologies.tech` e `*.geomistechnologies.tech`
    apontando para o IP da VPS. Site novo não precisa de DNS novo.
 
 2. **cert-manager** (certificado curinga):

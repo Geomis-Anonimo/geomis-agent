@@ -1,8 +1,8 @@
 /**
  * Decide se a requisição é para o painel ou para um site. Sem dependências: testável isolado.
- *  PANEL_ORIGIN  ex.: https://geomis-agent.geomis-technologies.tech  (local: http://localhost:3000)
- *  SITES_DOMAIN  ex.: geomis-technologies.tech                       (local: localhost:3000)
- * site-vendas.geomis-technologies.tech -> site "site-vendas".
+ *  PANEL_ORIGIN  ex.: https://geomis-agent.geomistechnologies.tech  (local: http://localhost:3000)
+ *  SITES_DOMAIN  ex.: geomistechnologies.tech                       (local: localhost:3000)
+ * site-vendas.geomistechnologies.tech -> site "site-vendas".
  */
 export const SITE_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 

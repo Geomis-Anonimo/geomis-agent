@@ -428,7 +428,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 ### 15.2 Sites
 - Sites **estáticos** (HTML, CSS, JS, JSON, SVG, texto). Não existe código de servidor: nada que a IA escreve
   roda na VPS. Até 200 arquivos, 512 KB cada, 8 MB por site.
-- Um subdomínio por site: `<nome>.geomis-technologies.tech`. Nomes reservados (`www`, `api`, `geomis-agent`…) recusados.
+- Um subdomínio por site: `<nome>.geomistechnologies.tech`. Nomes reservados (`www`, `api`, `geomis-agent`…) recusados.
 - Fonte da verdade: Postgres. "Salvar versão" faz um commit em `sites/<nome>/` na **branch `sites`** do monorepo
   (nunca na `main`; o backend recusa configurar main/master).
 - Acesso por site, decidido **só pelo dono no painel** (o agente não muda acesso):

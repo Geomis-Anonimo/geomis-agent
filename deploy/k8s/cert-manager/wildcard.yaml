@@ -25,5 +25,5 @@ spec:
   secretName: geomis-wildcard-tls
   issuerRef: { name: letsencrypt-dns, kind: ClusterIssuer }
   dnsNames:
-    - "geomis-technologies.tech"
-    - "*.geomis-technologies.tech"
+    - "geomistechnologies.tech"
+    - "*.geomistechnologies.tech"

@@ -107,7 +107,7 @@ export default function LoginPage() {
             </p>
           </div>
         </div>
-        <span className="text-xs text-[#5e7090]">geomis-agent.geomis-technologies.tech</span>
+        <span className="text-xs text-[#5e7090]">geomis-agent.geomistechnologies.tech</span>
       </section>
 
       <section className="flex w-full items-center justify-center bg-panel px-6 lg:w-[560px] lg:flex-none">
