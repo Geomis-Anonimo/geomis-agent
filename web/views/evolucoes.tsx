@@ -31,10 +31,54 @@ const STATUS: Record<Status, { label: string; tone: "neutral" | "accent" | "warn
 const quando = (iso: string) =>
   new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
+type Rascunho = { titulo: string; texto: string };
+
+const corta = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
+
+function resumoDoPedido(p: Pedido): string {
+  return [STATUS[p.status].label, p.prNumero ? `PR #${p.prNumero}` : null, p.mergeSha ? `merge ${p.mergeSha.slice(0, 7)}` : null]
+    .filter(Boolean).join(", ");
+}
+
+/** A conversa do pedido como contexto do Chat (até ~6 mil caracteres): as falas mais recentes têm prioridade. */
+function contextoDoPedido(d: Detalhe): string {
+  const p = d.pedido;
+  const head = `Pedido de evolução de código "${p.titulo}" (${resumoDoPedido(p)}; rodada ${p.rodada}; branch ${p.branch}).\nConversa, da mais antiga para a mais recente:\n\n`;
+  const max = 5_900 - head.length;
+  const out: string[] = [];
+  let total = 0;
+  for (let i = d.mensagens.length - 1; i >= 0; i--) {
+    const f = `[${d.mensagens[i].autor}] ${d.mensagens[i].texto.trim()}`;
+    if (total + f.length + 2 > max) {
+      out.unshift(out.length ? "[falas mais antigas omitidas]" : corta(f, max));
+      break;
+    }
+    out.unshift(f);
+    total += f.length + 2;
+  }
+  return head + out.join("\n\n");
+}
+
+/** Pedido novo a partir de um encerrado: o que foi pedido e o que o agente entregou. O antigo não muda. */
+function rascunhoContinuacao(d: Detalhe): Rascunho {
+  const p = d.pedido;
+  const pedido = d.mensagens.find((m) => m.autor === "admin")?.texto.trim() ?? "";
+  const entrega = [...d.mensagens].reverse().find((m) => m.autor === "agente")?.texto.trim() ?? "(sem resposta do agente)";
+  return {
+    titulo: corta(`Continuação: ${p.titulo}`, 117),
+    texto:
+      `Continuação do pedido "${p.titulo}" (${resumoDoPedido(p)}).\n\n` +
+      `O que foi pedido:\n${corta(pedido, 3_000)}\n\n` +
+      `O que o agente entregou (última resposta):\n${corta(entrega, 4_000)}\n\n` +
+      "O que quero agora:\n",
+  };
+}
+
 export function EvolucoesView() {
   const [estado, setEstado] = useState<Estado | null>(null);
   const [atual, setAtual] = useState<Detalhe | null>(null);
-  const [novo, setNovo] = useState(false);
+  /** Pedido novo: em branco, ou já com o resumo de um pedido encerrado ("a partir deste"). */
+  const [novo, setNovo] = useState<Rascunho | null>(null);
   const [texto, setTexto] = useState("");
   const { busy, msg, setMsg, run } = useAction();
   const fim = useRef<HTMLDivElement>(null);
@@ -67,7 +111,8 @@ export function EvolucoesView() {
 
   useEffect(() => { fim.current?.scrollIntoView({ block: "end" }); }, [atual?.mensagens.length]);
 
-  useShareContext("Evoluções", atual ? `Pedido de código "${atual.pedido.titulo}" — ${STATUS[atual.pedido.status].label}` : "");
+  // Com um pedido na tela, o Chat ao lado recebe a conversa dele (dá para perguntar "por que decidimos assim?")
+  useShareContext(atual ? `Evolução: ${atual.pedido.titulo}` : "Evoluções", atual ? contextoDoPedido(atual) : "");
 
   async function acao(caminho: "aprovar" | "rejeitar" | "voltar", pergunta: string, ok: string) {
     if (!atual || !confirm(pergunta)) return;
@@ -99,7 +144,7 @@ export function EvolucoesView() {
         title="Evoluções"
         subtitle="Peça mudanças no código do Geomis. O agente trabalha numa branch, você testa na homologação e aprova."
         actions={
-          <Button onClick={() => setNovo(true)} disabled={!estado?.configurado || temAberto}
+          <Button onClick={() => setNovo({ titulo: "", texto: "" })} disabled={!estado?.configurado || temAberto}
             title={temAberto ? "Aprove ou rejeite o pedido aberto antes" : undefined}>
             <Icon name="plus" /> Novo pedido
           </Button>
@@ -166,6 +211,12 @@ export function EvolucoesView() {
                       Rejeitar
                     </Button>
                   )}
+                  {!aberto && !temAberto && estado?.configurado && (
+                    <Button variant="outline" size="sm" disabled={busy} onClick={() => atual && setNovo(rascunhoContinuacao(atual))}
+                      title="Abre um pedido novo já com o resumo deste">
+                      <Icon name="plus" /> Novo pedido a partir deste
+                    </Button>
+                  )}
                   {p.status === "APROVADO" && (
                     <Button variant="danger" size="sm" disabled={busy}
                       onClick={() => acao("voltar", "Voltar a produção para a versão anterior e reverter este merge na main?", "Voltando a versão.")}>
@@ -211,17 +262,18 @@ export function EvolucoesView() {
 
       {novo && (
         <NovoPedido
-          onClose={() => setNovo(false)}
-          onCriado={async (d) => { setNovo(false); setAtual(d); await carregar(); }}
+          inicial={novo}
+          onClose={() => setNovo(null)}
+          onCriado={async (d) => { setNovo(null); setAtual(d); await carregar(); }}
         />
       )}
     </div>
   );
 }
 
-function NovoPedido({ onClose, onCriado }: { onClose: () => void; onCriado: (d: Detalhe) => void }) {
-  const [titulo, setTitulo] = useState("");
-  const [texto, setTexto] = useState("");
+function NovoPedido({ inicial, onClose, onCriado }: { inicial: Rascunho; onClose: () => void; onCriado: (d: Detalhe) => void }) {
+  const [titulo, setTitulo] = useState(inicial.titulo);
+  const [texto, setTexto] = useState(inicial.texto);
   const { busy, msg, setMsg, run } = useAction();
 
   async function criar() {

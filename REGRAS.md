@@ -588,7 +588,12 @@ testa numa homologação e aprova; o resto (branch, PR, testes, merge, deploy) a
 4. **Aprovar** (painel) faz o squash merge; o deploy segue o fluxo normal da `main`. **Rejeitar** fecha o PR.
    Nos dois casos a branch é apagada e a homologação desliga. Problema em produção: **Voltar versão** (18.5).
 5. **O agente não mexe no core** (18.3).
-6. **Um pedido aberto por vez** (a homologação é uma só).
+6. **Um pedido aberto por vez**, como uma esteira: a homologação é uma só.
+7. **Cada pedido é uma conversa.** Ajustes ("ficou bom, mas muda isso") vão no mesmo pedido, em novas rodadas na
+   mesma branch. Aprovado ou rejeitado, o pedido fica **só para leitura**, como registro da evolução.
+8. **Histórico em outra conversa**: com um pedido na tela, o Chat ao lado recebe a conversa dele (as falas mais
+   recentes primeiro, até 6 mil caracteres). Em um pedido encerrado, "Novo pedido a partir deste" abre um pedido
+   novo já com o que foi pedido e a última resposta do agente; o pedido antigo não muda.
 
 ### 18.2 Como uma rodada funciona (`.github/workflows/agente-codigo.yml`)
 - O backend dispara o workflow (`workflow_dispatch` na `main`) com o pedido, a rodada, a branch, o título e a conversa
