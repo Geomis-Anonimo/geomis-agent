@@ -55,13 +55,15 @@ export const STATE_LABEL: Record<string, string> = {
 // ---------- agente ----------
 /** Níveis de esforço do app. Cada modelo aceita só alguns (efforts); sem nenhum, o seletor de esforço some. */
 export type Effort = "baixo" | "medio" | "alto" | "extra" | "max";
-export type ModelItem = { alias: string; provider: string; model: string | null; label: string; efforts: Effort[] };
+export type ModelItem = { alias: string; provider: string; model: string | null; label: string; efforts: Effort[]; images: boolean };
 /** Modelos de um provedor. Sem chave: enabled=false e hint diz o que fazer. */
 export type ModelGroup = { provider: string; label: string; enabled: boolean; hint: string | null; models: ModelItem[] };
 /** Modelo e esforço de uma conversa. note = aviso quando o esforço mudou sozinho ao trocar de modelo. */
 export type CurrentModel = {
   alias: string; provider: string; model: string | null; label: string;
   effort: Effort | null; efforts: Effort[]; fallback: string | null; note: string | null;
+  /** O modelo lê imagem? Se não, a imagem anexada não é enviada (só o texto). */
+  images: boolean;
 };
 /** Padrão do usuário para conversas novas (Configurações → Modelo). */
 export type DefaultModel = Omit<CurrentModel, "note">;

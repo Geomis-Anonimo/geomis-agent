@@ -23,7 +23,7 @@ import java.util.Set;
  */
 @Service
 public class CredencialService {
-    public static final Set<String> PROVEDORES = Set.of("anthropic", "openai", "compat");
+    public static final Set<String> PROVEDORES = Set.of("anthropic", "openai", "compat", "gemini", "deepseek");
 
     /** Como o agente autentica esta mensagem. auth: owner | apikey | server-apikey. */
     public record Acesso(String auth, String apiKey, String baseUrl, String model) {}
@@ -94,7 +94,7 @@ public class CredencialService {
     }
 
     /**
-     * Com que chave a mensagem do usuário atual roda no provedor da conversa (claude | openai | compat).
+     * Com que chave a mensagem do usuário atual roda no provedor da conversa (claude | openai | gemini | deepseek | compat).
      * Vazio = não tem como (o chat avisa para cadastrar uma chave).
      */
     @Transactional(readOnly = true)
@@ -113,7 +113,8 @@ public class CredencialService {
             }
             return Optional.of(new Acesso("apikey", key, c.getBaseUrl(), c.getModelo()));
         }
-        if ("compat".equals(providerDaConversa)) return Optional.empty();
+        // compat, Gemini e DeepSeek: só a chave do próprio usuário (o servidor não tem chave deles para emprestar)
+        if (!"claude".equals(providerDaConversa) && !"openai".equals(providerDaConversa)) return Optional.empty();
         if (usuarios.isAdmin(email)) return Optional.of(new Acesso("owner", null, null, null));
         if (chaveAdminValida(email)) return Optional.of(new Acesso("server-apikey", null, null, null));
         return Optional.empty();
@@ -143,7 +144,7 @@ public class CredencialService {
 
     private static String provedor(String raw) {
         String p = raw == null ? "" : raw.strip().toLowerCase(Locale.ROOT);
-        if (!PROVEDORES.contains(p)) throw new BusinessException("Provedor inválido (anthropic, openai ou compat).");
+        if (!PROVEDORES.contains(p)) throw new BusinessException("Provedor inválido (anthropic, openai, gemini, deepseek ou compat).");
         return p;
     }
 }

@@ -28,7 +28,7 @@ class ModelCatalogTest {
 
     @Test
     void recusaDesconhecidoOuMalFormado() {
-        assertTrue(ModelCatalog.resolve("gemini").isEmpty());
+        assertTrue(ModelCatalog.resolve("grok").isEmpty());
         assertTrue(ModelCatalog.resolve("xai:grok").isEmpty());
         assertTrue(ModelCatalog.resolve("openai:../../etc").isEmpty());
         assertTrue(ModelCatalog.resolve("").isEmpty());
@@ -93,5 +93,42 @@ class ModelCatalogTest {
         assertEquals("Claude Sonnet 4.5", ModelCatalog.friendlyName("claude", "claude-sonnet-4-5-20250929"));
         assertEquals("GPT-4o mini", ModelCatalog.friendlyName("openai", "gpt-4o-mini"));
         assertEquals("o3", ModelCatalog.friendlyName("openai", "o3"));
+    }
+
+    @Test
+    void geminiEDeepseek() {
+        assertEquals("gemini", ModelCatalog.resolve("gemini:gemini-2.5-flash").orElseThrow().provider());
+        assertEquals("deepseek", ModelCatalog.resolve("deepseek").orElseThrow().provider());
+        assertEquals("deepseek-chat", ModelCatalog.resolve("deepseek").orElseThrow().model());
+        // Gemini 2.5+ aceita baixo/médio/alto (sem extra e max); 2.0 e DeepSeek, nenhum
+        assertEquals(List.of("baixo", "medio", "alto"), ModelCatalog.supportedEfforts("gemini", "gemini-2.5-pro"));
+        assertEquals(List.of("baixo", "medio", "alto"), ModelCatalog.supportedEfforts("gemini", "gemini-3-pro"));
+        assertTrue(ModelCatalog.supportedEfforts("gemini", "gemini-2.0-flash").isEmpty());
+        assertTrue(ModelCatalog.supportedEfforts("deepseek", "deepseek-reasoner").isEmpty());
+        assertEquals("alto", ModelCatalog.nearestEffort("max", ModelCatalog.supportedEfforts("gemini", "gemini-2.5-pro")));
+        // só chat
+        assertTrue(ModelCatalog.isChatModel("gemini", "gemini-2.5-flash"));
+        assertFalse(ModelCatalog.isChatModel("gemini", "gemini-embedding-001"));
+        assertFalse(ModelCatalog.isChatModel("gemini", "gemini-2.5-flash-preview-tts"));
+        assertFalse(ModelCatalog.isChatModel("gemini", "gemini-2.0-flash-001"));
+        assertFalse(ModelCatalog.isChatModel("gemini", "imagen-3.0"));
+        assertTrue(ModelCatalog.isChatModel("deepseek", "deepseek-reasoner"));
+        assertFalse(ModelCatalog.isChatModel("deepseek", "deepseek-coder-old"));
+        assertEquals("Gemini 2.5 Pro", ModelCatalog.friendlyName("gemini", "gemini-2.5-pro"));
+        assertEquals("DeepSeek Reasoner (raciocínio)", ModelCatalog.friendlyName("deepseek", "deepseek-reasoner"));
+    }
+
+    @Test
+    void modeloQueLeImagem() {
+        assertTrue(ModelCatalog.supportsImages("claude", "claude-sonnet-5-5"));
+        assertTrue(ModelCatalog.supportsImages("gemini", "gemini-2.5-flash"));
+        assertTrue(ModelCatalog.supportsImages("openai", "gpt-4o-mini"));
+        assertTrue(ModelCatalog.supportsImages("openai", "gpt-5.2"));
+        assertTrue(ModelCatalog.supportsImages("openai", "o3"));
+        assertFalse(ModelCatalog.supportsImages("openai", "o3-mini"));
+        assertFalse(ModelCatalog.supportsImages("openai", "gpt-3.5-turbo"));
+        assertFalse(ModelCatalog.supportsImages("deepseek", "deepseek-chat"));
+        assertFalse(ModelCatalog.supportsImages("compat", null));
+        assertFalse(ModelCatalog.supportsImages("openai", null));
     }
 }

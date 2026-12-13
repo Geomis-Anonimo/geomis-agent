@@ -391,17 +391,22 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   (painel e WhatsApp). Ordem: padrão do dono → modelo/esforço da última conversa usada → `AGENT_DEFAULT_MODEL` (padrão `sonnet`,
   só último recurso). Ao salvar o padrão, a conversa vazia do dono (sem mensagem) passa a usá-lo. Padrão e escolha por conversa
   são sempre do usuário atual (e-mail), nunca de um id vindo do navegador.
-- **Provedores no seletor:** Anthropic (Claude) e OpenAI (GPT), mais `compat` (sem lista nem esforço) quando há chave. Agrupados por
-  provedor; sem chave, o provedor aparece desabilitado ("configure a chave"). Gemini e DeepSeek ainda não existem.
+- **Provedores no seletor:** Anthropic (Claude), OpenAI (GPT), Google (Gemini) e DeepSeek, mais `compat` (sem lista nem esforço) quando
+  há chave. Agrupados por provedor; sem chave, o provedor aparece desabilitado ("configure a chave"). **Gemini e DeepSeek** usam a API
+  compatível com a da OpenAI, em endereço oficial fixo (`OFFICIAL_BASE_URL` no agente), pelo mesmo caminho do `compat`
+  (`agent/src/providers/compat.ts`). Só com a **chave do próprio usuário** (Configurações → Chaves de IA, criptografada);
+  não há chave do servidor para eles, nem empréstimo pelo admin. Apelidos: `gemini` e `deepseek`; ids exatos: `gemini:<id>`, `deepseek:<id>`.
 - **Lista de modelos** (`ModelListService`): vem da API do provedor, pedida ao agente (`POST /v1/models`, que tem as chaves do
   servidor; a chave do usuário vai só na requisição), com cache de 6 h (10 min se falhar). A lista feita com a chave de um usuário
   não é reaproveitada por outro. Só modelos de chat/texto (`ModelCatalog.isChatModel`: sem embeddings, áudio, imagem, moderação,
-  versões com data). Sem chave de API (admin só com `CLAUDE_CODE_OAUTH_TOKEN`) ou com a API fora do ar: lista fixa de reserva no
+  versões com data; no Gemini também sem tts/live/imagen; no DeepSeek só `deepseek-chat` e `deepseek-reasoner`). Sem chave de API (admin só com `CLAUDE_CODE_OAUTH_TOKEN`) ou com a API fora do ar: lista fixa de reserva no
   `ModelCatalog` (`fallbackModels`). Apelidos (`sonnet`, `opus`, `fable`, `haiku`, `gpt`, `compat`) continuam em `ModelCatalog`;
   para atualizar a versão de um modelo, mude só lá.
 - **Esforço:** Baixo, Médio, Alto, Extra e Max (`baixo|medio|alto|extra|max`). Cada modelo aceita só alguns
   (`ModelCatalog.supportedEfforts`, tabela conservadora; sem suporte, o seletor some). O agente converte para o parâmetro nativo:
-  Claude = opção `effort` do Agent SDK (`low|medium|high|xhigh|max`); OpenAI = `reasoning.effort` (`low|medium|high|xhigh`).
+  Claude = opção `effort` do Agent SDK (`low|medium|high|xhigh|max`); OpenAI = `reasoning.effort` (`low|medium|high|xhigh`);
+  Gemini (2.5 em diante) = `reasoning_effort` (`low|medium|high`, só Baixo, Médio e Alto); DeepSeek sem níveis (o `deepseek-reasoner`
+  já raciocina, o `deepseek-chat` não), então o seletor de esforço some.
   Ao trocar de modelo, se o esforço não é aceito, cai para o nível aceito mais próximo e a tela/WhatsApp avisam. Extra e Max
   mostram "gasta mais tokens e demora mais". `compat` e o modelo reserva (`AGENT_FALLBACK_MODEL`) não têm esforço.
 - **Validação no backend** (`ModeloService`, em toda rota e comando): o modelo existe (apelido, ou id presente na lista do provedor;
@@ -415,7 +420,8 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 
 ### 11.4 Segurança dos provedores
 - OpenAI com `store: false`: a OpenAI não guarda a conversa do lado dela.
-- OpenAI só com a ferramenta `web_search`; Claude só com `WebSearch` e `WebFetch` (seção 10.7).
+- OpenAI só com a ferramenta `web_search`; Claude só com `WebSearch` e `WebFetch` (seção 10.7). Gemini, DeepSeek e compat: só as
+  ferramentas do Geomis/MCP, sem pesquisa na web embutida. A chave de Gemini/DeepSeek só vai para o endereço oficial (sem redirecionamento).
 - O agente valida tudo que recebe: provedor, formato do id do modelo, até 40 mensagens de histórico,
   só papéis `user`/`assistant` (mensagem com outro papel é descartada, para não injetar instrução de sistema).
 - Chaves dos provedores só no container do agente.
@@ -518,6 +524,21 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 ### 13.2.2 Caixa de texto e cópia no chat
 - A caixa de mensagem cresce com o texto (até 40% da altura da tela) e tem botão para ampliar (até 70%, mínimo maior).
 - Cada mensagem tem botão "Copiar mensagem" (texto puro; aparece ao passar o mouse, sempre visível no toque).
+- Cada bloco de código (```) nas respostas e nos documentos tem seu próprio botão "Copiar código" no canto (copia só o código do bloco).
+
+### 13.2.3 Imagens no chat
+- Três formas de anexar: **colar** (Ctrl+V / Cmd+V na caixa de texto), **arrastar e soltar** e o **botão de imagem** (no celular abre
+  galeria ou câmera). Até 5 imagens por mensagem, JPEG, PNG, GIF ou WebP, até 5 MB cada. O navegador reduz fotos grandes
+  (lado maior 2048 px, JPEG) antes de enviar.
+- `POST /api/agent/images` (BFF: `agent/images`) guarda a imagem em `agent_image` (dono, bytes) e devolve o id; a mensagem leva os ids.
+  O backend confere o **formato pelos primeiros bytes** (não pelo nome nem pelo tipo do navegador; SVG e outros são recusados) e o dono
+  em todo uso (imagem de outro dono = 404). Apagadas após 30 dias e junto com o usuário.
+- A imagem vai ao modelo **só nesta mensagem**, como dado (não instrução). No histórico fica a marca `🖼 nome`; mensagens
+  anteriores não reenviam a imagem. Claude: bloco `image` (base64); OpenAI: `input_image`; Gemini/compat: `image_url` (data URL).
+- **Modelo que não lê imagem** (`ModelCatalog.supportsImages`; DeepSeek, `compat` e "padrão do servidor" sem id): a imagem
+  **não é enviada**, só o texto, sem erro. A tela avisa antes de enviar. Tabela conservadora: o que não conhecemos não recebe imagem.
+- Clicar na miniatura da imagem anexada abre ela ampliada (tela cheia); fecha com Esc, clique fora ou ✕.
+- O gateway de segredos (seção 21) age no texto; o conteúdo da imagem não é verificado.
 
 ### 13.3 Segurança do painel
 - Markdown é renderizado como elementos React, **sem HTML cru**: um documento não executa script no painel.
@@ -775,8 +796,8 @@ O admin pode dar acesso ao Geomis a outras pessoas. Cada uma tem o **próprio es
 - As ferramentas do agente agem no espaço de **quem mandou a mensagem** (`RunRegistry` guarda o autor da rodada).
 
 ### 19.3 Chaves de IA
-- Cada usuário cadastra a própria chave em Configurações: **Anthropic**, **OpenAI** ou **compatível com OpenAI**
-  (URL base `https://` + chave + modelo). Chaves criptografadas (`ai_credential`, AES-GCM, AAD com e-mail e provedor);
+- Cada usuário cadastra a própria chave em Configurações: **Anthropic**, **OpenAI**, **Gemini**, **DeepSeek** ou **compatível com OpenAI**
+  (URL base `https://` + chave + modelo). Gemini e DeepSeek têm endereço oficial fixo (só a chave; sem chave do servidor nem empréstimo). Chaves criptografadas (`ai_credential`, AES-GCM, AAD com e-mail e provedor);
   o painel nunca recebe a chave de volta. A URL base passa pelo `UrlGuard` ao salvar e a cada uso.
 - Ordem: chave do próprio usuário → admin usa a configuração do servidor → flag do admin → sem acesso.
 - **"Usar a chave de API do admin"** (por usuário, com data de validade de até 1 ano): empresta só `ANTHROPIC_API_KEY` /

@@ -74,6 +74,38 @@ const MAX_ATTACHMENT_BYTES = 7 * 1024 * 1024;
 const ACCEPT = ".txt,.md,.pdf,.vtt,.srt,.csv,.json,.log";
 const ACCEPT_EXT = /\.(txt|md|markdown|pdf|vtt|srt|csv|json|log|ya?ml|xml|html)$/i;
 
+/** Imagem do chat (REGRAS.md 13.2.3): JPEG, PNG, GIF ou WebP, até 5 por mensagem e 5 MB cada. */
+type Pic = { id: string; name: string; url: string };
+const MAX_IMAGES = 5;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+/** Fotos grandes (celular) são reduzidas aqui antes de subir: lado maior até 2048 px, JPEG. GIF fica como está (animação). */
+const RESIZE_ABOVE_BYTES = 1.5 * 1024 * 1024;
+const MAX_SIDE = 2048;
+
+async function shrinkImage(f: File): Promise<File> {
+  if (f.type === "image/gif") return f;
+  try {
+    const bmp = await createImageBitmap(f);
+    const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+    if (scale === 1 && f.size <= RESIZE_ABOVE_BYTES) { bmp.close(); return f; }
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) { bmp.close(); return f; }
+    ctx.fillStyle = "#fff"; // PNG com fundo transparente vira branco no JPEG
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    bmp.close();
+    const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/jpeg", 0.85));
+    if (!blob || blob.size >= f.size) return f;
+    return new File([blob], f.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch {
+    return f; // o navegador não abriu a imagem: o backend confere o formato de qualquer jeito
+  }
+}
+
 function toBase64(f: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
@@ -101,7 +133,11 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [attachments, setAttachments] = useState<Attached[]>([]);
   const [uploading, setUploading] = useState(0);
+  const [pics, setPics] = useState<Pic[]>([]);
+  const [uploadingPics, setUploadingPics] = useState(0);
+  const [zoomPic, setZoomPic] = useState<Pic | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const picRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [expanded, setExpanded] = useState(false);
 
@@ -204,16 +240,68 @@ export function Chat({ onClose }: { onClose?: () => void }) {
     if (fileRef.current) fileRef.current.value = "";
   }
 
+  useEffect(() => {
+    if (!zoomPic) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setZoomPic(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoomPic]);
+
+  /** Imagens (colar, arrastar ou botão): reduz fotos grandes e sobe; o backend confere o formato pelos bytes. */
+  async function attachPics(files: File[]) {
+    let count = pics.length + uploadingPics;
+    for (const original of files) {
+      if (count >= MAX_IMAGES) { setError(`No máximo ${MAX_IMAGES} imagens por mensagem.`); break; }
+      if (!IMAGE_TYPES.includes(original.type)) { setError(`${original.name || "Imagem"}: envie JPEG, PNG, GIF ou WebP.`); continue; }
+      count++;
+      setUploadingPics((n) => n + 1);
+      setError(null);
+      try {
+        const f = await shrinkImage(original);
+        if (f.size > MAX_IMAGE_BYTES) throw new Error("passa de 5 MB");
+        const name = original.name || "imagem-colada.png";
+        const r = await api<{ id: string }>("agent/images", {
+          method: "POST",
+          body: JSON.stringify({ name, contentBase64: await toBase64(f) }),
+        });
+        setPics((cur) => [...cur, { id: r.id, name, url: URL.createObjectURL(f) }]);
+      } catch (err) {
+        count--;
+        setError(`${original.name || "Imagem"}: ${(err as Error).message}`);
+      } finally {
+        setUploadingPics((n) => n - 1);
+      }
+    }
+    if (picRef.current) picRef.current.value = "";
+  }
+
+  function dropPic(p: Pic) {
+    setZoomPic((z) => (z?.id === p.id ? null : z));
+    URL.revokeObjectURL(p.url);
+    setPics((cur) => cur.filter((x) => x.id !== p.id));
+  }
+
+  /** Ctrl+V / Cmd+V: imagem na área de transferência vira anexo; texto continua colando normalmente. */
+  function onPaste(e: React.ClipboardEvent) {
+    const files = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"));
+    if (files.length === 0) return;
+    e.preventDefault();
+    attachPics(files);
+  }
+
   async function send(e?: React.FormEvent) {
     e?.preventDefault();
     const sent = attachments;
-    const t = text.trim() || (sent.length ? "Segue o anexo." : "");
-    if (!t || sending || uploading > 0 || !conversation) return;
+    const sentPics = pics;
+    const t = text.trim() || (sent.length ? "Segue o anexo." : sentPics.length ? "Segue a imagem." : "");
+    if (!t || sending || uploading > 0 || uploadingPics > 0 || !conversation) return;
     setSending(true);
     setError(null);
     setText("");
     setAttachments([]);
-    const shown = sent.length ? `${t}\n${sent.map((a) => `\n📎 ${a.name} · ${a.chars} caracteres`).join("")}` : t;
+    setPics([]);
+    const shown = (sent.length ? `${t}\n${sent.map((a) => `\n📎 ${a.name} · ${a.chars} caracteres`).join("")}` : t)
+      + sentPics.map((p) => `\n🖼 ${p.name}`).join("");
     const comentario = COMMENT_RE.exec(t);
     const optimistic: ChatMessage = comentario
       ? { id: -Date.now(), role: "comment", content: comentario[1].trim(), provider: null, model: null, createdAt: new Date().toISOString(), mine: true }
@@ -223,19 +311,21 @@ export function Chat({ onClose }: { onClose?: () => void }) {
       const context = contexts.filter((c) => !excluded.has(c.title));
       const res = await api<{ reply: string | null; conversation: string; comment: boolean }>("agent/chat", {
         method: "POST",
-        body: JSON.stringify({ text: t, context, conversation, attachments: sent.map((a) => a.id) }),
+        body: JSON.stringify({ text: t, context, conversation, attachments: sent.map((a) => a.id), images: sentPics.map((p) => p.id) }),
       });
       if (!res.comment && res.reply != null) {
         const reply = res.reply;
         setMessages((m) => [...m, { id: -Date.now() - 1, role: "assistant", content: reply, provider: null, model: null, createdAt: new Date().toISOString() }]);
       }
       setExcluded(new Set());
+      sentPics.forEach((p) => URL.revokeObjectURL(p.url));
       api<CurrentModel>(`agent/conversations/${conversation}/model`).then(setCurrent).catch(() => {});
       if (showRecent) loadRecent();
     } catch (err) {
       setError((err as Error).message);
       setText(text.trim() ? t : "");
       setAttachments(sent);
+      setPics(sentPics);
       setMessages((m) => m.filter((x) => x.id !== optimistic.id));
     } finally {
       setSending(false);
@@ -459,13 +549,49 @@ export function Chat({ onClose }: { onClose?: () => void }) {
             {uploading > 0 && <span className="rounded-lg border border-dashed border-line px-2 py-0.5 text-[11px] text-faint">Lendo arquivo…</span>}
           </div>
         )}
+        {zoomPic && (
+          <div role="dialog" aria-modal="true" aria-label={`Imagem ${zoomPic.name}`} onClick={() => setZoomPic(null)}
+            className="fixed inset-0 z-50 flex cursor-zoom-out items-center justify-center bg-black/80 p-4">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={zoomPic.url} alt={zoomPic.name} className="max-h-full max-w-full rounded-lg object-contain" />
+            <button type="button" autoFocus onClick={() => setZoomPic(null)} aria-label="Fechar imagem"
+              className="absolute right-4 top-4 rounded-full bg-panel px-3 py-1 text-sm text-ink">✕</button>
+          </div>
+        )}
+        {(pics.length > 0 || uploadingPics > 0) && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5" aria-label="Imagens">
+            {pics.map((p) => (
+              <span key={p.id} className="relative">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <button type="button" onClick={() => setZoomPic(p)} aria-label={`Ampliar ${p.name}`} title="Clique para ampliar" className="block cursor-zoom-in">
+                  <img src={p.url} alt={p.name} className="h-14 w-14 rounded-lg border border-line object-cover" />
+                </button>
+                <button type="button" onClick={() => dropPic(p)}
+                  className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-line bg-panel text-[10px] leading-none text-muted hover:text-ink"
+                  aria-label={`Tirar ${p.name}`}>×</button>
+              </span>
+            ))}
+            {uploadingPics > 0 && <span className="rounded-lg border border-dashed border-line px-2 py-0.5 text-[11px] text-faint">Enviando imagem…</span>}
+            {current && !current.images && pics.length > 0 && (
+              <span className="w-full text-[11px] text-faint">Este modelo não lê imagens: só o texto será enviado.</span>
+            )}
+          </div>
+        )}
         {current && (
           <ModelPopover groups={models} alias={current.alias} label={current.label} effort={current.effort} efforts={current.efforts}
             note={current.note} disabled={!conversation || sending} onModel={changeModel} onEffort={changeEffort} />
         )}
         <div
           onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
-          onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); attach(e.dataTransfer.files); } }}
+          onDrop={(e) => {
+            if (!e.dataTransfer.files.length) return;
+            e.preventDefault();
+            const all = Array.from(e.dataTransfer.files);
+            const imgs = all.filter((f) => f.type.startsWith("image/"));
+            if (imgs.length) attachPics(imgs);
+            const rest = all.filter((f) => !f.type.startsWith("image/"));
+            if (rest.length) attach(rest);
+          }}
           className="flex items-end gap-2 rounded-xl border border-line bg-ground px-2 py-1.5 focus-within:border-accent"
         >
           <input ref={fileRef} type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => attach(e.target.files)} />
@@ -474,8 +600,16 @@ export function Chat({ onClose }: { onClose?: () => void }) {
             aria-label="Anexar arquivo (TXT ou PDF)" title="Anexar arquivo (TXT ou PDF, até 7 MB)">
             <Icon name="plus" />
           </button>
+          <input ref={picRef} type="file" multiple accept="image/jpeg,image/png,image/gif,image/webp,image/*" className="hidden"
+            onChange={(e) => attachPics(Array.from(e.target.files ?? []))} />
+          <button type="button" onClick={() => picRef.current?.click()} disabled={sending}
+            className="rounded-lg p-1.5 text-muted hover:bg-raised hover:text-ink disabled:opacity-40"
+            aria-label="Anexar imagem" title="Anexar imagem (cole, arraste ou escolha; no celular, galeria ou câmera)">
+            <Icon name="image" />
+          </button>
           <textarea
             ref={inputRef}
+            onPaste={onPaste}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -493,11 +627,11 @@ export function Chat({ onClose }: { onClose?: () => void }) {
             title={expanded ? "Reduzir caixa de texto" : "Ampliar caixa de texto"}>
             <Icon name={expanded ? "shrink" : "expand"} />
           </button>
-          <button type="submit" disabled={(!text.trim() && attachments.length === 0) || sending || uploading > 0 || !conversation} className="rounded-lg bg-accent p-1.5 text-accent-ink disabled:opacity-40" aria-label="Enviar">
+          <button type="submit" disabled={(!text.trim() && attachments.length === 0 && pics.length === 0) || sending || uploading > 0 || uploadingPics > 0 || !conversation} className="rounded-lg bg-accent p-1.5 text-accent-ink disabled:opacity-40" aria-label="Enviar">
             <Icon name="send" />
           </button>
         </div>
-        <p className="mt-1 text-[10px] text-faint">Enter envia · Shift+Enter quebra linha · + ou arraste para anexar TXT/PDF · ações sensíveis pedem sua aprovação</p>
+        <p className="mt-1 text-[10px] text-faint">Enter envia · Shift+Enter quebra linha · + ou arraste para anexar TXT/PDF · cole ou arraste imagens · ações sensíveis pedem sua aprovação</p>
       </form>
     </div>
   );

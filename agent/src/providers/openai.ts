@@ -1,7 +1,7 @@
 import OpenAI from "openai";
 import { systemPrompt } from "../prompt.js";
 import { executeTool, toolsConfigured } from "../tools.js";
-import { looksLikeLimit, nativeEffort, type ChatRequest, type ChatResult } from "../types.js";
+import { dataUrl, looksLikeLimit, nativeEffort, type ChatRequest, type ChatResult } from "../types.js";
 
 const apiKey = process.env.OPENAI_API_KEY;
 /** Cliente com a chave do servidor (mensagens do admin, ou de quem o admin emprestou a chave). */
@@ -59,7 +59,15 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
 
   const input: InputItem[] = [
     ...req.history.map((m): InputItem => ({ role: m.role, content: m.content })),
-    { role: "user", content: req.text },
+    req.images.length > 0
+      ? {
+          role: "user",
+          content: [
+            { type: "input_text", text: req.text },
+            ...req.images.map((img): OpenAI.Responses.ResponseInputImage => ({ type: "input_image", image_url: dataUrl(img), detail: "auto" })),
+          ],
+        }
+      : { role: "user", content: req.text },
   ];
 
   try {

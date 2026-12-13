@@ -82,6 +82,14 @@ public class AgentClient {
      *                O painel continua uma conversa do WhatsApp (id = JID) com channel "web", sem enviar nada ao WhatsApp.
      */
     public String chat(String conversationId, String text, String context, String channel) {
+        return chat(conversationId, text, context, channel, List.of());
+    }
+
+    /**
+     * @param images imagens desta mensagem (REGRAS.md 13.2.3). Só vão ao modelo se ele lê imagem; senão o texto vai sozinho.
+     *               Nunca entram no histórico (só a marca no texto) nem em mensagens anteriores.
+     */
+    public String chat(String conversationId, String text, String context, String channel, List<ImageService.Loaded> images) {
         String actor = Atual.email();
         String nome = usuarios.nome(actor);
         AgentConversation conv = conversations.getOrCreate(conversationId);
@@ -99,12 +107,12 @@ public class AgentClient {
                   + "\n---\nMensagem de " + nome + ":\n" + fala;
         String prompt = mascara.ocultar(prompt0);
 
-        ChatResponse res = call(conv, acesso.get(), actor, nome, prompt, history, mascara, true, channel);
+        ChatResponse res = call(conv, acesso.get(), actor, nome, prompt, history, mascara, true, channel, images);
 
         // Sessão do Claude perdida (ex.: volume apagado): tenta de novo só com o histórico do Postgres
         if (res.failed() && !res.limit() && "claude".equals(conv.getProvider()) && conv.getClaudeSessionId() != null) {
             log.info("Retomada da sessão do Claude falhou; usando o histórico do Geomis");
-            res = call(conv, acesso.get(), actor, nome, prompt, history, mascara, false, channel);
+            res = call(conv, acesso.get(), actor, nome, prompt, history, mascara, false, channel, images);
         }
 
         String notice = "";
@@ -115,7 +123,7 @@ public class AgentClient {
             if (fb.isPresent() && fbAcesso.isPresent()) {
                 String from = conv.getModelAlias();
                 AgentConversation switched = conversations.setModel(conversationId, fb.get().alias());
-                res = call(switched, fbAcesso.get(), actor, nome, prompt, history, mascara, false, channel);
+                res = call(switched, fbAcesso.get(), actor, nome, prompt, history, mascara, false, channel, images);
                 notice = "⚠️ Limite do " + from + " atingido. Continuei com " + fb.get().alias()
                         + " (a conversa foi junto). Para voltar: /definir-modelo " + from + "\n\n";
             }
@@ -139,6 +147,8 @@ public class AgentClient {
         String qual = switch (provider) {
             case "claude" -> "da Anthropic (Claude)";
             case "openai" -> "da OpenAI";
+            case "gemini" -> "do Google (Gemini)";
+            case "deepseek" -> "do DeepSeek";
             default -> "do provedor compatível (OpenRouter e afins)";
         };
         return "⚠️ Você ainda não tem uma chave de API " + qual + ". Cadastre a sua em Configurações → Chaves de IA, "
@@ -147,7 +157,8 @@ public class AgentClient {
 
     private ChatResponse call(AgentConversation conv, CredencialService.Acesso acesso, String actor, String nome,
                               String text, List<ConversationService.HistoryItem> history,
-                              CofreDeSegredos.Mascara mascara, boolean resumeSession, String channel) {
+                              CofreDeSegredos.Mascara mascara, boolean resumeSession, String channel,
+                              List<ImageService.Loaded> images) {
         Map<String, Object> body = new HashMap<>();
         body.put("text", text);
         body.put("provider", conv.getProvider());
@@ -158,6 +169,10 @@ public class AgentClient {
         if (effort != null && ModelCatalog.supportedEfforts(conv.getProvider(), model).contains(effort)) body.put("effort", effort);
         if (resumeSession && conv.getClaudeSessionId() != null) body.put("sessionId", conv.getClaudeSessionId());
         body.put("history", history);
+        // Imagem (REGRAS.md 13.2.3): modelo que não lê imagem recebe só o texto, sem erro
+        if (images != null && !images.isEmpty() && ModelCatalog.supportsImages(conv.getProvider(), model)) {
+            body.put("images", images.stream().map(i -> Map.of("mime", i.mime(), "data", i.base64())).toList());
+        }
         // Autenticação desta mensagem: owner (configuração do servidor, só o admin), apikey (a chave do usuário)
         // ou server-apikey (chave de API do servidor, emprestada pelo admin; nunca a assinatura)
         body.put("auth", acesso.auth());

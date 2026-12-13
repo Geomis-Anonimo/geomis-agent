@@ -5,11 +5,13 @@ import { api, fmt } from "@/lib/api";
 import { loadMe, useMe } from "@/lib/me";
 import { Badge, Button, Card, Field, Notice, inputCls, useAction } from "@/components/ui";
 
-type Credencial = { provedor: "anthropic" | "openai" | "compat"; hint: string | null; baseUrl: string | null; modelo: string | null; atualizadoEm: string };
+type Credencial = { provedor: "anthropic" | "openai" | "gemini" | "deepseek" | "compat"; hint: string | null; baseUrl: string | null; modelo: string | null; atualizadoEm: string };
 
 const PROVEDORES: { id: Credencial["provedor"]; label: string; desc: string }[] = [
   { id: "anthropic", label: "Anthropic (Claude)", desc: "Chave de API do console da Anthropic (sk-ant-…). Libera sonnet, opus, fable e haiku." },
   { id: "openai", label: "OpenAI", desc: "Chave de API da OpenAI (sk-…). Libera os modelos GPT (escolha no seletor do chat, em Configurações → Modelo, ou com /definir-modelo)." },
+  { id: "gemini", label: "Google (Gemini)", desc: "Chave de API do Google AI Studio. Libera os modelos Gemini (com esforço Baixo, Médio e Alto e leitura de imagem)." },
+  { id: "deepseek", label: "DeepSeek", desc: "Chave de API da plataforma DeepSeek. Libera deepseek-chat e deepseek-reasoner (este já raciocina; não lê imagem)." },
   { id: "compat", label: "Compatível (OpenRouter e afins)", desc: "Qualquer API compatível com a da OpenAI: endereço https, chave e o modelo do provedor." },
 ];
 

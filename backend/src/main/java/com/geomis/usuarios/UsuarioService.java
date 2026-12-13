@@ -172,6 +172,7 @@ public class UsuarioService {
         jdbc.update("DELETE FROM agent_conversation WHERE owner = ?", email);
         jdbc.update("DELETE FROM agent_conversation_share WHERE email = ?", email);
         jdbc.update("DELETE FROM agent_attachment WHERE owner = ?", email);
+        jdbc.update("DELETE FROM agent_image WHERE owner = ?", email);
         jdbc.update("DELETE FROM ai_credential WHERE owner = ?", email);
         jdbc.update("DELETE FROM whatsapp_instancia WHERE owner = ?", email);
         jdbc.update("DELETE FROM auth_session WHERE email = ?", email);

@@ -5,11 +5,14 @@ import { runOpenAI } from "./providers/openai.js";
 import { runCompat } from "./providers/compat.js";
 import { parseTools, toolsConfigured } from "./tools.js";
 import { listModels } from "./models.js";
-import { EFFORTS, type Auth, type Channel, type ChatRequest, type Effort, type HistoryMessage, type Provider } from "./types.js";
+import { EFFORTS, IMAGE_MIMES, type Auth, type Channel, type ChatRequest, type Effort, type HistoryMessage, type ImageInput, type Provider } from "./types.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN ?? "";
-const MAX_BODY_BYTES = 4 * 1024 * 1024;
+/** Até 5 imagens de 5 MB (base64 +33%) mais o texto. */
+const MAX_BODY_BYTES = 40 * 1024 * 1024;
+const MAX_IMAGES = 5;
+const MAX_IMAGE_B64 = 7_000_000;
 const MAX_HISTORY = 40;
 /** Mensagem atual: texto do dono + contexto dos painéis (8 × 6.000) + anexos (até 200.000). */
 const MAX_TEXT_CHARS = 300_000;
@@ -82,23 +85,45 @@ function parseBaseUrl(raw: unknown): string | undefined {
   }
 }
 
+function parseProvider(raw: unknown): Provider {
+  return raw === "openai" || raw === "compat" || raw === "gemini" || raw === "deepseek" ? raw : "claude";
+}
+
+/** Imagens: o backend já conferiu o formato (magic bytes); aqui só o limite e a forma. */
+function parseImages(raw: unknown): ImageInput[] {
+  if (!Array.isArray(raw)) return [];
+  if (raw.length > MAX_IMAGES) throw new HttpError(400, "Imagens demais");
+  const out: ImageInput[] = [];
+  for (const item of raw) {
+    const i = (item ?? {}) as Record<string, unknown>;
+    if (!IMAGE_MIMES.includes(i.mime as ImageInput["mime"])) throw new HttpError(400, "Formato de imagem inválido");
+    if (typeof i.data !== "string" || i.data.length === 0 || i.data.length > MAX_IMAGE_B64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(i.data)) {
+      throw new HttpError(400, "Imagem inválida");
+    }
+    out.push({ mime: i.mime as ImageInput["mime"], data: i.data });
+  }
+  return out;
+}
+
 /** Valida tudo que chega do backend: nada passa adiante sem formato conhecido. */
 function parseChatRequest(raw: unknown): ChatRequest {
   const body = (raw ?? {}) as Record<string, unknown>;
   if (typeof body.text !== "string" || !body.text.trim()) throw new HttpError(400, "text obrigatório");
   if (body.text.length > MAX_TEXT_CHARS) throw new HttpError(400, "Mensagem longa demais");
 
-  const provider: Provider = body.provider === "openai" ? "openai" : body.provider === "compat" ? "compat" : "claude";
+  const provider = parseProvider(body.provider);
   const channel: Channel = body.channel === "web" ? "web" : "whatsapp";
   const modelRe = provider === "compat" ? COMPAT_MODEL : MODEL;
   const model = typeof body.model === "string" && modelRe.test(body.model) ? body.model : undefined;
-  const effort = provider !== "compat" && EFFORTS.includes(body.effort as Effort) ? (body.effort as Effort) : undefined;
+  const effort = (provider === "claude" || provider === "openai" || provider === "gemini") && EFFORTS.includes(body.effort as Effort) ? (body.effort as Effort) : undefined;
   const auth = AUTHS.includes(body.auth as Auth) ? (body.auth as Auth) : undefined;
   if (!auth) throw new HttpError(400, "auth inválido");
   const apiKey = typeof body.apiKey === "string" && API_KEY.test(body.apiKey) ? body.apiKey : undefined;
   if (auth === "apikey" && !apiKey) throw new HttpError(400, "apiKey inválida");
   const baseUrl = provider === "compat" ? parseBaseUrl(body.baseUrl) : undefined;
   if (provider === "compat" && (auth !== "apikey" || !baseUrl)) throw new HttpError(400, "compat exige apiKey e baseUrl");
+  // Gemini e DeepSeek: só a chave do usuário, em endereço oficial fixo (não há chave do servidor)
+  if ((provider === "gemini" || provider === "deepseek") && auth !== "apikey") throw new HttpError(400, `${provider} exige a chave do usuário`);
   const userName =
     typeof body.userName === "string" && body.userName.trim()
       ? body.userName.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 120)
@@ -117,6 +142,7 @@ function parseChatRequest(raw: unknown): ChatRequest {
   }
   const runId = typeof body.runId === "string" && RUN_ID.test(body.runId) ? body.runId : undefined;
   const tools = runId ? parseTools(body.tools) : [];
+  const images = parseImages(body.images);
   const workState = typeof body.workState === "string" ? body.workState.slice(0, MAX_WORK_STATE) : undefined;
   return {
     text: body.text,
@@ -128,6 +154,7 @@ function parseChatRequest(raw: unknown): ChatRequest {
     history,
     runId,
     tools,
+    images,
     workState,
     auth,
     apiKey: auth === "apikey" ? apiKey : undefined,
@@ -149,14 +176,18 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && req.url === "/v1/chat") {
       const chat = parseChatRequest(await readJson(req));
       const result =
-        chat.provider === "openai" ? await runOpenAI(chat) : chat.provider === "compat" ? await runCompat(chat) : await runClaude(chat);
+        chat.provider === "openai"
+          ? await runOpenAI(chat)
+          : chat.provider === "compat" || chat.provider === "gemini" || chat.provider === "deepseek"
+            ? await runCompat({ ...chat, provider: chat.provider })
+            : await runClaude(chat);
       return send(res, 200, result);
     }
 
     // Lista de modelos de um provedor (o backend guarda em cache e filtra só chat). A chave do usuário vem na requisição.
     if (req.method === "POST" && req.url === "/v1/models") {
       const body = (await readJson(req)) as Record<string, unknown>;
-      const provider = body.provider === "openai" ? "openai" : body.provider === "claude" ? "claude" : undefined;
+      const provider = body.provider === "openai" || body.provider === "claude" || body.provider === "gemini" || body.provider === "deepseek" ? body.provider : undefined;
       const auth = AUTHS.includes(body.auth as Auth) ? (body.auth as Auth) : undefined;
       if (!provider || !auth) throw new HttpError(400, "provider/auth inválidos");
       const apiKey = typeof body.apiKey === "string" && API_KEY.test(body.apiKey) ? body.apiKey : undefined;
