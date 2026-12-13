@@ -5,6 +5,7 @@ import com.geomis.agent.ConversationService;
 import com.geomis.agent.ModelCatalog;
 import com.geomis.common.BusinessException;
 import com.geomis.settings.SettingsService;
+import com.geomis.whatsapp.ChatConversas;
 import com.geomis.whatsapp.EvolutionClient;
 import com.geomis.whatsapp.GroupDirectory;
 import com.geomis.whatsapp.SendPolicy;
@@ -45,7 +46,7 @@ public class GeneralCommands {
             public String name() { return "/reiniciar-conversa"; }
             public String description() { return "Começa uma conversa nova com o agente (o histórico fica guardado, mas sai do contexto)"; }
             public String run(Context ctx) {
-                conversations.resetContext(ctx.chatJid());
+                conversations.resetContext(ctx.conversationId());
                 return "✅ Conversa reiniciada. Pode mandar o próximo assunto.";
             }
         };
@@ -63,16 +64,38 @@ public class GeneralCommands {
             public String run(Context ctx) {
                 String arg = ctx.args().trim();
                 if (arg.equalsIgnoreCase("confirmar")) {
-                    conversations.deleteChat(ctx.chatJid());
+                    conversations.deleteChat(ctx.conversationId());
                     return "✅ Conversa apagada. A próxima mensagem começa uma conversa nova.";
                 }
                 if (!arg.isEmpty()) return "⚠️ Uso: /excluir-conversa confirmar";
-                long n = conversations.messageCount(ctx.chatJid());
+                long n = conversations.messageCount(ctx.conversationId());
                 return "⚠️ Isto apaga de vez, do banco do Geomis, o histórico desta conversa (" + n
                         + (n == 1 ? " mensagem" : " mensagens") + ") e a sessão do agente. Não tem volta."
                         + "\nO WhatsApp do celular não muda: as mensagens continuam lá."
                         + "\n\nPara confirmar, envie: /excluir-conversa confirmar";
             }
+        };
+    }
+
+    @Bean
+    Command listarConversas(ChatConversas chats) {
+        return new Command() {
+            public String name() { return "/listar-conversas"; }
+            public String description() { return "Lista as 10 conversas mais recentes (app e WhatsApp), numeradas"; }
+            public String run(Context ctx) { return chats.listar(ctx.chatJid()); }
+        };
+    }
+
+    @Bean
+    Command continuarConversa(ChatConversas chats) {
+        return new Command() {
+            public String name() { return "/continuar-conversa"; }
+            public String usage() { return "/continuar-conversa <número>"; }
+            public String description() {
+                return "Este chat passa a falar na conversa de número <número> da última /listar-conversas. "
+                        + "Sem número (ou \"atual\"), volta para a conversa própria do chat";
+            }
+            public String run(Context ctx) { return chats.continuar(ctx.chatJid(), ctx.args()); }
         };
     }
 
@@ -88,7 +111,7 @@ public class GeneralCommands {
                     return "⚠️ Uso: /definir-modelo <modelo>\n\nModelos:" + ModelCatalog.helpText();
                 }
                 try {
-                    AgentConversation c = conversations.setModel(ctx.chatJid(), arg);
+                    AgentConversation c = conversations.setModel(ctx.conversationId(), arg);
                     return "✅ Modelo desta conversa: " + c.getModelAlias()
                             + (c.getModel() != null ? " (" + c.getModel() + ")" : "")
                             + "\nO histórico continua valendo.";
@@ -105,7 +128,7 @@ public class GeneralCommands {
             public String name() { return "/ver-modelo"; }
             public String description() { return "Mostra o modelo em uso nesta conversa"; }
             public String run(Context ctx) {
-                AgentConversation c = conversations.getOrCreate(ctx.chatJid());
+                AgentConversation c = conversations.getOrCreate(ctx.conversationId());
                 String fb = conversations.fallback().map(f -> f.alias()).orElse("desligada");
                 return "🤖 Modelo atual: " + c.getModelAlias()
                         + (c.getModel() != null ? " (" + c.getModel() + ")" : "")

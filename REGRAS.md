@@ -368,6 +368,14 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
     o contexto inclui o que foi dito no painel. O canal vem de quem escreve (`AgentClient.chat(..., channel)`), não do id.
   - Só o dono vê e mexe: conversa do WhatsApp nunca é compartilhada nem pública, e de outro dono = 404.
   - Apagar segue a regra das conversas do app (pede confirmação; o registro de ferramentas e aprovações fica).
+- **Continuar uma conversa pelo WhatsApp.** Tabela `whatsapp_chat_link` (chat → conversa ativa); sem linha, o chat usa a conversa
+  própria (id = JID), como sempre.
+  - `/listar-conversas`: as 10 conversas mais recentes do dono (app e WhatsApp), numeradas, com título, data, origem e trecho
+    da última mensagem (sem IA); marca "(atual)" a que o chat usa. A numeração vale para o chat que pediu a lista.
+  - `/continuar-conversa <número>`: o chat passa a usar aquela conversa (histórico, `context_since`, modelo, sessão do Claude) e
+    o canal segue `whatsapp`; a resposta vai para o chat onde o dono escreveu. Sem número (ou `atual`) volta à conversa própria.
+  - `/reiniciar-conversa`, `/excluir-conversa`, `/definir-modelo` e `/ver-modelo` valem para a conversa ativa do chat.
+  - Só conversas do dono; vale nos chats onde ele usa comandos (privado e grupo do agente).
 
 ### 11.1.1 O que o agente sabe sobre a mensagem
 - **Canal**: o backend manda `channel` (`web` ou `whatsapp`) e o prompt muda: no painel, Markdown e sem
