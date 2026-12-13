@@ -4,7 +4,7 @@ import type { MetadataRoute } from "next";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Geomis Agent",
-    short_name: "Geomis",
+    short_name: "Geomis Agent",
     description: "Seu agente pessoal: chat, documentos, lembretes, WhatsApp e sites.",
     start_url: "/",
     display: "standalone",

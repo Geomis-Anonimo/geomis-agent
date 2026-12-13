@@ -13,7 +13,7 @@ export const metadata: Metadata = {
     ],
     apple: "/icons/apple-touch-icon.png",
   },
-  appleWebApp: { capable: true, title: "Geomis", statusBarStyle: "black-translucent" },
+  appleWebApp: { capable: true, title: "Geomis Agent", statusBarStyle: "black-translucent" },
 };
 
 export const viewport: Viewport = {
