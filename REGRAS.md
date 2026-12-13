@@ -358,6 +358,14 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   - Apagar remove a conversa e as mensagens; o registro de ferramentas e aprovações fica, para auditoria.
   - O navegador só vê o uuid; o backend confere o dono em toda rota (conversa de outro dono = 404).
   - Com vários usuários, cada um tem as próprias conversas; quem mais vê e escreve depende da visibilidade (seção 19.4).
+- **Conversas do WhatsApp no painel.** Toda conversa tem `public_id` (uuid; nas `web:` é o próprio uuid), que é o id que o
+  painel e o BFF usam. As conversas do WhatsApp do dono (id = JID) aparecem nos "Recentes" junto com as do app, ordenadas
+  pela última mensagem, com o ícone do WhatsApp (título: nome do grupo, "WhatsApp (privado)" ou a 1ª mensagem).
+  - Continuar pelo painel é a **mesma conversa** (histórico, `context_since`, modelo, sessão do Claude), mas a resposta sai
+    no canal `web` (Markdown do painel, ferramentas do canal web) e **nada é enviado ao WhatsApp**. Ao voltar ao WhatsApp,
+    o contexto inclui o que foi dito no painel. O canal vem de quem escreve (`AgentClient.chat(..., channel)`), não do id.
+  - Só o dono vê e mexe: conversa do WhatsApp nunca é compartilhada nem pública, e de outro dono = 404.
+  - Apagar segue a regra das conversas do app (pede confirmação; o registro de ferramentas e aprovações fica).
 
 ### 11.1.1 O que o agente sabe sobre a mensagem
 - **Canal**: o backend manda `channel` (`web` ou `whatsapp`) e o prompt muda: no painel, Markdown e sem

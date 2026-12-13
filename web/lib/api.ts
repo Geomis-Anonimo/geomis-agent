@@ -60,6 +60,8 @@ export type Visibility = "PRIVADO" | "COMPARTILHADO" | "PUBLICO";
 export type Conversation = {
   id: string; title: string | null; model: string; createdAt: string; lastMessageAt: string | null;
   visibility: Visibility; mine: boolean; ownerName: string | null;
+  /** "web" (criada no painel) ou "whatsapp" (começou no WhatsApp; continua aqui com a mesma conversa). */
+  channel: "web" | "whatsapp";
 };
 /** role "comment": /apenas-comentario (fica na conversa, o agente não lê). author = e-mail de quem escreveu. */
 export type ChatMessage = {

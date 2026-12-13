@@ -201,6 +201,69 @@ class MultiusuarioIntegracaoTest {
     }
 
     @Test
+    void conversaDoWhatsappApareceNosRecentesEContinuaNoPainel() throws Exception {
+        usuarioAna();
+        String jid = "5511999990000-1@g.us";
+        String jidAna = "5511888880000@s.whatsapp.net";
+        Atual.como(ADMIN, () -> {
+            conversas.getOrCreate(jid);
+            conversas.append(jid, "user", "oi pelo zap", "claude", null, ADMIN);
+            conversas.append(jid, "assistant", "olá!", "claude", null);
+            conversas.saveClaudeSession(jid, "sessao-1");
+            return null;
+        });
+        Atual.como(ANA, () -> {
+            conversas.getOrCreate(jidAna);
+            conversas.append(jidAna, "user", "segredo da Ana", "claude", null, ANA);
+            return null;
+        });
+        String publicId = jdbc.queryForObject("SELECT public_id::text FROM agent_conversation WHERE conversation_id = ?", String.class, jid);
+        assertNotNull(publicId);
+        assertNotEquals(jid, publicId);
+
+        // listagem misturada (app + WhatsApp), só do dono, mais recente primeiro
+        AgentConversation web = Atual.como(ADMIN, () -> conversas.webCreate(ADMIN));
+        Atual.como(ADMIN, () -> { conversas.append(web.getConversationId(), "user", "do app", "claude", null, ADMIN); return null; });
+        List<AgentConversation> recentes = conversas.webRecent(ADMIN, 50);
+        assertEquals(web.getConversationId(), recentes.get(0).getConversationId());
+        assertTrue(recentes.stream().anyMatch(c -> c.getConversationId().equals(jid)));
+        assertTrue(recentes.stream().noneMatch(c -> c.getConversationId().equals(jidAna)), "conversa da Ana não aparece para o admin");
+        assertTrue(conversas.webRecent(ANA, 50).stream().noneMatch(c -> c.getConversationId().equals(jid)));
+
+        // abrir pelo id público: mesma conversa, mesmo contexto
+        AgentConversation c = conversas.webAccessible(ADMIN, publicId);
+        assertEquals(jid, c.getConversationId());
+        assertEquals("sessao-1", c.getClaudeSessionId());
+        assertEquals(List.of("oi pelo zap", "olá!"), conversas.history(c).stream().map(ConversationService.HistoryItem::content).toList());
+
+        // continuar pelo painel grava na MESMA conversa; ao voltar ao WhatsApp o histórico inclui o que foi dito no painel
+        Atual.como(ADMIN, () -> {
+            conversas.append(jid, "user", "continuando no painel", "claude", null, ADMIN);
+            conversas.append(jid, "assistant", "ok, no painel", "claude", null);
+            return null;
+        });
+        assertEquals(4, conversas.history(conversas.getOrCreate(jid)).size());
+
+        // dono errado = 404; WhatsApp nunca é compartilhado
+        assertThrows(BusinessException.class, () -> conversas.webAccessible(ANA, publicId));
+        assertThrows(BusinessException.class, () -> conversas.webOwned(ANA, publicId));
+        assertThrows(BusinessException.class, () -> conversas.setVisibility(ADMIN, publicId, "PUBLICO", List.of()));
+
+        // pela API: 404 para a Ana, lista com o canal para o admin
+        assertEquals(404, get("/api/agent/conversations/" + publicId + "/messages", token(ANA)).statusCode());
+        HttpResponse<String> lista = get("/api/agent/conversations?limit=50", token(ADMIN));
+        assertEquals(200, lista.statusCode());
+        assertTrue(lista.body().contains("\"channel\":\"whatsapp\"") && lista.body().contains(publicId));
+
+        // apagar: some a conversa e as mensagens; o registro de ferramentas fica
+        jdbc.update("INSERT INTO tool_event (conversation_id, tool_key, status, owner) VALUES (?, 'geomis__x', 'ok', ?)", jid, ADMIN);
+        conversas.webDelete(ADMIN, publicId);
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM agent_conversation WHERE conversation_id = ?", Integer.class, jid));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM conversation_message WHERE conversation_id = ?", Integer.class, jid));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM tool_event WHERE conversation_id = ?", Integer.class, jid));
+    }
+
+    @Test
     void apiSoAdminNoModuloUsuarios() throws Exception {
         usuarioAna();
         assertEquals(200, get("/api/usuarios", token(ADMIN)).statusCode());

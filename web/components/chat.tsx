@@ -313,6 +313,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
                       c.id === conversation ? "bg-accent-soft text-accent" : "text-ink hover:bg-raised"
                     }`}
                   >
+                    {c.channel === "whatsapp" && <span className="shrink-0 self-center text-muted" title="Conversa do WhatsApp"><Icon name="whatsapp" className="h-3.5 w-3.5" /></span>}
                     <span className="min-w-0 flex-1 truncate">{c.title ?? "Sem título"}</span>
                     {!c.mine && <span className="max-w-24 shrink-0 truncate text-[11px] text-accent" title={`Conversa de ${c.ownerName ?? "outro usuário"}`}>{c.ownerName ?? "outro"}</span>}
                     {c.mine && c.visibility !== "PRIVADO" && <span className="shrink-0 text-[11px] text-faint">{VIS_LABEL[c.visibility].toLowerCase()}</span>}
