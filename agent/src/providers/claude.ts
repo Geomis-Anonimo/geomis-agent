@@ -2,7 +2,7 @@ import { query, type Options } from "@anthropic-ai/claude-agent-sdk";
 import { systemPrompt } from "../prompt.js";
 import { allowedName, geomisToolServer, SERVER_NAME } from "../bridge/claudeTools.js";
 import { toolsConfigured } from "../tools.js";
-import { historyAsTranscript, looksLikeLimit, type ChatRequest, type ChatResult } from "../types.js";
+import { historyAsTranscript, looksLikeLimit, nativeEffort, type ChatRequest, type ChatResult } from "../types.js";
 
 /**
  * Ferramentas embutidas liberadas: só pesquisa na web (sem Bash, sem escrita em disco).
@@ -53,6 +53,8 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
     maxTurns: 20,
     ...(useTools ? { mcpServers: { [SERVER_NAME]: geomisToolServer(req.runId!, req.tools) } } : {}),
     ...(req.model ? { model: req.model } : {}),
+    // Esforço (REGRAS.md 11.2): parâmetro nativo do Claude; o SDK ajusta sozinho se o modelo não aceitar o nível
+    ...(req.effort ? { effort: nativeEffort(req.effort) } : {}),
     ...(req.sessionId ? { resume: req.sessionId } : {}),
     ...(env ? { env } : {}),
   };

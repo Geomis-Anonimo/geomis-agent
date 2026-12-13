@@ -33,9 +33,12 @@ public class AgentController {
     /** Comentário na conversa: fica no histórico da tela, o agente nunca lê. */
     public static final String COMENTARIO = "/apenas-comentario";
 
-    public record ModelDto(String alias, String provider, String model, String label) {}
-    public record CurrentDto(String alias, String provider, String model, String fallback) {}
-    public record SetModelRequest(@NotBlank @Size(max = 80) String model) {}
+    /** efforts = níveis que o modelo aceita (vazio: sem seletor de esforço). note = aviso de ajuste automático do esforço. */
+    public record CurrentDto(String alias, String provider, String model, String label, String effort, List<String> efforts,
+                             String fallback, String note) {}
+    public record SetModelRequest(@NotBlank @Size(max = 100) String model) {}
+    public record SetEffortRequest(@Size(max = 20) String effort) {}
+    public record DefaultRequest(@NotBlank @Size(max = 100) String model, @Size(max = 20) String effort) {}
 
     public record PaneContext(@Size(max = 120) String title, @Size(max = 6000) String text) {}
     public record ChatRequest(@NotBlank @Size(max = 8000) String text,
@@ -60,10 +63,13 @@ public class AgentController {
     private final CredencialService credenciais;
     private final UsuarioService usuarios;
     private final WhatsAppGroupRepository grupos;
+    private final ModeloService modelos;
 
     public AgentController(ConversationService conversations, AgentClient agent, AttachmentService attachments,
-                           CredencialService credenciais, UsuarioService usuarios, WhatsAppGroupRepository grupos) {
+                           CredencialService credenciais, UsuarioService usuarios, WhatsAppGroupRepository grupos,
+                           ModeloService modelos) {
         this.grupos = grupos;
+        this.modelos = modelos;
         this.attachments = attachments;
         this.conversations = conversations;
         this.agent = agent;
@@ -136,25 +142,41 @@ public class AgentController {
 
     @GetMapping("/conversations/{id}/model")
     public CurrentDto model(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
-        return modelDto(conversations.webAccessible(owner(jwt), id));
+        return modelDto(conversations.webAccessible(owner(jwt), id), null);
     }
 
+    /** Troca o modelo só desta conversa (o padrão das novas fica em /defaults). Validado no backend. */
     @PutMapping("/conversations/{id}/model")
     public CurrentDto setModel(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
                                @Valid @RequestBody SetModelRequest req) {
         AgentConversation c = conversations.webAccessible(owner(jwt), id);
-        return modelDto(conversations.setModel(c.getConversationId(), req.model()));
+        ModeloService.Result r = modelos.trocarModelo(c.getConversationId(), req.model());
+        return modelDto(r.conversation(), r.note());
     }
 
-    /** Tela de Configurações: modelo da conversa atual. Conversas novas herdam o da última usada. */
-    @GetMapping("/model")
-    public CurrentDto currentModel(@AuthenticationPrincipal Jwt jwt) {
-        return modelDto(conversations.webCurrent(owner(jwt)));
+    /** Troca o esforço só desta conversa; o modelo dela precisa aceitar o nível. */
+    @PutMapping("/conversations/{id}/effort")
+    public CurrentDto setEffort(@AuthenticationPrincipal Jwt jwt, @PathVariable String id,
+                                @Valid @RequestBody SetEffortRequest req) {
+        AgentConversation c = conversations.webAccessible(owner(jwt), id);
+        return modelDto(modelos.trocarEsforco(c.getConversationId(), req.effort()).conversation(), null);
     }
 
-    @PutMapping("/model")
-    public CurrentDto setCurrentModel(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody SetModelRequest req) {
-        return modelDto(conversations.setModel(conversations.webCurrent(owner(jwt)).getConversationId(), req.model()));
+    /** Configurações → Modelo: o padrão do usuário para conversas novas. */
+    @GetMapping("/defaults")
+    public DefaultDto defaults() {
+        return defaultDto(modelos.padrao());
+    }
+
+    @PutMapping("/defaults")
+    public DefaultDto setDefaults(@Valid @RequestBody DefaultRequest req) {
+        return defaultDto(modelos.definirPadrao(req.model(), req.effort()));
+    }
+
+    public record DefaultDto(String alias, String provider, String model, String label, String effort, List<String> efforts, String fallback) {}
+
+    private DefaultDto defaultDto(ModeloService.DefaultResult d) {
+        return new DefaultDto(d.alias(), d.provider(), d.model(), d.label(), d.effort(), d.efforts(), fallbackAlias());
     }
 
     // ---------- chat ----------
@@ -211,14 +233,10 @@ public class AgentController {
         return new AttachmentDto(a.getId().toString(), a.getNome(), a.getChars(), preview);
     }
 
-    /** Modelos que o usuário consegue usar: os provedores em que tem chave (ou a do admin, se liberada). */
+    /** Modelos de chat por provedor (lista da API do provedor, com reserva fixa). Provedor sem chave vem desabilitado. */
     @GetMapping("/models")
-    public List<ModelDto> models() {
-        Set<String> ok = credenciais.utilizaveis();
-        return ModelCatalog.all().values().stream()
-                .filter(c -> ok.contains(c.provider()))
-                .map(c -> new ModelDto(c.alias(), c.provider(), c.model(), c.label()))
-                .toList();
+    public List<ModeloService.Group> models() {
+        return modelos.grupos();
     }
 
     // ---------- chaves de IA (Configurações → Chaves de IA) ----------
@@ -242,9 +260,14 @@ public class AgentController {
         credenciais.remover(provedor);
     }
 
-    private CurrentDto modelDto(AgentConversation c) {
-        String fallback = credenciais.podeUsarReserva() ? conversations.fallback().map(ModelCatalog.Choice::alias).orElse(null) : null;
-        return new CurrentDto(c.getModelAlias(), c.getProvider(), c.getModel(), fallback);
+    private String fallbackAlias() {
+        return credenciais.podeUsarReserva() ? conversations.fallback().map(ModelCatalog.Choice::alias).orElse(null) : null;
+    }
+
+    private CurrentDto modelDto(AgentConversation c, String note) {
+        String label = ModelCatalog.resolve(c.getModelAlias()).map(ModelCatalog::shortLabel).orElse(c.getModelAlias());
+        return new CurrentDto(c.getModelAlias(), c.getProvider(), c.getModel(), label, c.getEffort(), c.supportedEfforts(),
+                fallbackAlias(), note);
     }
 
     private ConversationDto dto(AgentConversation c, String me) {

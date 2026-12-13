@@ -29,6 +29,9 @@ public class AgentConversation {
 
     private String model;
 
+    /** baixo|medio|alto|extra|max; null = padrão do modelo. Sempre um nível que o modelo aceita (ModelCatalog). */
+    private String effort;
+
     @Column(name = "claude_session_id")
     private String claudeSessionId;
 
@@ -68,13 +71,30 @@ public class AgentConversation {
         apply(choice);
     }
 
-    /** Troca de modelo. Mudou de provedor: a sessão do Claude não serve mais (o histórico vem do Postgres). */
+    /** Conversa nova do painel, com o modelo e o esforço padrão do dono. */
+    public static AgentConversation web(String owner, ModelCatalog.Choice choice, String effort) {
+        AgentConversation c = web(owner, choice);
+        c.setEffort(effort);
+        return c;
+    }
+
+    /**
+     * Troca de modelo. Mudou de provedor: a sessão do Claude não serve mais (o histórico vem do Postgres).
+     * O esforço acompanha: se o novo modelo não o aceita, cai para o nível aceito mais próximo (ou nenhum).
+     */
     public void apply(ModelCatalog.Choice choice) {
         if (provider != null && !provider.equals(choice.provider())) claudeSessionId = null;
         // Mesmo dentro do Claude, um modelo diferente pode retomar a sessão: mantemos o id
         this.provider = choice.provider();
         this.modelAlias = choice.alias();
         this.model = choice.model();
+        this.effort = ModelCatalog.nearestEffort(effort, ModelCatalog.supportedEfforts(choice.provider(), choice.model()));
+        touch();
+    }
+
+    /** Esforço (já validado contra o modelo da conversa). Null = padrão do modelo. */
+    public void setEffort(String effort) {
+        this.effort = effort;
         touch();
     }
 
@@ -104,6 +124,10 @@ public class AgentConversation {
     public String getProvider() { return provider; }
     public String getModelAlias() { return modelAlias; }
     public String getModel() { return model; }
+    public String getEffort() { return effort; }
+
+    /** Níveis de esforço que o modelo desta conversa aceita. */
+    public java.util.List<String> supportedEfforts() { return ModelCatalog.supportedEfforts(provider, model); }
     public String getClaudeSessionId() { return claudeSessionId; }
     public OffsetDateTime getContextSince() { return contextSince; }
     public String getOwner() { return owner; }

@@ -2,6 +2,7 @@ package com.geomis.usuarios;
 
 import com.geomis.agent.AgentConversation;
 import com.geomis.agent.ConversationService;
+import com.geomis.agent.ModeloService;
 import com.geomis.auth.AuthSession;
 import com.geomis.auth.AuthSessionRepository;
 import com.geomis.auth.CaptchaVerifier;
@@ -108,6 +109,7 @@ class MultiusuarioIntegracaoTest {
     @Autowired LembreteRepository lembretes;
     @Autowired ConversationService conversas;
     @Autowired UsuarioService usuarios;
+    @Autowired ModeloService modelos;
     @Autowired ToolCatalog catalogo;
     @Autowired AuthSessionRepository sessoes;
     @Autowired JwtEncoder jwt;
@@ -173,6 +175,34 @@ class MultiusuarioIntegracaoTest {
             settings.set("qualquer", "x");
             return null;
         }));
+    }
+
+    @Test
+    void padraoDeModeloEEsforcoEDeCadaDono() {
+        usuarioAna();
+        Atual.como(ADMIN, () -> modelos.definirPadrao("opus", "max"));
+        var padraoAdmin = conversas.padraoEfetivo(ADMIN);
+        assertEquals("opus", padraoAdmin.choice().alias());
+        assertEquals("max", padraoAdmin.effort());
+        assertNotEquals("max", conversas.padraoEfetivo(ANA).effort(), "o padrão do admin não vale para a Ana");
+
+        // sem chave de IA (e sem a chave do admin): a Ana não consegue nem salvar o padrão
+        assertThrows(BusinessException.class, () -> Atual.como(ANA, () -> modelos.definirPadrao("sonnet", null)));
+        // modelo inexistente, esforço inválido ou não aceito pelo modelo
+        assertThrows(BusinessException.class, () -> Atual.como(ADMIN, () -> modelos.definirPadrao("claude:../../x", null)));
+        assertThrows(BusinessException.class, () -> Atual.como(ADMIN, () -> modelos.definirPadrao("opus", "enorme")));
+        assertThrows(BusinessException.class, () -> Atual.como(ADMIN, () -> modelos.definirPadrao("haiku", "alto")));
+        assertEquals("max", conversas.padraoEfetivo(ADMIN).effort(), "tentativa recusada não muda o padrão");
+
+        // trocar de modelo na conversa: o esforço cai para o mais próximo e a nota avisa; vale só para a conversa
+        AgentConversation c = Atual.como(ADMIN, () -> conversas.webCreate(ADMIN));
+        Atual.como(ADMIN, () -> modelos.trocarModelo(c.getConversationId(), "opus"));
+        Atual.como(ADMIN, () -> modelos.trocarEsforco(c.getConversationId(), "max"));
+        var r = Atual.como(ADMIN, () -> modelos.trocarModelo(c.getConversationId(), "claude:claude-opus-4-1"));
+        assertEquals("alto", r.conversation().getEffort());
+        assertNotNull(r.note());
+        assertThrows(BusinessException.class, () -> Atual.como(ADMIN, () -> modelos.trocarEsforco(c.getConversationId(), "max")));
+        assertEquals("opus", conversas.padraoEfetivo(ADMIN).choice().alias(), "o padrão não mudou com a troca da conversa");
     }
 
     @Test

@@ -153,6 +153,9 @@ public class AgentClient {
         body.put("provider", conv.getProvider());
         String model = conv.getModel() != null ? conv.getModel() : acesso.model(); // compat: o modelo cadastrado
         if (model != null) body.put("model", model);
+        // Esforço (REGRAS.md 11.2): só vai se o modelo aceita; o agente converte para o parâmetro nativo do provedor
+        String effort = conv.getEffort();
+        if (effort != null && ModelCatalog.supportedEfforts(conv.getProvider(), model).contains(effort)) body.put("effort", effort);
         if (resumeSession && conv.getClaudeSessionId() != null) body.put("sessionId", conv.getClaudeSessionId());
         body.put("history", history);
         // Autenticação desta mensagem: owner (configuração do servidor, só o admin), apikey (a chave do usuário)

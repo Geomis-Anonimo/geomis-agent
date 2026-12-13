@@ -9,7 +9,7 @@ type Credencial = { provedor: "anthropic" | "openai" | "compat"; hint: string | 
 
 const PROVEDORES: { id: Credencial["provedor"]; label: string; desc: string }[] = [
   { id: "anthropic", label: "Anthropic (Claude)", desc: "Chave de API do console da Anthropic (sk-ant-…). Libera sonnet, opus, fable e haiku." },
-  { id: "openai", label: "OpenAI", desc: "Chave de API da OpenAI (sk-…). Libera o modelo gpt (escolha o id com /definir-modelo openai:<id>)." },
+  { id: "openai", label: "OpenAI", desc: "Chave de API da OpenAI (sk-…). Libera os modelos GPT (escolha no seletor do chat, em Configurações → Modelo, ou com /definir-modelo)." },
   { id: "compat", label: "Compatível (OpenRouter e afins)", desc: "Qualquer API compatível com a da OpenAI: endereço https, chave e o modelo do provedor." },
 ];
 

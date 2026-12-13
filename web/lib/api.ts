@@ -53,8 +53,18 @@ export const STATE_LABEL: Record<string, string> = {
 };
 
 // ---------- agente ----------
-export type ModelOption = { alias: string; provider: string; model: string | null; label: string };
-export type CurrentModel = { alias: string; provider: string; model: string | null; fallback: string | null };
+/** Níveis de esforço do app. Cada modelo aceita só alguns (efforts); sem nenhum, o seletor de esforço some. */
+export type Effort = "baixo" | "medio" | "alto" | "extra" | "max";
+export type ModelItem = { alias: string; provider: string; model: string | null; label: string; efforts: Effort[] };
+/** Modelos de um provedor. Sem chave: enabled=false e hint diz o que fazer. */
+export type ModelGroup = { provider: string; label: string; enabled: boolean; hint: string | null; models: ModelItem[] };
+/** Modelo e esforço de uma conversa. note = aviso quando o esforço mudou sozinho ao trocar de modelo. */
+export type CurrentModel = {
+  alias: string; provider: string; model: string | null; label: string;
+  effort: Effort | null; efforts: Effort[]; fallback: string | null; note: string | null;
+};
+/** Padrão do usuário para conversas novas (Configurações → Modelo). */
+export type DefaultModel = Omit<CurrentModel, "note">;
 /** visibility: PRIVADO, COMPARTILHADO (com quem o dono escolheu) ou PUBLICO (todos do app). REGRAS.md 19.4. */
 export type Visibility = "PRIVADO" | "COMPARTILHADO" | "PUBLICO";
 export type Conversation = {

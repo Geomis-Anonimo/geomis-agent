@@ -3,6 +3,7 @@ package com.geomis.command;
 import com.geomis.agent.AgentConversation;
 import com.geomis.agent.ConversationService;
 import com.geomis.agent.ModelCatalog;
+import com.geomis.agent.ModeloService;
 import com.geomis.common.BusinessException;
 import com.geomis.settings.SettingsService;
 import com.geomis.whatsapp.ChatConversas;
@@ -100,24 +101,57 @@ public class GeneralCommands {
     }
 
     @Bean
-    Command definirModelo(ConversationService conversations) {
+    Command definirModelo(ModeloService modelos) {
         return new Command() {
             public String name() { return "/definir-modelo"; }
             public String usage() { return "/definir-modelo <modelo>"; }
-            public String description() { return "Troca o modelo desta conversa (o histórico continua)"; }
+            public String description() { return "Troca o modelo desta conversa (o histórico continua; o esforço se ajusta ao modelo)"; }
             public String run(Context ctx) {
                 String arg = ctx.args().trim();
                 if (arg.isEmpty()) {
-                    return "⚠️ Uso: /definir-modelo <modelo>\n\nModelos:" + ModelCatalog.helpText();
+                    return "⚠️ Uso: /definir-modelo <modelo>\n\nModelos:" + modelos.ajudaModelos();
                 }
                 try {
-                    AgentConversation c = conversations.setModel(ctx.conversationId(), arg);
+                    ModeloService.Result r = modelos.trocarModelo(ctx.conversationId(), arg);
+                    AgentConversation c = r.conversation();
                     return "✅ Modelo desta conversa: " + c.getModelAlias()
                             + (c.getModel() != null ? " (" + c.getModel() + ")" : "")
+                            + esforcoLinha(c)
+                            + (r.note() != null ? "\n⚠️ " + r.note() : "")
                             + "\nO histórico continua valendo.";
                 } catch (BusinessException e) {
-                    return "⚠️ " + e.getMessage() + "\n\nModelos:" + ModelCatalog.helpText();
+                    return "⚠️ " + e.getMessage() + "\n\nModelos:" + modelos.ajudaModelos();
                 }
+            }
+        };
+    }
+
+    @Bean
+    Command definirEsforco(ModeloService modelos, ConversationService conversations) {
+        return new Command() {
+            public String name() { return "/definir-esforco"; }
+            public String usage() { return "/definir-esforco <baixo|medio|alto|extra|max>"; }
+            public String description() { return "Troca o esforço (raciocínio) do modelo desta conversa; extra e max gastam mais tokens e demoram mais"; }
+            public String run(Context ctx) {
+                AgentConversation atual = conversations.getOrCreate(ctx.conversationId());
+                String arg = ctx.args().trim();
+                if (arg.isEmpty()) {
+                    return "⚠️ Uso: /definir-esforco <baixo|medio|alto|extra|max>\n" + aceitos(atual);
+                }
+                try {
+                    AgentConversation c = modelos.trocarEsforco(ctx.conversationId(), arg).conversation();
+                    String aviso = ("extra".equals(c.getEffort()) || "max".equals(c.getEffort()))
+                            ? "\nAtenção: esse nível gasta mais tokens e demora mais." : "";
+                    return "✅ Esforço desta conversa: " + (c.getEffort() == null ? "padrão do modelo" : ModelCatalog.effortLabel(c.getEffort()))
+                            + aviso;
+                } catch (BusinessException e) {
+                    return "⚠️ " + e.getMessage() + "\n" + aceitos(atual);
+                }
+            }
+            private String aceitos(AgentConversation c) {
+                return c.supportedEfforts().isEmpty()
+                        ? "O modelo atual (" + c.getModelAlias() + ") não tem ajuste de esforço."
+                        : "Aceitos no modelo atual (" + c.getModelAlias() + "): " + ModeloService.rotulos(c.supportedEfforts()) + ".";
             }
         };
     }
@@ -126,16 +160,22 @@ public class GeneralCommands {
     Command verModelo(ConversationService conversations) {
         return new Command() {
             public String name() { return "/ver-modelo"; }
-            public String description() { return "Mostra o modelo em uso nesta conversa"; }
+            public String description() { return "Mostra o modelo e o esforço em uso nesta conversa"; }
             public String run(Context ctx) {
                 AgentConversation c = conversations.getOrCreate(ctx.conversationId());
                 String fb = conversations.fallback().map(f -> f.alias()).orElse("desligada");
                 return "🤖 Modelo atual: " + c.getModelAlias()
                         + (c.getModel() != null ? " (" + c.getModel() + ")" : "")
+                        + (c.supportedEfforts().isEmpty() ? "\nEsforço: este modelo não tem ajuste de esforço" : esforcoLinha(c))
                         + "\nTroca automática no limite: " + fb
-                        + "\n\nPara trocar: /definir-modelo <modelo>";
+                        + "\n\nPara trocar: /definir-modelo <modelo> · /definir-esforco <baixo|medio|alto|extra|max>";
             }
         };
+    }
+
+    private static String esforcoLinha(AgentConversation c) {
+        if (c.supportedEfforts().isEmpty()) return "";
+        return "\nEsforço: " + (c.getEffort() == null ? "padrão do modelo" : ModelCatalog.effortLabel(c.getEffort()));
     }
 
     @Bean
