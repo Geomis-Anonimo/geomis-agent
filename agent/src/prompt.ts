@@ -42,6 +42,7 @@ const COMMANDS_PROMPT = `Comandos (o sistema executa sozinho, sem você). Se o d
 - /listar-monitoramentos — lista o que está sendo monitorado
 - /remover-monitoramento <número> — remove um monitoramento
 - /reiniciar-conversa — começa uma conversa nova com você
+- /excluir-conversa confirmar — apaga o histórico desta conversa no Geomis (definitivo; não apaga o WhatsApp do celular)
 - /definir-modelo <modelo> — troca o modelo (sonnet, opus, fable, haiku, gpt); o histórico continua
 - /ver-modelo — mostra o modelo em uso
 - /listar-acoes, /aprovar-acao <número>, /recusar-acao <número> — aprovações de ações que você pediu

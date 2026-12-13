@@ -52,6 +52,31 @@ public class GeneralCommands {
     }
 
     @Bean
+    Command excluirConversa(ConversationService conversations) {
+        return new Command() {
+            public String name() { return "/excluir-conversa"; }
+            public String usage() { return "/excluir-conversa confirmar"; }
+            public String description() {
+                return "Apaga de vez o histórico desta conversa guardado no Geomis (não apaga nada do WhatsApp do celular). "
+                        + "Sem \"confirmar\", só avisa quantas mensagens seriam apagadas";
+            }
+            public String run(Context ctx) {
+                String arg = ctx.args().trim();
+                if (arg.equalsIgnoreCase("confirmar")) {
+                    conversations.deleteChat(ctx.chatJid());
+                    return "✅ Conversa apagada. A próxima mensagem começa uma conversa nova.";
+                }
+                if (!arg.isEmpty()) return "⚠️ Uso: /excluir-conversa confirmar";
+                long n = conversations.messageCount(ctx.chatJid());
+                return "⚠️ Isto apaga de vez, do banco do Geomis, o histórico desta conversa (" + n
+                        + (n == 1 ? " mensagem" : " mensagens") + ") e a sessão do agente. Não tem volta."
+                        + "\nO WhatsApp do celular não muda: as mensagens continuam lá."
+                        + "\n\nPara confirmar, envie: /excluir-conversa confirmar";
+            }
+        };
+    }
+
+    @Bean
     Command definirModelo(ConversationService conversations) {
         return new Command() {
             public String name() { return "/definir-modelo"; }
