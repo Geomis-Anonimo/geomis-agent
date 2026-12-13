@@ -12,6 +12,8 @@
   --color-accent: #0f72a6;
   --color-accent-ink: #ffffff;
   --color-accent-soft: #ddebf5;
+  --color-accent-hover: #0d618d;
+  --color-ok: #1a7f37;
   --color-warn: #a6620b;
   --color-danger: #b23a30;
   --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
@@ -32,6 +34,8 @@
     --color-accent: #3db4e2;
     --color-accent-ink: #041322;
     --color-accent-soft: #123354;
+    --color-accent-hover: #6cc8ea;
+    --color-ok: #4cc26a;
     --color-warn: #e2a34b;
     --color-danger: #ee7468;
     color-scheme: dark;
@@ -48,9 +52,18 @@
     --color-accent: #3db4e2;
     --color-accent-ink: #041322;
     --color-accent-soft: #123354;
+    --color-accent-hover: #6cc8ea;
+    --color-ok: #4cc26a;
     --color-warn: #e2a34b;
     --color-danger: #ee7468;
     color-scheme: dark;
+}
+
+/* Apelidos pelos nomes do sistema de cores (Configurações › Aparência). Os valores vêm de lib/appearance.ts */
+:root {
+  --bg: var(--color-ground); --surface: var(--color-panel); --surface-2: var(--color-raised); --border: var(--color-line);
+  --fg: var(--color-ink); --fg-muted: var(--color-muted);
+  --accent: var(--color-accent); --accent-hover: var(--color-accent-hover); --accent-foreground: var(--color-accent-ink); --accent-soft: var(--color-accent-soft);
 }
 
 body {

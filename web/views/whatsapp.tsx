@@ -95,7 +95,7 @@ export function WhatsAppView() {
           <div>
             <h2 className="text-lg font-semibold">Conexão</h2>
             <p className="mt-1 flex items-center gap-2 text-sm text-muted">
-              <span className={`h-2 w-2 rounded-full ${connected ? "bg-accent" : "bg-amber-500"}`} />
+              <span className={`h-2 w-2 rounded-full ${connected ? "bg-accent" : "bg-warn"}`} />
               {status ? STATE_LABEL[status.state] ?? status.state : "Carregando…"}
             </p>
           </div>

@@ -7,6 +7,7 @@ import { currentSubscription, deviceLabel, disablePush, enablePush, pushSupporte
 import { useShareContext } from "@/lib/workspace";
 import { Badge, Button, Card, Field, Notice, Toggle, ViewHeader, inputCls, useAction } from "@/components/ui";
 import { ChavesIA, MeuNome } from "./conta";
+import { Cores } from "./aparencia";
 import { TrocarSenhaForm } from "@/components/trocar-senha";
 
 const EVENTS: { id: NotifyRule["event"]; label: string; desc: string }[] = [
@@ -148,6 +149,7 @@ export function ConfigView() {
                 className={`min-w-[5.5rem] flex-1 rounded-lg border px-3 py-2 text-sm ${theme === v ? "border-accent bg-accent-soft text-accent" : "border-line"}`}>{l}</button>
             ))}
           </div>
+          <Cores theme={theme} />
         </Card>
 
         <Card title="Sessões abertas" actions={

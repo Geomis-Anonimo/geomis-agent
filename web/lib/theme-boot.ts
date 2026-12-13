@@ -1,3 +1,3 @@
 // Constante estática (sem conteúdo de usuário), usada no <head> do layout raiz.
-/** Roda no <head> antes da pintura: evita piscar o tema errado. */
-export const THEME_BOOT = `try{var t=localStorage.getItem("geomis_theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}`;
+/** Roda no <head> antes da pintura: evita piscar o tema e as cores erradas (usa o que lib/appearance.ts guardou). */
+export const THEME_BOOT = `try{var d=document.documentElement,t=localStorage.getItem("geomis_theme");if(t==="light"||t==="dark")d.setAttribute("data-theme",t);var a=JSON.parse(localStorage.getItem("geomis_appearance")||"null");if(a){var k=t==="dark"||(t!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches)?"dark":"light",v=a[k];for(var n in v)d.style.setProperty(n,v[n]);var m=function(){document.querySelectorAll('meta[name="theme-color"]').forEach(function(e){e.setAttribute("content",a.tc[k])})};m();document.addEventListener("DOMContentLoaded",m)}}catch(e){}`;
