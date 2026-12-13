@@ -117,6 +117,7 @@ webhook (messages.upsert)
 | `/remover-monitoramento <número>` | Desativa a regra (soft delete) |
 | `/definir-grupo-agente` | Define o grupo atual como grupo do agente |
 | `/reiniciar-conversa` | Começa uma conversa nova com o agente (o histórico fica guardado, mas sai do contexto) |
+| `/excluir-conversa confirmar` | Apaga do banco do Geomis a conversa deste chat (mensagens e sessão do Claude; tool_event e tool_approval ficam). Sem `confirmar`, só avisa quantas mensagens seriam apagadas. Não mexe no WhatsApp do celular. A próxima mensagem começa do zero |
 | `/definir-modelo <modelo>` | Troca o modelo desta conversa: `sonnet`, `opus`, `fable`, `haiku`, `gpt` ou `claude:<id>` / `openai:<id>` |
 | `/ver-modelo` | Mostra o modelo em uso e se a troca automática está ligada |
 | `/criar-tarefa [título]` | Devolve o modelo de tarefa (já com o título, se informado) |
@@ -352,6 +353,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   **últimas 30 mensagens** do Postgres como contexto.
 - O que **não** passa de um provedor para outro: chamadas de ferramenta e raciocínio interno. Só o texto.
 - `/reiniciar-conversa` (WhatsApp) não apaga nada: move a marca `context_since`, e o histórico anterior sai do contexto.
+- `/excluir-conversa confirmar` (WhatsApp) apaga de vez a conversa do chat (como o apagar do painel); sem `confirmar` só avisa, sem prazo.
 - **Painel: várias conversas, como os "Recentes" do Claude.** Cada conversa tem id `web:<uuid>` e dono (`owner` = e-mail).
   - "Nova" cria outra conversa (reaproveita uma vazia; só entra nos Recentes após a 1ª mensagem).
   - "Recentes" lista as conversas do dono (título = 1ª mensagem); abrir uma continua com o contexto dela.

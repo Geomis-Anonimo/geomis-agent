@@ -15,5 +15,7 @@ public interface ConversationMessageRepository extends JpaRepository<Conversatio
 
     List<ConversationMessage> findByConversationIdOrderByCreatedAtDesc(String conversationId, Pageable page);
 
+    long countByConversationId(String conversationId);
+
     void deleteByConversationId(String conversationId);
 }

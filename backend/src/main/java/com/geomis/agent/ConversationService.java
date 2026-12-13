@@ -148,6 +148,23 @@ public class ConversationService {
         conversations.delete(c);
     }
 
+    /** Quantas mensagens a conversa tem (inclui comentários). */
+    @Transactional(readOnly = true)
+    public long messageCount(String conversationId) {
+        return messages.countByConversationId(conversationId);
+    }
+
+    /**
+     * Apaga a conversa de um chat do WhatsApp (mensagens, sessão do Claude, compartilhamentos e o mapa de segredos,
+     * por cascata). tool_event e tool_approval ficam. A próxima mensagem cria uma conversa nova.
+     */
+    @Transactional
+    public void deleteChat(String conversationId) {
+        messages.deleteByConversationId(conversationId);
+        shares.deleteByConversationId(conversationId);
+        conversations.findById(conversationId).ifPresent(conversations::delete);
+    }
+
     /** Visibilidade e, em COMPARTILHADO, com quem (só pessoas que podem entrar no app). Só o dono. */
     @Transactional
     public AgentConversation setVisibility(String owner, String publicId, String visibilidade, Collection<String> emails) {
