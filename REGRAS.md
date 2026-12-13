@@ -515,6 +515,10 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - Limites do agente: texto da mensagem atual até 300.000 caracteres (dono + painéis + anexos); cada mensagem do
   histórico até 8.000. Antes era 8.000 para tudo, e o contexto dos painéis podia estourar o limite.
 
+### 13.2.2 Caixa de texto e cópia no chat
+- A caixa de mensagem cresce com o texto (até 40% da altura da tela) e tem botão para ampliar (até 70%, mínimo maior).
+- Cada mensagem tem botão "Copiar mensagem" (texto puro; aparece ao passar o mouse, sempre visível no toque).
+
 ### 13.3 Segurança do painel
 - Markdown é renderizado como elementos React, **sem HTML cru**: um documento não executa script no painel.
 - Links em documentos: só `http(s)`/`mailto` abrem fora; caminhos relativos abrem no próprio visualizador.

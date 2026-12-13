@@ -27,6 +27,29 @@ function announceActive(id: string) {
   window.dispatchEvent(new CustomEvent<string>(ACTIVE_EVENT, { detail: id }));
 }
 
+/** Copia o texto da mensagem; aparece ao passar o mouse (sempre visível em telas de toque). */
+function CopyButton({ text, mine }: { text: string; mine: boolean }) {
+  const [done, setDone] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setDone(true);
+      setTimeout(() => setDone(false), 1500);
+    } catch {}
+  }
+  return (
+    <button
+      type="button"
+      onClick={copy}
+      className={`absolute -bottom-2 ${mine ? "right-2" : "left-2"} rounded-md border border-line bg-panel p-1 text-muted opacity-100 shadow-sm hover:text-ink focus:opacity-100 md:opacity-0 md:group-hover/msg:opacity-100`}
+      aria-label={done ? "Copiado" : "Copiar mensagem"}
+      title={done ? "Copiado!" : "Copiar mensagem"}
+    >
+      <Icon name={done ? "check" : "copy"} className="h-3 w-3" />
+    </button>
+  );
+}
+
 /** "agora", "há 5 min", "14:32", "ontem", "12/11". */
 function when(iso: string | null): string {
   if (!iso) return "";
@@ -79,6 +102,16 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   const [attachments, setAttachments] = useState<Attached[]>([]);
   const [uploading, setUploading] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  // A caixa cresce com o texto (até 40% da altura da tela; 70% quando ampliada) e volta ao tamanho ao enviar.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [text, expanded]);
   const [models, setModels] = useState<ModelGroup[]>([]);
   const [current, setCurrent] = useState<CurrentModel | null>(null);
   const [showRecent, setShowRecent] = useState(false);
@@ -367,8 +400,11 @@ export function Chat({ onClose }: { onClose?: () => void }) {
                       {m.role === "comment" ? `💬 comentário de ${author} · o agente não lê` : author}
                     </p>
                   )}
-                  <div title={tip} className={`rounded-2xl px-3 py-2 text-sm ${bubble}`}>
-                    {m.role === "assistant" ? <Markdown source={m.content} /> : m.content}
+                  <div className="group/msg relative">
+                    <div title={tip} className={`rounded-2xl px-3 py-2 text-sm ${bubble}`}>
+                      {m.role === "assistant" ? <Markdown source={m.content} /> : m.content}
+                    </div>
+                    <CopyButton text={m.content} mine={mine} />
                   </div>
                 </div>
               </div>
@@ -439,16 +475,24 @@ export function Chat({ onClose }: { onClose?: () => void }) {
             <Icon name="plus" />
           </button>
           <textarea
+            ref={inputRef}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) send(e);
             }}
-            rows={Math.min(6, Math.max(1, text.split("\n").length))}
+            rows={1}
             maxLength={8000}
             placeholder="Mensagem para o Geomis…"
-            className="min-h-6 flex-1 resize-none bg-transparent py-1 text-base outline-none md:text-sm"
+            style={{ maxHeight: expanded ? "70vh" : "40vh" }}
+            className={`thin-scroll flex-1 resize-none bg-transparent py-1 text-base outline-none md:text-sm ${expanded ? "min-h-48" : "min-h-6"}`}
           />
+          <button type="button" onClick={() => setExpanded((v) => !v)}
+            className="rounded-lg p-1.5 text-muted hover:bg-raised hover:text-ink"
+            aria-label={expanded ? "Reduzir caixa de texto" : "Ampliar caixa de texto"} aria-pressed={expanded}
+            title={expanded ? "Reduzir caixa de texto" : "Ampliar caixa de texto"}>
+            <Icon name={expanded ? "shrink" : "expand"} />
+          </button>
           <button type="submit" disabled={(!text.trim() && attachments.length === 0) || sending || uploading > 0 || !conversation} className="rounded-lg bg-accent p-1.5 text-accent-ink disabled:opacity-40" aria-label="Enviar">
             <Icon name="send" />
           </button>
