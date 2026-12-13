@@ -28,6 +28,10 @@ const P: Record<string, string> = {
   edit: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4",
   refresh: "M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4",
   chevron: "M9 6l6 6-6 6",
+  copy: "M9 9h11v11H9zM5 15V4h11",
+  check: "M5 12l5 5 9-10",
+  expand: "M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7",
+  shrink: "M20 10h-6V4M4 14h6v6M14 10l7-7M3 21l7-7",
   history: "M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4M12 8v4l3 2",
 };
 
