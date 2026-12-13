@@ -63,11 +63,22 @@ class CorePathsTest {
 
     @Test
     void renomearParaForaDoCoreTambemConta() {
-        var v = core.violations(List.of(
+        var v = core.coreFiles(List.of(
                 new Change("web/views/tarefas.tsx", "modified"),
                 new Change("web/lib/sessao-velha.ts", "renamed", "web/lib/session.ts")));
-        assertEquals(1, v.size());
-        assertTrue(v.get(0).startsWith("web/lib/sessao-velha.ts"));
+        assertEquals(List.of("web/lib/session.ts -> web/lib/sessao-velha.ts"), v);
+    }
+
+    @Test
+    void coreNaoBloqueiaSoAvisa() {
+        var mudancas = List.of(
+                new Change(".github/workflows/ci.yml", "modified"),
+                new Change("backend/src/main/java/com/geomis/agent/ConversationService.java", "modified"),
+                new Change("web/views/tarefas.tsx", "modified"));
+        assertTrue(core.violations(mudancas).isEmpty());
+        assertEquals(List.of(".github/workflows/ci.yml", "backend/src/main/java/com/geomis/agent/ConversationService.java"),
+                core.coreFiles(mudancas));
+        assertTrue(core.coreFiles(List.of(new Change("web/views/tarefas.tsx", "modified"))).isEmpty());
     }
 
     @Test

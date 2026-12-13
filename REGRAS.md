@@ -610,12 +610,14 @@ Objetivo: o admin conversa no painel (módulo **Evoluções**) para mudar a apli
 testa numa homologação e aprova; o resto (branch, PR, testes, merge, deploy) acontece sem abrir o VS Code.
 
 ### 18.1 Regras
-1. **Só o admin, pelo painel** (`/api/evolucao`, sessão + BFF). Não existe skill do agente nem comando de WhatsApp para isso.
+1. **Só o admin, pelo painel** (`/api/evolucao`, sessão + BFF). Não existe skill do agente nem comando de WhatsApp para isso:
+   **fora do Evoluções, nenhum agente do Geomis altera código** (nem o core, nem o resto).
 2. **Nunca commit do agente na `main`.** Cada pedido vira uma branch `agente/<assunto>-<6 hex>` e um Pull Request.
 3. **Testes + homologação**: cada rodada roda o `ci.yml` no commit novo e sobe esse commit em `geomis-agent-hml.geomistechnologies.tech`.
 4. **Aprovar** (painel) faz o squash merge; o deploy segue o fluxo normal da `main`. **Rejeitar** fecha o PR.
    Nos dois casos a branch é apagada e a homologação desliga. Problema em produção: **Voltar versão** (18.5).
-5. **O agente não mexe no core** (18.3).
+5. **O admin pode pedir mudança em qualquer parte, inclusive no core** (18.3). O que toca o core aparece na conversa
+   e a aprovação pede uma confirmação a mais. Só migração existente continua bloqueada.
 6. **Um pedido aberto por vez**, como uma esteira: a homologação é uma só.
 7. **Cada pedido é uma conversa.** Ajustes ("ficou bom, mas muda isso") vão no mesmo pedido, em novas rodadas na
    mesma branch. Aprovado ou rejeitado, o pedido fica **só para leitura**, como registro da evolução.
@@ -628,30 +630,38 @@ testa numa homologação e aprova; o resto (branch, PR, testes, merge, deploy) a
   (até 45 mil caracteres; corta as falas mais antigas, nunca a última). O repositório é privado: os logs também.
 - `escrever`: o Claude Code (`CLAUDE_CODE_OAUTH_TOKEN`, segredo do repositório) muda o código numa máquina descartável,
   **sem permissão de escrita** (checkout sem credencial) e sem nenhum segredo da VPS. Sai um patch e a resposta.
-- `aplicar`: outra máquina, limpa, aplica o patch, confere o core com a lista **lida da `main` pela API** e só então faz
-  o commit e o push na branch `agente/*`. Tocou o core: nada é salvo e o painel mostra o motivo.
+- `aplicar`: outra máquina, limpa, aplica o patch e faz o commit e o push **só na branch `agente/*`**. Alterou, apagou
+  ou renomeou migração existente: nada é salvo e o painel mostra o motivo.
 - `testes` (`ci.yml` reaproveitado) e `hml` (`hml.yml`) no commit novo.
 - O painel consulta a execução a cada 10 s enquanto o agente trabalha; ao terminar, o backend lê os artefatos
   `resposta` (vai para a conversa), `bloqueio` e `aplicado`, abre o PR (com o token do backend) e muda o status:
   `TRABALHANDO` → `PRONTO` (testado e na homologação) · `RESPONDIDO` (sem mudança de código) · `FALHOU`.
-- **Aprovar** só aceita se: status `PRONTO`, a cabeça do PR é exatamente o commit testado, e nenhum arquivo do PR é do core.
+  Em `PRONTO`, se o PR toca o core, a mensagem da rodada lista esses arquivos.
+- **Aprovar** só aceita se: status `PRONTO`, a cabeça do PR é exatamente o commit testado e nenhuma migração existente
+  mudou. Se o PR toca o core, o backend responde 428 com a lista; o painel mostra e o admin confirma (`confirmarCore`).
+  A mensagem "Aprovado" registra os arquivos do core confirmados.
 
-### 18.3 Core (o agente não altera)
+### 18.3 Core (muda só pelo Evoluções, com confirmação do admin)
+Arquivos sensíveis. **Fora do Evoluções nenhum agente os altera** (18.1). Pelo Evoluções, o admin pode pedir mudança
+neles: o agente muda só o necessário, lista cada arquivo do core na resposta e explica o risco se a segurança enfraquecer.
 Lista completa e única em `backend/src/main/resources/evolucao/core-paths.txt` (classe `evolucao.CorePaths`). Resumo:
 - `.github/**`, `deploy/**`, `scripts/**`, `docker-compose.yml`, todo `Dockerfile`
 - Dependências: `pom.xml`, `package.json`, `package-lock.json` (só o admin adiciona biblioteca)
-- Migrações existentes: alterar, apagar ou renomear é core; criar uma migração **nova** pode
+- Migrações existentes: alterar, apagar ou renomear é **sempre bloqueado** (quebraria o Flyway da produção);
+  criar uma migração **nova** pode
 - Segurança e acesso: `application.yml`, pacotes `config`, `auth` e `tools` do backend, `SendPolicy`, `AgentClient`,
   regras e tokens dos Sites, `agent/src/` (server, tools, prompt, providers, bridge), `web/app/api/**` (BFF, login,
   SSO), `web/app/login/**`, `web/proxy.ts`, `web/next.config.ts`, `web/lib/` (backend, session, config, hosts)
 - O próprio módulo de evolução (pacote `evolucao`, `web/views/evolucoes.tsx`, a página e os workflows)
-- `REGRAS.md`: o agente propõe a mudança de regra na resposta; quem altera é o admin
+- `REGRAS.md`: se a regra muda, o agente atualiza o arquivo na mesma mudança
 
-Como isso é garantido (repositório privado no plano gratuito: **não há proteção de branch** no GitHub):
-- **No `aplicar`**: patch que toca o core não vira commit (lista da `main`, nunca a do patch).
-- **Na aprovação**: o backend de produção lista os arquivos do PR pela API e recusa o merge. A lista é a da versão em
-  produção; um PR que tentasse mudá-la seria recusado por ela.
-- **CI**: o job `core-protegido` falha em PR de branch `agente/*` que toque o core.
+O que continua garantido (repositório privado no plano gratuito: **não há proteção de branch** no GitHub):
+- **Nada chega à `main` sem o admin**: o agente só salva na branch `agente/*`; o merge é o botão Aprovar do painel.
+- **Antes da aprovação, nada do PR sai da caixa**: o job da IA não tem token de escrita nem segredo da VPS; os workflows
+  que rodam são sempre os da `main`; a homologação só troca a imagem (os manifests do `geomis-hml` ficam na VPS).
+- **Na aprovação**: o backend de produção lista os arquivos do PR pela API, recusa migração existente e pede
+  confirmação para o core (lista da versão em produção).
+- **CI**: o job `migracoes-protegidas` falha em PR de branch `agente/*` que altere migração existente.
 - O job que roda a IA não tem token de escrita; o merge usa o token do backend (`EVOLUCAO_GITHUB_TOKEN`), que a IA nunca vê.
 - Ainda assim, quem tem o token do backend ou acesso de escrita ao repositório consegue dar push na `main`.
 - **Claude Code local (VS Code)**: não dá push na `main` nem faz merge de PR. O hook
@@ -664,7 +674,7 @@ Como isso é garantido (repositório privado no plano gratuito: **não há prote
 ### 18.4 Homologação (`deploy/k8s/overlays/hml`, `hml.yml`, `scripts/vps/deploy-geomis-hml.sh`)
 - Namespace `geomis-hml`, **desligado por padrão** (réplicas 0), ResourceQuota de 2,5 GiB de memória.
 - Imagens próprias `geomis-hml-<app>:hml-<7>` (nunca as de produção). O código do PR só roda dentro do `docker build`
-  (Dockerfile é core) e, depois, dentro da homologação. O cache de build da produção é só lido.
+  e, depois, dentro da homologação. O cache de build da produção é só lido.
 - **Nunca toca dados de produção**:
   - Postgres próprio em disco temporário: cada subida começa com o **banco vazio**; nada de PR rejeitado sobra.
   - Sem Evolution (WhatsApp), sem backup, sem Ingress.

@@ -1,13 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { Markdown } from "@/lib/markdown";
 import { useShareContext } from "@/lib/workspace";
 import { Badge, Button, Empty, Field, Modal, Notice, ViewHeader, inputCls, useAction } from "@/components/ui";
 import { Icon } from "@/components/icons";
 
-/** Evolução do código pelo painel (REGRAS.md 18). Esta tela é core: o agente de código não a altera. */
+/** Evolução do código pelo painel (REGRAS.md 18). Esta tela é core: o agente só a altera a pedido do admin. */
 
 type Status = "TRABALHANDO" | "PRONTO" | "RESPONDIDO" | "FALHOU" | "APROVADO" | "REJEITADO";
 type Pedido = {
@@ -120,6 +120,24 @@ export function EvolucoesView() {
     if (d) { setAtual(d); await carregar(); }
   }
 
+  /** PR que toca o core: o backend responde 428 com a lista; o admin confirma e aprova de novo (REGRAS.md 18.3). */
+  async function aprovar() {
+    if (!atual || !confirm("Aprovar? O PR vai para a main e o deploy em produção começa.")) return;
+    const url = `evolucao/${atual.pedido.id}/aprovar`;
+    let cancelado = false;
+    const d = await run(async () => {
+      try {
+        return await api<Detalhe>(url, { method: "POST" });
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.status !== 428) throw e;
+        if (!confirm(`${e.message}\n\nAprovar mesmo assim?`)) { cancelado = true; return undefined; }
+        return await api<Detalhe>(url, { method: "POST", body: JSON.stringify({ confirmarCore: true }) });
+      }
+    });
+    if (cancelado) { setMsg({ kind: "ok", text: "Aprovação cancelada. Nada mudou." }); return; }
+    if (d) { setAtual(d); setMsg({ kind: "ok", text: "Aprovado. Deploy em andamento." }); await carregar(); }
+  }
+
   async function enviar() {
     if (!atual || !texto.trim()) return;
     const d = await run(() => api<Detalhe>(`evolucao/${atual.pedido.id}/mensagens`, { method: "POST", body: JSON.stringify({ texto }) }));
@@ -201,7 +219,7 @@ export function EvolucoesView() {
                   )}
                   {p.status === "PRONTO" && (
                     <Button size="sm" disabled={busy}
-                      onClick={() => acao("aprovar", "Aprovar? O PR vai para a main e o deploy em produção começa.", "Aprovado. Deploy em andamento.")}>
+                      onClick={aprovar}>
                       Aprovar
                     </Button>
                   )}
@@ -293,8 +311,9 @@ function NovoPedido({ inicial, onClose, onCriado }: { inicial: Rascunho; onClose
             placeholder="Ex.: Quero uma coluna Revisão entre Fazendo e Feito, com a mesma cor de Bloqueado…" />
         </Field>
         <p className="text-xs text-muted">
-          O agente não mexe no core (login, permissões, pipeline, dependências). O teste é na homologação, com banco vazio;
-          nada vai para a produção sem a sua aprovação.
+          O agente pode mexer em qualquer parte, inclusive no core (login, permissões, pipeline, dependências): se mexer,
+          a aprovação lista esses arquivos e pede sua confirmação. O teste é na homologação, com banco vazio; nada vai para
+          a produção sem a sua aprovação.
         </p>
         <Notice msg={msg} onClose={() => setMsg(null)} />
         <div className="flex justify-end gap-2">

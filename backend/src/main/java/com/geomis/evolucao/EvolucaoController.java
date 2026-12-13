@@ -43,9 +43,12 @@ public class EvolucaoController {
         return service.mensagem(id, req.texto());
     }
 
+    /** confirmarCore: o admin viu a lista de arquivos do core no PR e confirmou (REGRAS.md 18.3). */
+    public record Aprovacao(Boolean confirmarCore) {}
+
     @PostMapping("/{id}/aprovar")
-    public EvolucaoService.Detalhe aprovar(@PathVariable UUID id) {
-        return service.aprovar(id);
+    public EvolucaoService.Detalhe aprovar(@PathVariable UUID id, @RequestBody(required = false) Aprovacao req) {
+        return service.aprovar(id, req != null && Boolean.TRUE.equals(req.confirmarCore()));
     }
 
     @PostMapping("/{id}/rejeitar")

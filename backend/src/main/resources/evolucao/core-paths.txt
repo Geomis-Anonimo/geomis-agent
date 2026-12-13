@@ -1,9 +1,9 @@
-# Core: o que o agente de evolução de código NÃO altera (REGRAS.md, seção 18.3).
+# Core: arquivos sensíveis (REGRAS.md, seção 18.3). Só mudam pelo Evoluções, a pedido do admin:
+# o backend lista no PR os arquivos daqui e o admin confirma antes de aprovar. Fora do Evoluções nenhum agente altera código.
 # Uma regra por linha. "**" = qualquer coisa (inclusive "/"); "*" = qualquer coisa dentro de um nome.
-# Fonte única: o backend checa o PR na hora de aprovar e o job "core-protegido" do CI lê ESTE arquivo da main.
 #
-# Migrações: alterar, apagar ou renomear uma já existente é sempre core; criar uma nova é permitido
-# (regra fixa no código, não nesta lista).
+# Migrações: alterar, apagar ou renomear uma já existente é sempre bloqueado (quebraria o Flyway); criar uma nova
+# é permitido (regra fixa no código e nos workflows, não nesta lista).
 
 # Pipeline, infraestrutura e scripts
 .github/**

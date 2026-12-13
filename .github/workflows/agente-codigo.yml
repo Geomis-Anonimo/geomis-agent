@@ -3,8 +3,9 @@
 #  preparar  → valida os campos e escolhe a base (a branch agente/* se já existe, senão a main)
 #  escrever  → o Claude Code muda o código numa máquina descartável, SEM permissão de escrita no repositório
 #              (só lê; não recebe segredo da VPS). Sai um patch + a resposta para o painel.
-#  aplicar   → outra máquina, limpa: aplica o patch, recusa se tocar o core (lista lida da main pela API),
-#              faz o commit e o push só na branch agente/*.
+#  aplicar   → outra máquina, limpa: aplica o patch, recusa só se alterar migração existente,
+#              faz o commit e o push só na branch agente/*. O core pode mudar (pedido do admin): o backend lista
+#              esses arquivos na conversa e pede confirmação ao aprovar (REGRAS.md 18.3).
 #  testes    → o ci.yml no commit novo.
 #  hml       → sobe esse commit na homologação.
 # O backend lê os artefatos "resposta", "bloqueio" e "aplicado" para mostrar no painel e abre o PR.
@@ -91,11 +92,14 @@ jobs:
 
           Regras (obrigatórias):
           1. Antes de mudar, leia o REGRAS.md (as seções ligadas ao pedido) e o código envolvido. Siga os padrões que já existem.
-          2. NÃO altere o core. A lista está em backend/src/main/resources/evolucao/core-paths.txt (pipeline, deploy,
-             dependências, login, BFF, permissões, núcleo do agente, REGRAS.md...). Migração existente não muda:
-             crie uma nova (V<próximo número>__descricao.sql). Mudança no core é recusada e NADA é salvo.
-             Se o pedido exigir mexer no core, não mexa: explique na resposta o que o admin precisa fazer.
-          3. Não adicione bibliotecas (package.json e pom.xml são core).
+          2. O admin pode pedir mudança em qualquer parte, inclusive no core (lista em
+             backend/src/main/resources/evolucao/core-paths.txt: pipeline, deploy, dependências, login, BFF, permissões,
+             isolamento por dono, núcleo do agente, REGRAS.md...). Se o pedido precisar, altere o core: mude só o
+             necessário e, na resposta, liste cada arquivo do core alterado e por quê. O admin confirma isso ao aprovar.
+             Não enfraqueça a segurança (login, isolamento por dono, segredos, permissões) sem que o pedido peça isso
+             com clareza; se pedir, explique o risco na resposta.
+             Migração existente não muda: crie uma nova (V<próximo número>__descricao.sql). Isso é recusado e NADA é salvo.
+          3. Biblioteca nova só se o pedido precisar; diga na resposta qual e por quê.
           4. Não faça commit nem push. Só deixe os arquivos alterados; o workflow salva.
           5. Antes de terminar, deixe passando o que você tocou:
              backend: cd backend && mvn -B -q test
@@ -103,7 +107,7 @@ jobs:
              agent:   cd agent && npx tsc --noEmit
           6. Se o pedido estiver ambíguo ou arriscado, não mude nada: responda com as perguntas.
           7. Nunca escreva segredos, e-mails ou telefones no código, nos testes ou na resposta.
-          8. Se uma regra do REGRAS.md precisar mudar, descreva a mudança na resposta (você não pode editar o arquivo).
+          8. Se uma regra do REGRAS.md mudar, atualize o REGRAS.md na mesma mudança e diga isso na resposta.
           9. Painel sem HTML cru (nada de dangerouslySetInnerHTML); textos da tela em português.
 
           Sua resposta final vai para o painel: em português, curta, com
@@ -157,7 +161,7 @@ jobs:
         with: { ref: "${{ needs.preparar.outputs.base }}", fetch-depth: 0 }
       - uses: actions/download-artifact@v4
         with: { name: patch, path: "${{ runner.temp }}/evo" }
-      - name: Aplicar, checar o core e salvar na branch
+      - name: Aplicar, checar as migrações e salvar na branch
         id: a
         env:
           GH_TOKEN: ${{ github.token }}
@@ -169,42 +173,24 @@ jobs:
           P="$RUNNER_TEMP/evo/mudancas.patch"
           if [ ! -s "$P" ]; then echo "Sem mudança de código nesta rodada."; exit 0; fi
           git apply --index "$P"
-          # Lista do core: sempre a da main, pela API (nunca a do patch)
-          gh api -H "Accept: application/vnd.github.raw" \
-            "repos/$GITHUB_REPOSITORY/contents/backend/src/main/resources/evolucao/core-paths.txt?ref=main" > "$RUNNER_TEMP/core.txt"
+          # O core pode mudar (pedido do admin, confirmado na aprovação). Migração existente não: quebraria o Flyway.
           git diff --cached --name-status -M HEAD > "$RUNNER_TEMP/changes.txt"
-          node - "$RUNNER_TEMP/core.txt" "$RUNNER_TEMP/changes.txt" "$RUNNER_TEMP/evo/bloqueio.txt" <<'JS'
+          node - "$RUNNER_TEMP/changes.txt" "$RUNNER_TEMP/evo/bloqueio.txt" <<'JS'
           const fs = require("fs");
-          const [coreFile, changesFile, outFile] = process.argv.slice(2);
+          const [changesFile, outFile] = process.argv.slice(2);
           const MIG = "backend/src/main/resources/db/migration/";
-          const esc = (c) => c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-          const glob = (r) => {
-            let re = "";
-            for (let i = 0; i < r.length; i++) {
-              const c = r[i];
-              if (c === "*" && r[i + 1] === "*") { i++; if (r[i + 1] === "/") { i++; re += "(?:.*/)?"; } else re += ".*"; }
-              else if (c === "*") re += "[^/]*";
-              else if (c === "?") re += "[^/]";
-              else re += esc(c);
-            }
-            return new RegExp("^" + re + "$", "i");
-          };
-          const rules = fs.readFileSync(coreFile, "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map(glob);
-          if (!rules.length) { console.log("::error::lista do core vazia"); process.exit(1); }
-          const isCore = (p) => rules.some((r) => r.test(p));
           const bad = [];
           for (const line of fs.readFileSync(changesFile, "utf8").split("\n").filter(Boolean)) {
             const [st, a, b] = line.split("\t");
             const paths = b ? [a, b] : [a];
-            if (paths.some(isCore)) bad.push(`${paths.join(" -> ")}: arquivo do core`);
-            else if (!st.startsWith("A") && paths.some((p) => p.startsWith(MIG))) bad.push(`${paths.join(" -> ")}: migração existente (crie uma nova)`);
+            if (!st.startsWith("A") && paths.some((p) => p.startsWith(MIG))) bad.push(`${paths.join(" -> ")}: migração existente (crie uma nova)`);
           }
           if (bad.length) {
             fs.writeFileSync(outFile, bad.map((b) => "- " + b).join("\n") + "\n");
             for (const b of bad) console.log(`::error::${b}`);
             process.exit(1);
           }
-          console.log("Nenhum arquivo do core alterado.");
+          console.log("Nenhuma migração existente alterada.");
           JS
           git -c user.name="geomis-agente" -c user.email="geomis-agente@users.noreply.github.com" \
             commit -q -m "agente: ${TITULO:0:100} (rodada $RODADA)"
