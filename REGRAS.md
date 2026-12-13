@@ -518,6 +518,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 ### 13.2.2 Caixa de texto e cópia no chat
 - A caixa de mensagem cresce com o texto (até 40% da altura da tela) e tem botão para ampliar (até 70%, mínimo maior).
 - Cada mensagem tem botão "Copiar mensagem" (texto puro; aparece ao passar o mouse, sempre visível no toque).
+- Cada bloco de código (```) nas respostas e nos documentos tem seu próprio botão "Copiar código" no canto (copia só o código do bloco).
 
 ### 13.3 Segurança do painel
 - Markdown é renderizado como elementos React, **sem HTML cru**: um documento não executa script no painel.

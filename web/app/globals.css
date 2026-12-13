@@ -129,11 +129,17 @@ body {
 .hl-var { color: var(--hl-var); }
 .hl-punct { color: var(--hl-punct); }
 .md pre.code-block { position: relative; font-family: var(--font-mono); font-size: 13px; line-height: 1.55; }
-.md pre.code-block:has(.code-lang) { padding-top: 22px; }
+.md pre.code-block { padding-top: 24px; }
 .code-lang {
-  position: absolute; top: 4px; right: 8px; font-family: var(--font-sans); font-size: 10px;
+  position: absolute; top: 4px; right: 34px; font-family: var(--font-sans); font-size: 10px;
   text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-faint); user-select: none;
 }
+
+.code-copy {
+  position: absolute; top: 3px; right: 6px; padding: 3px; border-radius: 6px; line-height: 0;
+  color: var(--color-muted); background: transparent; border: 0; cursor: pointer;
+}
+.code-copy:hover, .code-copy:focus-visible { color: var(--color-ink); background: var(--color-panel); }
 
 /* "PDF" do documento (DocReader): imprime só a janela de leitura, por várias páginas,
    em fundo branco e texto escuro em qualquer tema */

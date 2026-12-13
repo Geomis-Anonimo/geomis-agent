@@ -1,5 +1,8 @@
 "use client";
 
+import { useState } from "react";
+import { Icon } from "@/components/icons";
+
 /**
  * Realce de código sem biblioteca e sem HTML cru: o texto vira <span> do React (como o markdown),
  * então nada do arquivo roda no painel. Cobre as linguagens dos documentos pela extensão do arquivo
@@ -232,9 +235,26 @@ export function Highlight({ code, lang }: { code: string; lang: string | null })
 /** Bloco de código com realce e o nome da linguagem no canto (arquivo aberto ou bloco ``` do markdown). */
 export function CodeBlock({ code, lang, label }: { code: string; lang: string | null; label?: string | null }) {
   const shown = label ?? lang;
+  const [done, setDone] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code);
+      setDone(true);
+      setTimeout(() => setDone(false), 1500);
+    } catch {}
+  }
   return (
     <pre className="code-block">
       {shown && <span className="code-lang">{shown}</span>}
+      <button
+        type="button"
+        onClick={copy}
+        className="code-copy"
+        aria-label={done ? "Copiado" : "Copiar código"}
+        title={done ? "Copiado!" : "Copiar código"}
+      >
+        <Icon name={done ? "check" : "copy"} className="h-3 w-3" />
+      </button>
       <code><Highlight code={code} lang={lang} /></code>
     </pre>
   );
