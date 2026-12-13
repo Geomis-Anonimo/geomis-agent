@@ -537,6 +537,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   anteriores não reenviam a imagem. Claude: bloco `image` (base64); OpenAI: `input_image`; Gemini/compat: `image_url` (data URL).
 - **Modelo que não lê imagem** (`ModelCatalog.supportsImages`; DeepSeek, `compat` e "padrão do servidor" sem id): a imagem
   **não é enviada**, só o texto, sem erro. A tela avisa antes de enviar. Tabela conservadora: o que não conhecemos não recebe imagem.
+- Clicar na miniatura da imagem anexada abre ela ampliada (tela cheia); fecha com Esc, clique fora ou ✕.
 - O gateway de segredos (seção 21) age no texto; o conteúdo da imagem não é verificado.
 
 ### 13.3 Segurança do painel

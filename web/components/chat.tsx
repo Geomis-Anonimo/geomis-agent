@@ -135,6 +135,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   const [uploading, setUploading] = useState(0);
   const [pics, setPics] = useState<Pic[]>([]);
   const [uploadingPics, setUploadingPics] = useState(0);
+  const [zoomPic, setZoomPic] = useState<Pic | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const picRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -239,6 +240,13 @@ export function Chat({ onClose }: { onClose?: () => void }) {
     if (fileRef.current) fileRef.current.value = "";
   }
 
+  useEffect(() => {
+    if (!zoomPic) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setZoomPic(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoomPic]);
+
   /** Imagens (colar, arrastar ou botão): reduz fotos grandes e sobe; o backend confere o formato pelos bytes. */
   async function attachPics(files: File[]) {
     let count = pics.length + uploadingPics;
@@ -268,6 +276,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   }
 
   function dropPic(p: Pic) {
+    setZoomPic((z) => (z?.id === p.id ? null : z));
     URL.revokeObjectURL(p.url);
     setPics((cur) => cur.filter((x) => x.id !== p.id));
   }
@@ -540,12 +549,23 @@ export function Chat({ onClose }: { onClose?: () => void }) {
             {uploading > 0 && <span className="rounded-lg border border-dashed border-line px-2 py-0.5 text-[11px] text-faint">Lendo arquivo…</span>}
           </div>
         )}
+        {zoomPic && (
+          <div role="dialog" aria-modal="true" aria-label={`Imagem ${zoomPic.name}`} onClick={() => setZoomPic(null)}
+            className="fixed inset-0 z-50 flex cursor-zoom-out items-center justify-center bg-black/80 p-4">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={zoomPic.url} alt={zoomPic.name} className="max-h-full max-w-full rounded-lg object-contain" />
+            <button type="button" autoFocus onClick={() => setZoomPic(null)} aria-label="Fechar imagem"
+              className="absolute right-4 top-4 rounded-full bg-panel px-3 py-1 text-sm text-ink">✕</button>
+          </div>
+        )}
         {(pics.length > 0 || uploadingPics > 0) && (
           <div className="mb-2 flex flex-wrap items-center gap-1.5" aria-label="Imagens">
             {pics.map((p) => (
               <span key={p.id} className="relative">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={p.url} alt={p.name} title={p.name} className="h-14 w-14 rounded-lg border border-line object-cover" />
+                <button type="button" onClick={() => setZoomPic(p)} aria-label={`Ampliar ${p.name}`} title="Clique para ampliar" className="block cursor-zoom-in">
+                  <img src={p.url} alt={p.name} className="h-14 w-14 rounded-lg border border-line object-cover" />
+                </button>
                 <button type="button" onClick={() => dropPic(p)}
                   className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-line bg-panel text-[10px] leading-none text-muted hover:text-ink"
                   aria-label={`Tirar ${p.name}`}>×</button>
