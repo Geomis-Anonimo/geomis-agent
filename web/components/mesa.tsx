@@ -16,6 +16,7 @@ type Column = { id: string; size: number; panes: Pane[] };
 type Layout = { columns: Column[]; chat: boolean; chatWidth: number };
 
 const KEY = "geomis_mesa_v1";
+const MOBILE_KEY = "geomis_mesa_mobile_v1";
 const MAX_COLS = 3;
 const MAX_ROWS = 3;
 const uid = () => Math.random().toString(36).slice(2, 9);
@@ -38,13 +39,19 @@ export function Mesa() {
   const [layout, setLayout] = useState<Layout>(DEFAULT);
   const [loaded, setLoaded] = useState(false);
   const [mobileTab, setMobileTab] = useState<string>("chat");
+  const [mobileMods, setMobileMods] = useState<ModuleId[] | null>(null); // null = segue os módulos do layout
+  const [picker, setPicker] = useState(false);
+  const me = useMe();
 
   useEffect(() => {
     const l = loadLocal<Layout>(KEY, DEFAULT);
     setLayout(valid(l) ? l : DEFAULT);
+    const m = loadLocal<ModuleId[] | null>(MOBILE_KEY, null);
+    if (Array.isArray(m)) setMobileMods(m.filter((id) => id in MODULES));
     setLoaded(true);
   }, []);
   useEffect(() => { if (loaded) saveLocal(KEY, layout); }, [layout, loaded]);
+  useEffect(() => { if (loaded && mobileMods) saveLocal(MOBILE_KEY, mobileMods); }, [mobileMods, loaded]);
 
   const update = useCallback((fn: (l: Layout) => Layout) => setLayout((l) => fn(structuredClone(l))), []);
 
@@ -82,28 +89,75 @@ export function Mesa() {
   const mobile = useIsMobile();
   if (mobile === null) return null;
 
-  if (mobile) return (
-      /* Celular: abas (um painel por vez) */
+  if (mobile) {
+    /* Celular: o usuário escolhe quais módulos ficam nas abas (independente do layout do desktop) */
+    const allowed = visibleModules(me?.admin ?? false);
+    const fromLayout = [...new Set(panes.map((x) => x.pane.view))];
+    const mods = (mobileMods ?? fromLayout).filter((id) => id in MODULES);
+    const active = mobileTab === "chat" || mods.some((id) => `m-${id}` === mobileTab) ? mobileTab : "chat";
+    const toggle = (id: ModuleId) => setMobileMods((cur) => {
+      const base = cur ?? fromLayout;
+      return base.includes(id) ? base.filter((x) => x !== id) : [...base, id];
+    });
+    const move = (id: ModuleId, dir: -1 | 1) => setMobileMods((cur) => {
+      const base = [...(cur ?? fromLayout)];
+      const i = base.indexOf(id);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= base.length) return base;
+      [base[i], base[j]] = [base[j], base[i]];
+      return base;
+    });
+    return (
       <div className="flex h-full flex-col">
-        <div className="thin-scroll flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-panel px-2 py-1.5">
-          <TabBtn active={mobileTab === "chat"} onClick={() => setMobileTab("chat")} icon="chat" label="Chat" />
-          {panes.map(({ pane }) => (
-            <TabBtn key={pane.id} active={mobileTab === pane.id} onClick={() => setMobileTab(pane.id)} icon={MODULES[pane.view].icon} label={MODULES[pane.view].label} />
-          ))}
+        <div className="flex shrink-0 items-center border-b border-line bg-panel">
+          <div className="thin-scroll flex min-w-0 flex-1 gap-1 overflow-x-auto px-2 py-1.5">
+            <TabBtn active={active === "chat"} onClick={() => setMobileTab("chat")} icon="chat" label="Chat" />
+            {mods.map((id) => (
+              <TabBtn key={id} active={active === `m-${id}`} onClick={() => setMobileTab(`m-${id}`)} icon={MODULES[id].icon} label={MODULES[id].label} />
+            ))}
+          </div>
+          <button onClick={() => setPicker((v) => !v)} aria-label="Escolher módulos das abas" title="Escolher módulos das abas"
+            className={`mr-2 shrink-0 rounded-lg px-2.5 py-1.5 text-xs ${picker ? "bg-accent-soft font-medium text-accent" : "text-muted"}`}>
+            Módulos
+          </button>
         </div>
+        {picker && (
+          <div className="thin-scroll max-h-[60%] shrink-0 overflow-y-auto border-b border-line bg-panel p-2">
+            <p className="px-1 pb-1 text-xs text-muted">Escolha os módulos que aparecem nas abas. Os abertos viram contexto do chat.</p>
+            {allowed.map((id) => {
+              const on = mods.includes(id);
+              return (
+                <div key={id} className="flex items-center gap-2 rounded px-1 py-1.5 text-sm">
+                  <label className="flex min-w-0 flex-1 items-center gap-2">
+                    <input type="checkbox" checked={on} onChange={() => toggle(id)} />
+                    <Icon name={MODULES[id].icon} className="h-4 w-4 text-accent" /> {MODULES[id].label}
+                  </label>
+                  {on && (
+                    <span className="flex shrink-0">
+                      <button onClick={() => move(id, -1)} className="rounded px-2 py-0.5 text-muted" aria-label={`Mover ${MODULES[id].label} para a esquerda`}>←</button>
+                      <button onClick={() => move(id, 1)} className="rounded px-2 py-0.5 text-muted" aria-label={`Mover ${MODULES[id].label} para a direita`}>→</button>
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+            <button onClick={() => setPicker(false)} className="mt-1 w-full rounded-lg bg-accent px-3 py-2 text-sm font-medium text-accent-ink">Pronto</button>
+          </div>
+        )}
         <div className="relative min-h-0 flex-1">
-          <div className={mobileTab === "chat" ? "h-full" : "hidden"}><Chat /></div>
-          {panes.map(({ pane }) => {
-            const View = MODULES[pane.view].View;
+          <div className={active === "chat" ? "h-full" : "hidden"}><Chat /></div>
+          {mods.map((id) => {
+            const View = MODULES[id].View;
             return (
-              <div key={pane.id} className={mobileTab === pane.id ? "thin-scroll h-full overflow-y-auto p-3" : "hidden"}>
-                <PaneIdProvider id={pane.id}><View /></PaneIdProvider>
+              <div key={id} className={active === `m-${id}` ? "thin-scroll h-full overflow-y-auto p-3" : "hidden"}>
+                <PaneIdProvider id={`m-${id}`}><View /></PaneIdProvider>
               </div>
             );
           })}
         </div>
       </div>
-  );
+    );
+  }
 
   return (
       /* Desktop: colunas redimensionáveis + chat */
