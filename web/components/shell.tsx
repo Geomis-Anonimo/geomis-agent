@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { WorkspaceProvider } from "@/lib/workspace";
 import { applyTheme, getTheme, type Theme } from "@/lib/theme";
 import { Icon } from "./icons";
+import { Logo } from "./logo";
 import { useMe } from "@/lib/me";
 import { TrocaObrigatoria } from "@/components/trocar-senha";
 import { MODULES, visibleModules } from "./modules";
@@ -53,8 +54,7 @@ export function Shell({ children, sitesDomain, sitesScheme }: { children: React.
         {/* Barra lateral (desktop) */}
         <aside className="hidden w-56 shrink-0 flex-col border-r border-line bg-panel md:flex">
           <div className="flex items-center gap-2 px-4 py-4">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/icons/maskable-512.png" alt="" className="h-8 w-8 rounded-lg" />
+            <Logo className="h-8 w-8 object-contain" />
             <span className="font-display text-base font-semibold">Geomis</span>
           </div>
           <nav className="thin-scroll flex-1 space-y-0.5 overflow-y-auto px-2" aria-label="Módulos">
