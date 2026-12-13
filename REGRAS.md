@@ -443,7 +443,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 | `geomis__remover_monitoramento` | Perguntar antes (destrutiva) |
 | `geomis__enviar_mensagem_whatsapp` | Perguntar antes (só nas conversas liberadas na tela WhatsApp; envia na hora ou agendado; seção 4.1) |
 | `geomis__listar_conversas_liberadas`, `geomis__listar_mensagens_agendadas`, `geomis__cancelar_mensagem_agendada` | Liberada |
-| Lembretes: `listar_lembretes`, `criar_lembrete`, `atualizar_lembrete` | Liberada |
+| Lembretes: `listar_lembretes`, `criar_lembrete`, `atualizar_lembrete`, `listar_canais_notificacoes` (só leitura: canais ligados em Notificações, sem URLs) | Liberada |
 | Tarefas: `listar_squads_projetos`, `criar_squad`, `criar_projeto`, `listar_tarefas`, `criar_tarefa`, `mover_tarefa` | Liberada |
 | Documentos: `listar_docs`, `ler_doc`, `buscar_docs`, `salvar_doc` | Liberada |
 | Anexos do chat: `ler_anexo` | Liberada |

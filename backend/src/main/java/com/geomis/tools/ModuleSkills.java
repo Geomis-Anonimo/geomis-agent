@@ -144,6 +144,36 @@ public class ModuleSkills {
     }
 
     @Bean
+    InternalSkill listarCanaisNotificacoesSkill(com.geomis.notify.NotificationService notify,
+                                                com.geomis.settings.SettingsService settings) {
+        return skill("listar_canais_notificacoes", "Mostra por quais canais (Discord, WhatsApp, Push) cada tipo de aviso "
+                        + "(lembretes, alertas, aprovações) sai hoje, conforme a tela Notificações, e se o canal está configurado. "
+                        + "Use antes de criar lembretes. Não mostra URLs nem segredos.",
+                obj(props()), ToolPolicy.ALLOW, false, (a, c) -> {
+                    Map<String, Boolean> pronto = new LinkedHashMap<>();
+                    pronto.put("DISCORD", notify.discordHint().isPresent());
+                    pronto.put("WHATSAPP", settings.agentGroupJid().isPresent());
+                    pronto.put("PUSH", !notify.devices().isEmpty());
+                    Map<String, String> nomeEvento = Map.of("LEMBRETE", "Lembretes", "ALERTA", "Alertas de monitoramento",
+                            "APROVACAO", "Aprovações");
+                    StringBuilder sb = new StringBuilder("Canais configurados: ");
+                    pronto.forEach((k, v) -> sb.append(k).append(v ? " (sim) " : " (não configurado) "));
+                    sb.append('\n');
+                    for (com.geomis.notify.NotificationService.Event e : com.geomis.notify.NotificationService.Event.values()) {
+                        List<String> on = new ArrayList<>();
+                        for (var r : notify.rules()) {
+                            if (r.getEvent().equals(e.name()) && r.isEnabled()) {
+                                on.add(r.getChannel() + (pronto.get(r.getChannel()) ? "" : " (sem configuração, não envia)"));
+                            }
+                        }
+                        sb.append(nomeEvento.get(e.name())).append(": ").append(on.isEmpty() ? "nenhum canal" : String.join(", ", on)).append('\n');
+                    }
+                    sb.append("Obs.: hoje o canal vale para todos os lembretes; escolher canal por lembrete ainda não existe.");
+                    return sb.toString();
+                });
+    }
+
+    @Bean
     InternalSkill criarLembreteSkill(LembreteService svc) {
         return skill("criar_lembrete", "Cria um lembrete. Escreva a mensagem em linguagem natural com o contexto do assunto. "
                         + "Horários são de São Paulo. O aviso sai pelos canais escolhidos em Notificações.",
