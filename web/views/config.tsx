@@ -57,7 +57,7 @@ export function ConfigView() {
       <ChavesIA onChange={() => load().catch(() => {})} />
 
       <Card title="Modelo do agente">
-        <div className="grid gap-3 @xl:grid-cols-[1fr_auto] sm:items-end">
+        <div className="grid grid-cols-1 gap-3 @xl:grid-cols-[1fr_auto] @xl:items-end">
           <Field label="Modelo do chat do painel" hint="No WhatsApp, use /definir-modelo. O histórico continua ao trocar de modelo.">
             <select value={current?.alias ?? ""} className={inputCls} disabled={busy}
               onChange={(e) => run(async () => setCurrent(await api<CurrentModel>("agent/model", { method: "PUT", body: JSON.stringify({ model: e.target.value }) })), "Modelo trocado.")}>
@@ -98,7 +98,7 @@ export function ConfigView() {
           </table>
         </div>
 
-        <div className="mt-5 grid gap-4 border-t border-line pt-4 @3xl:grid-cols-3">
+        <div className="mt-5 grid grid-cols-1 gap-4 border-t border-line pt-4 @3xl:grid-cols-3">
           <div>
             <p className="mb-1 text-sm font-medium">WhatsApp</p>
             <p className="text-xs text-muted">{notify?.whatsappReady ? "Avisos vão para o grupo do agente." : "Defina o grupo do agente na tela WhatsApp."}</p>
@@ -140,12 +140,12 @@ export function ConfigView() {
         </div>
       </Card>
 
-      <div className="grid gap-4 @3xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
         <Card title="Aparência">
-          <div className="flex gap-2" role="radiogroup">
+          <div className="flex flex-wrap gap-2" role="radiogroup">
             {([["system", "Sistema"], ["light", "Claro"], ["dark", "Escuro"]] as const).map(([v, l]) => (
               <button key={v} role="radio" aria-checked={theme === v} onClick={() => { setTheme(v); applyTheme(v); }}
-                className={`flex-1 rounded-lg border px-3 py-2 text-sm ${theme === v ? "border-accent bg-accent-soft text-accent" : "border-line"}`}>{l}</button>
+                className={`min-w-[5.5rem] flex-1 rounded-lg border px-3 py-2 text-sm ${theme === v ? "border-accent bg-accent-soft text-accent" : "border-line"}`}>{l}</button>
             ))}
           </div>
         </Card>
@@ -155,8 +155,8 @@ export function ConfigView() {
         }>
           <ul className="space-y-1.5 text-xs">
             {sessions.map((s) => (
-              <li key={s.id} className="flex items-center justify-between gap-2">
-                <span className="truncate text-muted">{s.userAgent ?? "Desconhecido"}</span>
+              <li key={s.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                <span className="min-w-0 max-w-full flex-1 truncate text-muted">{s.userAgent ?? "Desconhecido"}</span>
                 <span className="shrink-0 text-faint">{s.current ? <Badge tone="ok">esta</Badge> : `desde ${fmt(s.createdAt)}`}</span>
               </li>
             ))}
