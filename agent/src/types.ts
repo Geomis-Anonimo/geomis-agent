@@ -1,4 +1,25 @@
-export type Provider = "claude" | "openai" | "compat";
+export type Provider = "claude" | "openai" | "compat" | "gemini" | "deepseek";
+
+/** Provedores que falam o protocolo Chat Completions da OpenAI (compat usa o endereço do usuário; os outros, o oficial). */
+export type ChatCompletionsProvider = "compat" | "gemini" | "deepseek";
+
+/** Endereços oficiais (API compatível com OpenAI). A chave do usuário só vai para estes endereços. */
+export const OFFICIAL_BASE_URL: Record<"gemini" | "deepseek", string> = {
+  gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
+  deepseek: "https://api.deepseek.com",
+};
+
+/** Imagem da mensagem atual (o backend já validou formato e tamanho). Só vai para modelos que leem imagem. */
+export interface ImageInput {
+  mime: "image/jpeg" | "image/png" | "image/gif" | "image/webp";
+  /** Base64 puro, sem o prefixo data:. */
+  data: string;
+}
+export const IMAGE_MIMES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
+
+export function dataUrl(img: ImageInput): string {
+  return `data:${img.mime};base64,${img.data}`;
+}
 
 /**
  * Com que chave esta mensagem roda (o backend decide, REGRAS.md 19.3):
@@ -14,6 +35,11 @@ export type Channel = "web" | "whatsapp";
 /** Esforço do app (o backend já conferiu que o modelo o aceita). Cada provedor converte para o parâmetro nativo. */
 export type Effort = "baixo" | "medio" | "alto" | "extra" | "max";
 export const EFFORTS: Effort[] = ["baixo", "medio", "alto", "extra", "max"];
+
+/** Gemini (API compatível com OpenAI) só tem reasoning_effort low|medium|high; os demais níveis o backend nem oferece. */
+export function geminiEffort(effort: Effort): "low" | "medium" | "high" {
+  return effort === "baixo" ? "low" : effort === "medio" ? "medium" : "high";
+}
 
 /** Claude (Agent SDK, opção effort) e OpenAI (reasoning.effort) usam os mesmos nomes nos níveis que aceitam. */
 export function nativeEffort(effort: Effort): "low" | "medium" | "high" | "xhigh" | "max" {
@@ -37,7 +63,7 @@ export interface ChatRequest {
   provider: Provider;
   channel: Channel;
   model?: string;
-  /** Só Claude e OpenAI, e só em modelo que aceita esforço. Ausente = padrão do modelo. */
+  /** Claude, OpenAI e Gemini, e só em modelo que aceita esforço. Ausente = padrão do modelo. */
   effort?: Effort;
   /** Sessão do Claude Agent SDK, só quando a conversa continua no Claude. */
   sessionId?: string;
@@ -46,6 +72,8 @@ export interface ChatRequest {
   /** Identifica esta execução no backend; sem ele nenhuma ferramenta roda. */
   runId?: string;
   tools: ToolSpec[];
+  /** Imagens da mensagem atual (nunca do histórico). Vazio quando o modelo não lê imagem. */
+  images: ImageInput[];
   /** Resumo do que já foi feito com ferramentas nesta conversa (registro do Geomis). */
   workState?: string;
   auth: Auth;

@@ -1,4 +1,4 @@
-import { query, type Options } from "@anthropic-ai/claude-agent-sdk";
+import { query, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { systemPrompt } from "../prompt.js";
 import { allowedName, geomisToolServer, SERVER_NAME } from "../bridge/claudeTools.js";
 import { toolsConfigured } from "../tools.js";
@@ -12,7 +12,7 @@ import { historyAsTranscript, looksLikeLimit, nativeEffort, type ChatRequest, ty
 const BUILTIN_TOOLS = ["WebSearch", "WebFetch"];
 
 /** Segredos do servidor que o Claude Code de outro usuário não precisa ver. */
-const SERVER_SECRETS = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "INTERNAL_TOKEN", "AGENT_TOKEN"];
+const SERVER_SECRETS = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "INTERNAL_TOKEN", "AGENT_TOKEN"];
 
 /**
  * Ambiente do Claude Code desta mensagem (REGRAS.md 19.3):
@@ -59,12 +59,30 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
     ...(env ? { env } : {}),
   };
 
+  // Com imagem, o prompt vai como mensagem estruturada (texto + imagens); sem imagem, texto puro como sempre
+  const input: string | AsyncIterable<SDKUserMessage> =
+    req.images.length > 0
+      ? (async function* () {
+          yield {
+            type: "user",
+            parent_tool_use_id: null,
+            message: {
+              role: "user",
+              content: [
+                ...req.images.map((img) => ({ type: "image" as const, source: { type: "base64" as const, media_type: img.mime, data: img.data } })),
+                { type: "text" as const, text: prompt },
+              ],
+            },
+          } satisfies SDKUserMessage;
+        })()
+      : prompt;
+
   let reply = "";
   let sessionId: string | undefined;
   let failure: string | undefined;
 
   try {
-    for await (const message of query({ prompt, options })) {
+    for await (const message of query({ prompt: input, options })) {
       if ("session_id" in message && typeof message.session_id === "string") {
         sessionId = message.session_id;
       }

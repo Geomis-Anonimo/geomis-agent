@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import type { Auth, Provider } from "./types.js";
+import { OFFICIAL_BASE_URL, type Auth, type Provider } from "./types.js";
 
 export interface RawModel {
   id: string;
@@ -21,6 +21,8 @@ const UNAVAILABLE: ModelList = { models: [], available: false };
  */
 export async function listModels(provider: Exclude<Provider, "compat">, auth: Auth, userKey?: string): Promise<ModelList> {
   try {
+    // Gemini e DeepSeek: só com a chave do usuário (não há chave do servidor para eles)
+    if (provider === "gemini" || provider === "deepseek") return await listOfficial(provider, auth === "apikey" ? userKey : undefined);
     if (provider === "openai") return await listOpenAI(auth === "apikey" ? userKey : process.env.OPENAI_API_KEY);
     return await listAnthropic(auth === "apikey" ? userKey : process.env.ANTHROPIC_API_KEY);
   } catch (e) {
@@ -59,6 +61,24 @@ async function listAnthropic(key: string | undefined): Promise<ModelList> {
     }
     if (!json.has_more || !json.last_id || models.length >= MAX_MODELS) break;
     after = json.last_id;
+  }
+  return { models, available: true };
+}
+
+/** Gemini e DeepSeek: GET {endereço oficial}/models (formato da OpenAI). O Gemini devolve ids como "models/gemini-2.5-pro". */
+async function listOfficial(provider: "gemini" | "deepseek", key: string | undefined): Promise<ModelList> {
+  if (!key) return UNAVAILABLE;
+  const res = await fetch(`${OFFICIAL_BASE_URL[provider]}/models`, {
+    headers: { Authorization: `Bearer ${key}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const json = (await res.json()) as { data?: { id?: unknown }[] };
+  const models: RawModel[] = [];
+  for (const m of json.data ?? []) {
+    if (typeof m.id === "string") models.push({ id: m.id.replace(/^models\//, "") });
+    if (models.length >= MAX_MODELS) break;
   }
   return { models, available: true };
 }

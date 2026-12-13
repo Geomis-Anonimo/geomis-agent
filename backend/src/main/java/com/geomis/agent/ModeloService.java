@@ -19,7 +19,7 @@ import java.util.Set;
 @Service
 public class ModeloService {
 
-    public record Item(String alias, String provider, String model, String label, List<String> efforts) {}
+    public record Item(String alias, String provider, String model, String label, List<String> efforts, boolean images) {}
     public record Group(String provider, String label, boolean enabled, String hint, List<Item> models) {}
     /** note: aviso quando o esforço mudou sozinho ao trocar de modelo. */
     public record Result(AgentConversation conversation, String note) {}
@@ -52,9 +52,11 @@ public class ModeloService {
         List<Group> out = new ArrayList<>();
         out.add(grupo("claude", "Anthropic (Claude)", ok, admin));
         out.add(grupo("openai", "OpenAI (GPT)", ok, admin));
+        out.add(grupo("gemini", "Google (Gemini)", ok, admin));
+        out.add(grupo("deepseek", "DeepSeek", ok, admin));
         if (ok.contains("compat")) {
             out.add(new Group("compat", "Compatível (OpenRouter e afins)", true, null,
-                    List.of(new Item("compat", "compat", null, "Modelo da sua chave", List.of()))));
+                    List.of(new Item("compat", "compat", null, "Modelo da sua chave", List.of(), false))));
         }
         return out;
     }
@@ -63,11 +65,12 @@ public class ModeloService {
         if (!ok.contains(provider)) return new Group(provider, label, false, SEM_CHAVE, List.of());
         List<Item> items = new ArrayList<>();
         if (provider.equals("openai") && admin) {
-            items.add(new Item("gpt", "openai", null, "Padrão do servidor (OPENAI_MODEL)", List.of()));
+            items.add(new Item("gpt", "openai", null, "Padrão do servidor (OPENAI_MODEL)", List.of(), false));
         }
         for (ModelCatalog.Listed m : listar(provider).models()) {
             ModelCatalog.resolve(provider + ":" + m.id()).ifPresent(c ->
-                    items.add(new Item(c.alias(), provider, c.model(), m.label(), ModelCatalog.supportedEfforts(provider, c.model()))));
+                    items.add(new Item(c.alias(), provider, c.model(), m.label(), ModelCatalog.supportedEfforts(provider, c.model()),
+                            ModelCatalog.supportsImages(provider, c.model()))));
         }
         return new Group(provider, label, true, null, items);
     }
@@ -184,7 +187,7 @@ public class ModeloService {
                 sb.append("\n• ").append(i.alias()).append(" — ").append(i.label());
             }
         }
-        sb.append("\n\nOu um id exato: claude:<id> ou openai:<id>.");
+        sb.append("\n\nOu um id exato: claude:<id>, openai:<id>, gemini:<id> ou deepseek:<id>.");
         return sb.toString();
     }
 }

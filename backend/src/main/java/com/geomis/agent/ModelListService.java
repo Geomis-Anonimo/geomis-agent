@@ -16,6 +16,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
@@ -76,12 +77,12 @@ public class ModelListService {
     }
 
     /**
-     * @param provider claude | openai
+     * @param provider claude | openai | gemini | deepseek
      * @param auth     owner | apikey | server-apikey (como em CredencialService.Acesso)
      * @param owner    e-mail de quem pede: a lista feita com a chave de alguém não é reaproveitada por outro usuário
      */
     public Source list(String provider, String auth, String apiKey, String owner) {
-        if (!provider.equals("claude") && !provider.equals("openai")) return new Source(List.of(), false);
+        if (!Set.of("claude", "openai", "gemini", "deepseek").contains(provider)) return new Source(List.of(), false);
         String key = provider + "|" + ("apikey".equals(auth) ? owner : "servidor");
         long now = clock.millis();
         Entry hit = cache.get(key);

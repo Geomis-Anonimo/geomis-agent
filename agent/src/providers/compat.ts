@@ -1,32 +1,49 @@
 import OpenAI from "openai";
 import { systemPrompt } from "../prompt.js";
 import { executeTool, toolsConfigured } from "../tools.js";
-import { looksLikeLimit, type ChatRequest, type ChatResult } from "../types.js";
+import {
+  dataUrl,
+  geminiEffort,
+  looksLikeLimit,
+  OFFICIAL_BASE_URL,
+  type ChatCompletionsProvider,
+  type ChatRequest,
+  type ChatResult,
+} from "../types.js";
 
 /** Rodadas de ferramenta por mensagem (o backend também limita em 25 chamadas). */
 const MAX_TOOL_ROUNDS = 8;
 
 type Message = OpenAI.Chat.Completions.ChatCompletionMessageParam;
 
+const NOME: Record<ChatCompletionsProvider, string> = { compat: "o provedor compatível", gemini: "o Gemini", deepseek: "o DeepSeek" };
+
 /**
+ * Gemini e DeepSeek usam este mesmo caminho: as duas têm API compatível com a da OpenAI, em endereço oficial fixo
+ * (a chave do usuário só vai para ele). O endereço do usuário só existe no provedor "compat".
+ *
  * Provedor compatível com a API da OpenAI (OpenRouter e afins), com a chave e o endereço do próprio usuário
  * (REGRAS.md 19.3). Usa Chat Completions, que esses provedores implementam (a Responses API, não).
  * Ferramentas do Geomis/MCP viram "function tools"; a execução é sempre do backend. Sem pesquisa na web embutida.
  * Redirecionamento é recusado: o endereço conferido pelo backend é o único que recebe a chave.
  */
-export async function runCompat(req: ChatRequest): Promise<ChatResult> {
+export async function runCompat(req: ChatRequest & { provider: ChatCompletionsProvider }): Promise<ChatResult> {
+  const provider = req.provider;
   const model = req.model;
-  if (!req.apiKey || !req.baseUrl || !model) {
+  const baseURL = provider === "compat" ? req.baseUrl : OFFICIAL_BASE_URL[provider];
+  if (!req.apiKey || !baseURL || !model) {
     return {
-      reply: "Provedor compatível incompleto: confira a chave, o endereço e o modelo em Configurações → Chaves de IA.",
-      provider: "compat",
+      reply: provider === "compat"
+        ? "Provedor compatível incompleto: confira a chave, o endereço e o modelo em Configurações → Chaves de IA."
+        : `Falta a chave ou o modelo ${NOME[provider]}: cadastre a chave em Configurações → Chaves de IA e escolha um modelo.`,
+      provider,
       model,
       error: true,
     };
   }
   const client = new OpenAI({
     apiKey: req.apiKey,
-    baseURL: req.baseUrl,
+    baseURL,
     timeout: 120_000,
     maxRetries: 1,
     fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
@@ -44,7 +61,15 @@ export async function runCompat(req: ChatRequest): Promise<ChatResult> {
   const messages: Message[] = [
     { role: "system", content: systemPrompt(req) },
     ...req.history.map((m): Message => ({ role: m.role, content: m.content })),
-    { role: "user", content: req.text },
+    req.images.length > 0
+      ? {
+          role: "user",
+          content: [
+            { type: "text", text: req.text },
+            ...req.images.map((img): OpenAI.Chat.Completions.ChatCompletionContentPartImage => ({ type: "image_url", image_url: { url: dataUrl(img) } })),
+          ],
+        }
+      : { role: "user", content: req.text },
   ];
 
   try {
@@ -53,7 +78,9 @@ export async function runCompat(req: ChatRequest): Promise<ChatResult> {
         model,
         messages,
         ...(tools.length > 0 ? { tools } : {}),
-        max_tokens: 4000,
+        // Esforço do Gemini = reasoning_effort (o raciocínio conta na saída, então o limite sobe). DeepSeek e compat: sem esforço.
+        ...(provider === "gemini" && req.effort ? { reasoning_effort: geminiEffort(req.effort) } : {}),
+        max_tokens: provider === "gemini" && req.effort ? 16000 : 4000,
       });
       const msg = response.choices[0]?.message;
       const text = (msg?.content ?? "").trim();
@@ -61,12 +88,12 @@ export async function runCompat(req: ChatRequest): Promise<ChatResult> {
         (c): c is OpenAI.Chat.Completions.ChatCompletionMessageFunctionToolCall => c.type === "function",
       );
       if (calls.length === 0 || !useTools) {
-        return { reply: text || "Sem resposta.", provider: "compat", model };
+        return { reply: text || "Sem resposta.", provider, model };
       }
       if (round >= MAX_TOOL_ROUNDS) {
         return {
           reply: (text ? text + "\n\n" : "") + "⚠️ Parei: muitas rodadas de ferramenta nesta mensagem.",
-          provider: "compat",
+          provider,
           model,
         };
       }
@@ -95,8 +122,8 @@ export async function runCompat(req: ChatRequest): Promise<ChatResult> {
     const status = (e as { status?: number }).status;
     const limit = status === 429 || status === 402 || looksLikeLimit(msg);
     return {
-      reply: limit ? "Limite ou créditos do provedor compatível esgotados." : "Não consegui concluir com o provedor compatível.",
-      provider: "compat",
+      reply: limit ? `Limite ou créditos d${provider === "compat" ? "o provedor compatível" : provider === "gemini" ? "o Gemini" : "o DeepSeek"} esgotados.` : `Não consegui concluir com ${NOME[provider]}.`,
+      provider,
       model,
       limitReached: limit,
       error: true,

@@ -24,15 +24,15 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["GET", /^agent\/models$/],
   ["GET", /^agent\/defaults$/],
   ["PUT", /^agent\/defaults$/],
-  ["POST", /^agent\/(chat|attachments)$/],
+  ["POST", /^agent\/(chat|attachments|images)$/],
   ["GET", /^agent\/conversations(\/current)?$/],
   ["POST", /^agent\/conversations$/],
   ["GET", new RegExp(`^agent/conversations/${UUID}(/messages|/model|/sharing)?$`)],
   ["PUT", new RegExp(`^agent/conversations/${UUID}/(model|effort|sharing)$`)],
   // chaves de IA do usuário (REGRAS.md 19.3)
   ["GET", /^agent\/credentials$/],
-  ["PUT", /^agent\/credentials\/(anthropic|openai|compat)$/],
-  ["DELETE", /^agent\/credentials\/(anthropic|openai|compat)$/],
+  ["PUT", /^agent\/credentials\/(anthropic|openai|gemini|deepseek|compat)$/],
+  ["DELETE", /^agent\/credentials\/(anthropic|openai|gemini|deepseek|compat)$/],
   ["DELETE", new RegExp(`^agent/conversations/${UUID}$`)],
   // WhatsApp e monitoramentos
   ["GET", /^whatsapp\/status$/],
@@ -117,12 +117,12 @@ const ALLOWED: Array<[Method, RegExp]> = [
 const BIG_BODY = /^(docs\/(file|import)|sites\/[a-z0-9-]{1,40}\/file)$/;
 const MAX_BODY = 64 * 1024;
 const MAX_BIG_BODY = 2 * 1024 * 1024;
-/** Anexo do chat: arquivo de até 7 MB em base64 (+33%); o proxy do Next aceita até 10 MB de corpo. */
-const ATTACHMENT = /^agent\/attachments$/;
+/** Anexo do chat (e imagem, até 5 MB): arquivo de até 7 MB em base64 (+33%); o proxy do Next aceita até 10 MB de corpo. */
+const ATTACHMENT = /^agent\/(attachments|images)$/;
 const MAX_ATTACHMENT_BODY = 10 * 1000 * 1000;
 
 /** Chat e ações que podem chamar MCP/GitHub demoram mais. */
-const SLOW = /^(agent\/(chat|attachments)|approvals\/\d+\/approve|mcp\/servers(\/\d+\/refresh)?|sites\/[a-z0-9-]{1,40}\/versao|notifications\/test|lembretes\/\d+\/testar)$/;
+const SLOW = /^(agent\/(chat|attachments|images)|approvals\/\d+\/approve|mcp\/servers(\/\d+\/refresh)?|sites\/[a-z0-9-]{1,40}\/versao|notifications\/test|lembretes\/\d+\/testar)$/;
 
 /** Parâmetros de query aceitos (qualquer outro é descartado). */
 const QUERY: Record<string, RegExp> = {
