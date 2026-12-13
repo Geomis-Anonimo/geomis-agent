@@ -178,7 +178,7 @@ export function EvolucoesView() {
       )}
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
-        <aside className="thin-scroll shrink-0 overflow-y-auto md:w-64">
+        <aside className="thin-scroll max-h-36 shrink-0 overflow-y-auto md:max-h-none md:w-64">
           {!estado ? <p className="text-sm text-muted">Carregando…</p>
             : estado.pedidos.length === 0 ? <Empty>Nenhum pedido ainda.</Empty>
             : (
@@ -199,7 +199,7 @@ export function EvolucoesView() {
             )}
         </aside>
 
-        <section className="flex min-h-0 min-w-0 flex-1 flex-col rounded-xl border border-line bg-panel">
+        <section className="flex min-h-[28rem] min-w-0 flex-1 flex-col rounded-xl border border-line bg-panel md:min-h-0">
           {!p ? <div className="p-6"><Empty>Escolha um pedido ou crie um novo.</Empty></div> : (
             <>
               <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
