@@ -9,9 +9,10 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * O core: arquivos que o agente de evolução de código não altera (REGRAS.md, 18.3).
- * A lista vem de {@code evolucao/core-paths.txt}; a regra das migrações é fixa aqui.
- * Usado na aprovação de um PR: qualquer arquivo do core no PR impede o merge pelo painel.
+ * O core: arquivos sensíveis (REGRAS.md, 18.3). A lista vem de {@code evolucao/core-paths.txt}.
+ * Pelo Evoluções o agente pode alterá-los, a pedido do admin: na aprovação o painel lista esses arquivos e o admin
+ * confirma ({@link #coreFiles}). O que continua bloqueado é alterar, apagar ou renomear migração existente
+ * ({@link #violations}), regra fixa aqui: quebraria o Flyway da produção.
  */
 public final class CorePaths {
     static final String MIGRATIONS = "backend/src/main/resources/db/migration/";
@@ -51,16 +52,25 @@ public final class CorePaths {
         return false;
     }
 
-    /** Os motivos de recusa, um por arquivo; vazio = o PR não toca o core. */
+    /** Arquivos do core no PR (renomear conta pelos dois nomes). O admin confirma antes de aprovar. */
+    public List<String> coreFiles(List<Change> changes) {
+        List<String> out = new ArrayList<>();
+        for (Change c : changes) {
+            String path = normalize(c.path());
+            String prev = c.previousPath() == null ? null : normalize(c.previousPath());
+            if (isCore(path) || (prev != null && isCore(prev))) out.add(prev != null && !prev.equals(path) ? prev + " -> " + path : path);
+        }
+        return out;
+    }
+
+    /** Os motivos de recusa (só migração existente), um por arquivo; vazio = pode aprovar. */
     public List<String> violations(List<Change> changes) {
         List<String> out = new ArrayList<>();
         for (Change c : changes) {
             String path = normalize(c.path());
             String prev = c.previousPath() == null ? null : normalize(c.previousPath());
             String status = c.status() == null ? "" : c.status().toLowerCase();
-            if (isCore(path) || (prev != null && isCore(prev))) {
-                out.add(path + ": arquivo do core");
-            } else if (!status.equals("added") && (path.startsWith(MIGRATIONS) || (prev != null && prev.startsWith(MIGRATIONS)))) {
+            if (!status.equals("added") && (path.startsWith(MIGRATIONS) || (prev != null && prev.startsWith(MIGRATIONS)))) {
                 out.add(path + ": migração existente não pode ser alterada, apagada ou renomeada (crie uma nova)");
             }
         }

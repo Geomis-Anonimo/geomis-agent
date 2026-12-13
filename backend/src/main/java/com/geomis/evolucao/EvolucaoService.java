@@ -103,9 +103,12 @@ public class EvolucaoService {
         return detalhe(p);
     }
 
-    /** Sem rollback em erro de regra: a mensagem que explica a recusa (core) fica na conversa. */
+    /**
+     * Sem rollback em erro de regra: a mensagem que explica a recusa (migração) fica na conversa.
+     * PR que toca o core: só com {@code confirmarCore} (o painel mostra a lista e o admin confirma); sem isso, 428.
+     */
     @Transactional(noRollbackFor = BusinessException.class)
-    public Detalhe aprovar(UUID id) {
+    public Detalhe aprovar(UUID id, boolean confirmarCore) {
         requireConfigured();
         Pedido p = pedido(id);
         atualizar(p);
@@ -118,16 +121,23 @@ public class EvolucaoService {
             if (!p.getTestadoSha().equals(pr.headSha())) {
                 throw new BusinessException("O PR mudou depois dos testes. Peça uma nova rodada ao agente antes de aprovar.");
             }
-            List<String> core = this.core.violations(github.prFiles(pr.number()));
-            if (!core.isEmpty()) {
+            List<CorePaths.Change> arquivos = github.prFiles(pr.number());
+            List<String> bloqueios = this.core.violations(arquivos);
+            if (!bloqueios.isEmpty()) {
                 mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
-                        "Aprovação recusada: o PR toca o core.\n- " + String.join("\n- ", core)));
-                throw new BusinessException(HttpStatus.FORBIDDEN, "O PR toca o core (" + core.size() + " arquivo(s)). Veja a conversa.");
+                        "Aprovação recusada.\n- " + String.join("\n- ", bloqueios)));
+                throw new BusinessException(HttpStatus.FORBIDDEN, "O PR altera migração existente. Veja a conversa.");
+            }
+            List<String> core = this.core.coreFiles(arquivos);
+            if (!core.isEmpty() && !confirmarCore) {
+                throw new BusinessException(HttpStatus.PRECONDITION_REQUIRED,
+                        "Este PR altera " + core.size() + " arquivo(s) do core:\n- " + String.join("\n- ", limita(core)));
             }
             String sha = github.merge(pr.number(), p.getTestadoSha(), "[agente] " + p.getTitulo() + " (#" + pr.number() + ")");
             p.merge(sha);
             mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
-                    "Aprovado: merge " + abrev(sha) + " na main. O deploy em produção começou (uns 5 minutos)."));
+                    "Aprovado: merge " + abrev(sha) + " na main. O deploy em produção começou (uns 5 minutos)."
+                            + (core.isEmpty() ? "" : "\nCom mudança no core, confirmada pelo admin:\n- " + String.join("\n- ", core))));
         } catch (IOException e) {
             throw new BusinessException(HttpStatus.BAD_GATEWAY, e.getMessage());
         }
@@ -225,7 +235,7 @@ public class EvolucaoService {
             if (notBlank(resposta)) mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.AGENTE, corta(resposta.strip())));
             if (notBlank(bloqueio)) {
                 mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
-                        "Nada foi salvo: a mudança tocava o core.\n" + corta(bloqueio.strip())));
+                        "Nada foi salvo:\n" + corta(bloqueio.strip())));
             }
             if (aplicado != null && p.getPrNumero() == null) {
                 GitHubEvolucao.Pr pr = github.findOpenPr(p.getBranch());
@@ -243,7 +253,7 @@ public class EvolucaoService {
                     p.status(Pedido.PRONTO);
                     mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
                             "Rodada " + p.getRodada() + " ok: testes passaram e a homologação está com esta versão. "
-                                    + "Teste por \"Entrar na homologação\" e aprove ou peça ajustes."));
+                                    + "Teste por \"Entrar na homologação\" e aprove ou peça ajustes." + avisoCore(p)));
                 } else {
                     p.status(Pedido.RESPONDIDO);
                 }
@@ -268,6 +278,26 @@ public class EvolucaoService {
         } catch (IOException | RuntimeException e) {
             log.warn("Evolução {}: não consegui apagar a branch ou desligar a homologação: {}", p.getId(), e.getMessage());
         }
+    }
+
+    /** Aviso para a conversa quando o PR toca o core (só informa; quem decide é o admin, na aprovação). */
+    private String avisoCore(Pedido p) {
+        if (p.getPrNumero() == null) return "";
+        try {
+            List<String> core = this.core.coreFiles(github.prFiles(p.getPrNumero()));
+            return core.isEmpty() ? "" : "\n\nAtenção: esta versão altera " + core.size() + " arquivo(s) do core "
+                    + "(a aprovação pede confirmação):\n- " + String.join("\n- ", limita(core));
+        } catch (IOException | RuntimeException e) {
+            log.warn("Evolução {}: não consegui listar os arquivos do PR: {}", p.getId(), e.getMessage());
+            return "";
+        }
+    }
+
+    private static List<String> limita(List<String> l) {
+        if (l.size() <= 30) return l;
+        List<String> out = new ArrayList<>(l.subList(0, 30));
+        out.add("… e mais " + (l.size() - 30));
+        return out;
     }
 
     // ---------- util ----------

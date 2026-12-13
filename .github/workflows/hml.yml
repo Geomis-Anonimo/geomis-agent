@@ -1,6 +1,7 @@
 # Homologação (REGRAS.md 18.4): sobe um commit de PR do agente no namespace geomis-hml, ou desliga tudo.
 # Imagens com outro nome (geomis-hml-<app>), nunca as de produção. O cache de build da produção é só lido.
-# O código do PR roda apenas dentro do docker build (Dockerfile é core: o agente não muda), sem acesso ao token.
+# O código do PR roda apenas dentro do docker build, sem acesso ao token. Os manifests do geomis-hml ficam na VPS
+# (deploy-geomis-hml.sh só troca a imagem): nada do PR muda o cluster antes da aprovação.
 # Deploy pela chave SSH da homologação, presa no servidor a deploy-geomis-hml.sh (só mexe no geomis-hml).
 name: hml
 run-name: "hml ${{ inputs.acao }} ${{ inputs.ref }}"
