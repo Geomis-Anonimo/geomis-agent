@@ -118,8 +118,9 @@ webhook (messages.upsert)
 | `/definir-grupo-agente` | Define o grupo atual como grupo do agente |
 | `/reiniciar-conversa` | Começa uma conversa nova com o agente (o histórico fica guardado, mas sai do contexto) |
 | `/excluir-conversa confirmar` | Apaga do banco do Geomis a conversa deste chat (mensagens e sessão do Claude; tool_event e tool_approval ficam). Sem `confirmar`, só avisa quantas mensagens seriam apagadas. Não mexe no WhatsApp do celular. A próxima mensagem começa do zero |
-| `/definir-modelo <modelo>` | Troca o modelo desta conversa: `sonnet`, `opus`, `fable`, `haiku`, `gpt` ou `claude:<id>` / `openai:<id>` |
-| `/ver-modelo` | Mostra o modelo em uso e se a troca automática está ligada |
+| `/definir-modelo <modelo>` | Troca o modelo desta conversa: `sonnet`, `opus`, `fable`, `haiku`, `gpt` ou `claude:<id>` / `openai:<id>` (a ajuda lista os modelos do provedor). O esforço se ajusta ao modelo, com aviso |
+| `/definir-esforco <baixo\|medio\|alto\|extra\|max>` | Troca o esforço (raciocínio) desta conversa, nos modelos que aceitam |
+| `/ver-modelo` | Mostra o modelo e o esforço em uso e se a troca automática está ligada |
 | `/criar-tarefa [título]` | Devolve o modelo de tarefa (já com o título, se informado) |
 | `/listar-tarefas [squad]` | Tarefas abertas (fazendo, bloqueado, a fazer), numeradas |
 | `/mover-tarefa <número> <coluna> [motivo]` | Muda a coluna: `a fazer`, `fazendo`, `bloqueado <motivo>`, `feito` |
@@ -374,7 +375,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
     da última mensagem (sem IA); marca "(atual)" a que o chat usa. A numeração vale para o chat que pediu a lista.
   - `/continuar-conversa <número>`: o chat passa a usar aquela conversa (histórico, `context_since`, modelo, sessão do Claude) e
     o canal segue `whatsapp`; a resposta vai para o chat onde o dono escreveu. Sem número (ou `atual`) volta à conversa própria.
-  - `/reiniciar-conversa`, `/excluir-conversa`, `/definir-modelo` e `/ver-modelo` valem para a conversa ativa do chat.
+  - `/reiniciar-conversa`, `/excluir-conversa`, `/definir-modelo`, `/definir-esforco` e `/ver-modelo` valem para a conversa ativa do chat.
   - Só conversas do dono; vale nos chats onde ele usa comandos (privado e grupo do agente).
 
 ### 11.1.1 O que o agente sabe sobre a mensagem
@@ -383,11 +384,28 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - **Data e hora**: todo prompt traz a data e a hora atuais no fuso do dono (`OWNER_TIMEZONE`, padrão
   `America/Sao_Paulo`). O container roda em UTC; não há conta de "menos 3 horas" (e o horário de verão fica certo).
 
-### 11.2 Escolha de modelo
-- Por conversa (grupo do agente no WhatsApp, ou cada conversa `web:<uuid>` do painel), salva em `agent_conversation`.
-  Conversa nova do painel herda o modelo da última usada pelo dono.
-- Apelidos em `ModelCatalog` (backend). Para atualizar a versão de um modelo, mude só lá.
-- Padrão de conversa nova: `AGENT_DEFAULT_MODEL` (padrão `sonnet`).
+### 11.2 Escolha de modelo e esforço
+- **Por conversa** (grupo do agente no WhatsApp, ou cada conversa `web:<uuid>` do painel), salvo em `agent_conversation`
+  (`model_alias`, `model`, `effort`). A troca no chat vale só para aquela conversa e fica salva nela.
+- **Padrão por dono** (Configurações → Modelo, tabela `agent_default_model`): modelo + esforço usados em toda conversa nova
+  (painel e WhatsApp). Ordem: padrão do dono → modelo/esforço da última conversa usada → `AGENT_DEFAULT_MODEL` (padrão `sonnet`,
+  só último recurso). Ao salvar o padrão, a conversa vazia do dono (sem mensagem) passa a usá-lo. Padrão e escolha por conversa
+  são sempre do usuário atual (e-mail), nunca de um id vindo do navegador.
+- **Provedores no seletor:** Anthropic (Claude) e OpenAI (GPT), mais `compat` (sem lista nem esforço) quando há chave. Agrupados por
+  provedor; sem chave, o provedor aparece desabilitado ("configure a chave"). Gemini e DeepSeek ainda não existem.
+- **Lista de modelos** (`ModelListService`): vem da API do provedor, pedida ao agente (`POST /v1/models`, que tem as chaves do
+  servidor; a chave do usuário vai só na requisição), com cache de 6 h (10 min se falhar). A lista feita com a chave de um usuário
+  não é reaproveitada por outro. Só modelos de chat/texto (`ModelCatalog.isChatModel`: sem embeddings, áudio, imagem, moderação,
+  versões com data). Sem chave de API (admin só com `CLAUDE_CODE_OAUTH_TOKEN`) ou com a API fora do ar: lista fixa de reserva no
+  `ModelCatalog` (`fallbackModels`). Apelidos (`sonnet`, `opus`, `fable`, `haiku`, `gpt`, `compat`) continuam em `ModelCatalog`;
+  para atualizar a versão de um modelo, mude só lá.
+- **Esforço:** Baixo, Médio, Alto, Extra e Max (`baixo|medio|alto|extra|max`). Cada modelo aceita só alguns
+  (`ModelCatalog.supportedEfforts`, tabela conservadora; sem suporte, o seletor some). O agente converte para o parâmetro nativo:
+  Claude = opção `effort` do Agent SDK (`low|medium|high|xhigh|max`); OpenAI = `reasoning.effort` (`low|medium|high|xhigh`).
+  Ao trocar de modelo, se o esforço não é aceito, cai para o nível aceito mais próximo e a tela/WhatsApp avisam. Extra e Max
+  mostram "gasta mais tokens e demora mais". `compat` e o modelo reserva (`AGENT_FALLBACK_MODEL`) não têm esforço.
+- **Validação no backend** (`ModeloService`, em toda rota e comando): o modelo existe (apelido, ou id presente na lista do provedor;
+  se a lista é a fixa, vale o id bem formado), o provedor está habilitado para o usuário e o esforço é aceito pelo modelo.
 - Trocar entre modelos do Claude mantém a sessão. Trocar de provedor descarta a sessão e usa o histórico.
 
 ### 11.3 Limite atingido
@@ -760,6 +778,7 @@ O admin pode dar acesso ao Geomis a outras pessoas. Cada uma tem o **próprio es
 - **"Usar a chave de API do admin"** (por usuário, com data de validade de até 1 ano): empresta só `ANTHROPIC_API_KEY` /
   `OPENAI_API_KEY`. **Nunca** a assinatura (`CLAUDE_CODE_OAUTH_TOKEN`), que é pessoal do admin.
 - O agente recebe a chave por requisição e monta o cliente com ela; o processo do Claude roda sem os segredos do servidor.
+- A lista de modelos e o seletor só mostram provedores com chave utilizável; a chave de um usuário só lista modelos para ele.
 - Sem chave e sem flag: o chat avisa para cadastrar uma em Configurações. O modelo reserva (`AGENT_FALLBACK_MODEL`) é só do admin.
 
 ### 19.4 Conversas compartilhadas

@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, fmt, type CurrentModel, type ModelOption, type NotifyRule, type NotifySettings, type PushDevice, type Session } from "@/lib/api";
+import { api, fmt, type DefaultModel, type Effort, type ModelGroup, type NotifyRule, type NotifySettings, type PushDevice, type Session } from "@/lib/api";
 import { applyTheme, getTheme, type Theme } from "@/lib/theme";
 import { currentSubscription, deviceLabel, disablePush, enablePush, pushSupported } from "@/lib/push";
 import { useShareContext } from "@/lib/workspace";
 import { Badge, Button, Card, Field, Notice, Toggle, ViewHeader, inputCls, useAction } from "@/components/ui";
 import { ChavesIA, MeuNome } from "./conta";
+import { ModelControls, EFFORT_LABEL, adjustNote, effortsOf, nearestEffort } from "@/components/model-picker";
 import { Cores } from "./aparencia";
 import { TrocarSenhaForm } from "@/components/trocar-senha";
 
@@ -22,8 +23,9 @@ const CHANNELS: { id: NotifyRule["channel"]; label: string }[] = [
 ];
 
 export function ConfigView() {
-  const [models, setModels] = useState<ModelOption[]>([]);
-  const [current, setCurrent] = useState<CurrentModel | null>(null);
+  const [models, setModels] = useState<ModelGroup[]>([]);
+  const [current, setCurrent] = useState<DefaultModel | null>(null);
+  const [modelNote, setModelNote] = useState<string | null>(null);
   const [notify, setNotify] = useState<NotifySettings | null>(null);
   const [devices, setDevices] = useState<PushDevice[]>([]);
   const [thisDevice, setThisDevice] = useState(false);
@@ -35,7 +37,7 @@ export function ConfigView() {
 
   const load = useCallback(async () => {
     const [m, c, n, d, s] = await Promise.all([
-      api<ModelOption[]>("agent/models"), api<CurrentModel>("agent/model"), api<NotifySettings>("notifications"),
+      api<ModelGroup[]>("agent/models"), api<DefaultModel>("agent/defaults"), api<NotifySettings>("notifications"),
       api<PushDevice[]>("notifications/push/devices"), api<Session[]>("sessions"),
     ]);
     setModels(m); setCurrent(c); setNotify(n); setDevices(d); setSessions(s);
@@ -43,7 +45,11 @@ export function ConfigView() {
   }, []);
 
   useEffect(() => { setTheme(getTheme()); setCanPush(pushSupported()); load().catch((e: Error) => setMsg({ kind: "err", text: e.message })); }, [load, setMsg]);
-  useShareContext("Configurações", current ? `Modelo do chat do painel: ${current.alias}. Troca automática no limite: ${current.fallback ?? "desligada"}.` : "");
+  useShareContext("Configurações", current ? `Padrão para conversas novas: ${current.label}${current.effort ? ` · ${EFFORT_LABEL[current.effort]}` : ""}. Troca automática no limite: ${current.fallback ?? "desligada"}.` : "");
+
+  function saveDefault(model: string, effort: Effort | null) {
+    run(async () => setCurrent(await api<DefaultModel>("agent/defaults", { method: "PUT", body: JSON.stringify({ model, effort }) })), "Padrão salvo.");
+  }
 
   const enabled = (e: string, c: string) => notify?.rules.find((r) => r.event === e && r.channel === c)?.enabled ?? false;
   const channelReady = (c: NotifyRule["channel"]) => c === "WHATSAPP" ? notify?.whatsappReady : c === "DISCORD" ? Boolean(notify?.discordHint) : (notify?.pushDevices ?? 0) > 0;
@@ -57,15 +63,24 @@ export function ConfigView() {
       <Card title="Senha"><TrocarSenhaForm /></Card>
       <ChavesIA onChange={() => load().catch(() => {})} />
 
-      <Card title="Modelo do agente">
-        <div className="grid grid-cols-1 gap-3 @xl:grid-cols-[1fr_auto] @xl:items-end">
-          <Field label="Modelo do chat do painel" hint="No WhatsApp, use /definir-modelo. O histórico continua ao trocar de modelo.">
-            <select value={current?.alias ?? ""} className={inputCls} disabled={busy}
-              onChange={(e) => run(async () => setCurrent(await api<CurrentModel>("agent/model", { method: "PUT", body: JSON.stringify({ model: e.target.value }) })), "Modelo trocado.")}>
-              {models.map((m) => <option key={m.alias} value={m.alias}>{m.label}</option>)}
-            </select>
-          </Field>
-          <p className="text-xs text-muted">Troca automática no limite: <b>{current?.fallback ?? "desligada"}</b></p>
+      <Card title="Modelo">
+        <div className="grid grid-cols-1 gap-3 @xl:grid-cols-[minmax(0,26rem)_1fr] @xl:items-start">
+          {current && (
+            <ModelControls groups={models} alias={current.alias} label={current.label} effort={current.effort} efforts={current.efforts} disabled={busy}
+              onModel={(alias) => {
+                // Ao trocar de modelo, o esforço cai para o nível aceito mais próximo (e o aviso aparece)
+                const efforts = effortsOf(models, alias);
+                const effort = nearestEffort(current.effort, efforts);
+                setModelNote(adjustNote(current.effort, effort, efforts));
+                saveDefault(alias, effort);
+              }}
+              onEffort={(effort: Effort) => { setModelNote(null); saveDefault(current.alias, effort); }} />
+          )}
+          <div className="space-y-1 text-xs text-muted">
+            <p>Padrão usado em <b>toda conversa nova</b> (painel e WhatsApp). No chat, o seletor perto do campo de mensagem troca só a conversa aberta; no WhatsApp, use /definir-modelo e /definir-esforco.</p>
+            <p>O histórico continua ao trocar de modelo. Troca automática no limite: <b>{current?.fallback ?? "desligada"}</b></p>
+            {modelNote && <p className="text-warn">{modelNote}</p>}
+          </div>
         </div>
       </Card>
 

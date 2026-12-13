@@ -1,7 +1,7 @@
 import OpenAI from "openai";
 import { systemPrompt } from "../prompt.js";
 import { executeTool, toolsConfigured } from "../tools.js";
-import { looksLikeLimit, type ChatRequest, type ChatResult } from "../types.js";
+import { looksLikeLimit, nativeEffort, type ChatRequest, type ChatResult } from "../types.js";
 
 const apiKey = process.env.OPENAI_API_KEY;
 /** Cliente com a chave do servidor (mensagens do admin, ou de quem o admin emprestou a chave). */
@@ -70,7 +70,9 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
         input,
         tools,
         store: false,
-        max_output_tokens: 4000,
+        // Esforço = reasoning.effort. O raciocínio conta no limite de saída, então ele sobe quando há esforço.
+        ...(req.effort ? { reasoning: { effort: nativeEffort(req.effort) } } : {}),
+        max_output_tokens: req.effort ? 16000 : 4000,
       });
 
       const calls = response.output.filter(

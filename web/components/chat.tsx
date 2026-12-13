@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, type ChatMessage, type Conversation, type CurrentModel, type ModelOption } from "@/lib/api";
+import { api, ApiError, type ChatMessage, type Conversation, type CurrentModel, type Effort, type ModelGroup } from "@/lib/api";
+import { ModelPopover } from "./model-picker";
 import { Sharing, VIS_LABEL } from "./sharing";
 import { useWorkspace } from "@/lib/workspace";
 import { Markdown } from "@/lib/markdown";
@@ -78,7 +79,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   const [attachments, setAttachments] = useState<Attached[]>([]);
   const [uploading, setUploading] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [models, setModels] = useState<ModelOption[]>([]);
+  const [models, setModels] = useState<ModelGroup[]>([]);
   const [current, setCurrent] = useState<CurrentModel | null>(null);
   const [showRecent, setShowRecent] = useState(false);
   const [recent, setRecent] = useState<Conversation[] | null>(null);
@@ -121,7 +122,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
 
   useEffect(() => {
     open(readActive(), false);
-    api<ModelOption[]>("agent/models").then(setModels).catch(() => {});
+    api<ModelGroup[]>("agent/models").then(setModels).catch(() => {});
   }, [open]);
 
   // Outro chat da página trocou de conversa: acompanha
@@ -208,10 +209,22 @@ export function Chat({ onClose }: { onClose?: () => void }) {
     }
   }
 
+  /** Troca só desta conversa. O backend confere tudo e devolve o esforço já ajustado (com aviso, se mudou). */
   async function changeModel(alias: string) {
     if (!conversation) return;
     try {
+      setError(null);
       setCurrent(await api<CurrentModel>(`agent/conversations/${conversation}/model`, { method: "PUT", body: JSON.stringify({ model: alias }) }));
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function changeEffort(effort: Effort) {
+    if (!conversation) return;
+    try {
+      setError(null);
+      setCurrent(await api<CurrentModel>(`agent/conversations/${conversation}/effort`, { method: "PUT", body: JSON.stringify({ effort }) }));
     } catch (err) {
       setError((err as Error).message);
     }
@@ -249,16 +262,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
       <header className="flex items-center gap-1.5 border-b border-line px-3 py-2">
         <Icon name="chat" className="h-4 w-4 text-accent" />
         <span className="text-sm font-semibold">Geomis</span>
-        <select
-          value={current?.alias ?? ""}
-          onChange={(e) => changeModel(e.target.value)}
-          disabled={!conversation}
-          className="ml-auto max-w-32 truncate rounded-md border border-line bg-ground px-1.5 py-1 text-xs"
-          aria-label="Modelo"
-        >
-          {current && !models.some((m) => m.alias === current.alias) && <option value={current.alias}>{current.alias}</option>}
-          {models.map((m) => <option key={m.alias} value={m.alias}>{m.label}</option>)}
-        </select>
+        <span className="ml-auto" />
         {conv && (conv.mine ? (
           <button
             onClick={() => { setShowSharing((s) => !s); setShowRecent(false); }}
@@ -418,6 +422,10 @@ export function Chat({ onClose }: { onClose?: () => void }) {
             ))}
             {uploading > 0 && <span className="rounded-lg border border-dashed border-line px-2 py-0.5 text-[11px] text-faint">Lendo arquivo…</span>}
           </div>
+        )}
+        {current && (
+          <ModelPopover groups={models} alias={current.alias} label={current.label} effort={current.effort} efforts={current.efforts}
+            note={current.note} disabled={!conversation || sending} onModel={changeModel} onEffort={changeEffort} />
         )}
         <div
           onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}

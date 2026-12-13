@@ -22,13 +22,13 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["POST", /^sessions\/revoke-all$/],
   // agente
   ["GET", /^agent\/models$/],
-  ["GET", /^agent\/model$/],
-  ["PUT", /^agent\/model$/],
+  ["GET", /^agent\/defaults$/],
+  ["PUT", /^agent\/defaults$/],
   ["POST", /^agent\/(chat|attachments)$/],
   ["GET", /^agent\/conversations(\/current)?$/],
   ["POST", /^agent\/conversations$/],
   ["GET", new RegExp(`^agent/conversations/${UUID}(/messages|/model|/sharing)?$`)],
-  ["PUT", new RegExp(`^agent/conversations/${UUID}/(model|sharing)$`)],
+  ["PUT", new RegExp(`^agent/conversations/${UUID}/(model|effort|sharing)$`)],
   // chaves de IA do usuário (REGRAS.md 19.3)
   ["GET", /^agent\/credentials$/],
   ["PUT", /^agent\/credentials\/(anthropic|openai|compat)$/],

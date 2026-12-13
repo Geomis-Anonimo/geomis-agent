@@ -30,11 +30,14 @@ public class ConversationService {
     private final ConversationMessageRepository messages;
     private final ConversationShareRepository shares;
     private final UsuarioService usuarios;
+    private final AgentDefaultRepository defaults;
     private final ModelCatalog.Choice defaultChoice;
     private final Optional<ModelCatalog.Choice> fallback;
 
     public ConversationService(AgentConversationRepository conversations, ConversationMessageRepository messages,
-                               ConversationShareRepository shares, UsuarioService usuarios, GeomisProperties props) {
+                               ConversationShareRepository shares, UsuarioService usuarios, AgentDefaultRepository defaults,
+                               GeomisProperties props) {
+        this.defaults = defaults;
         this.conversations = conversations;
         this.messages = messages;
         this.shares = shares;
@@ -44,11 +47,54 @@ public class ConversationService {
         this.fallback = ModelCatalog.resolve(props.agentFallbackModel());
     }
 
-    /** Conversa pelo id interno. Nova (WhatsApp): o dono é o usuário atual. */
+    /** Padrão de modelo + esforço de um dono (Configurações → Modelo). Só o e-mail do usuário atual chega aqui. */
+    public record Padrao(ModelCatalog.Choice choice, String effort) {}
+
+    @Transactional(readOnly = true)
+    public Optional<Padrao> padrao(String owner) {
+        return defaults.findById(owner).flatMap(d -> ModelCatalog.resolve(d.getModelAlias())
+                .map(ch -> new Padrao(ch, validEffort(d.getEffort(), ch))));
+    }
+
+    /** Padrão do servidor (AGENT_DEFAULT_MODEL), sem esforço: último recurso quando o dono não escolheu nada. */
+    public Padrao padraoDoServidor() {
+        return new Padrao(defaultChoice, null);
+    }
+
+    /** O esforço salvo só vale se o modelo ainda o aceita; senão, o mais próximo. */
+    private static String validEffort(String effort, ModelCatalog.Choice ch) {
+        return effort == null ? null : ModelCatalog.nearestEffort(effort, ModelCatalog.supportedEfforts(ch.provider(), ch.model()));
+    }
+
+    /** Conversa pelo id interno. Nova (WhatsApp): o dono é o usuário atual e vale o padrão dele (senão AGENT_DEFAULT_MODEL). */
     @Transactional
     public AgentConversation getOrCreate(String conversationId) {
-        return conversations.findById(conversationId)
-                .orElseGet(() -> conversations.save(new AgentConversation(conversationId, defaultChoice, Atual.email())));
+        return conversations.findById(conversationId).orElseGet(() -> {
+            String owner = Atual.email();
+            Optional<Padrao> pad = padrao(owner);
+            AgentConversation c = new AgentConversation(conversationId, pad.map(Padrao::choice).orElse(defaultChoice), owner);
+            pad.map(Padrao::effort).ifPresent(c::setEffort);
+            return conversations.save(c);
+        });
+    }
+
+    /** Ao salvar o padrão, a conversa vazia do dono (ainda sem mensagem) passa a usá-lo; as com mensagem não mudam. */
+    @Transactional
+    public void aplicarPadraoNaVazia(String owner) {
+        Optional<Padrao> pad = padrao(owner);
+        if (pad.isEmpty()) return;
+        conversations.vaziaDoDono(owner).ifPresent(c -> {
+            c.apply(pad.get().choice());
+            c.setEffort(pad.get().effort());
+        });
+    }
+
+    /** Esforço da conversa. Quem chama já conferiu que o modelo da conversa o aceita (ModeloService). */
+    @Transactional
+    public AgentConversation setEffort(String conversationId, String effort) {
+        AgentConversation c = getOrCreate(conversationId);
+        c.setEffort(effort);
+        return conversations.save(c);
     }
 
     @Transactional
@@ -95,15 +141,29 @@ public class ConversationService {
         return conversations.recentes(email, PageRequest.of(0, Math.min(Math.max(limit, 1), 100)));
     }
 
-    /** Conversa nova. Reaproveita uma vazia, se houver; herda o modelo da última usada. */
+    /**
+     * Conversa nova. Reaproveita uma vazia, se houver. Modelo e esforço: o padrão do dono (Configurações);
+     * sem padrão, os da última conversa usada; sem nada disso, AGENT_DEFAULT_MODEL (REGRAS.md 11.2).
+     */
     @Transactional
     public AgentConversation webCreate(String owner) {
         Optional<AgentConversation> empty = conversations.vaziaDoDono(owner);
-        if (empty.isPresent()) return empty.get();
-        ModelCatalog.Choice choice = conversations.findFirstByOwnerOrderByUpdatedAtDesc(owner)
-                .flatMap(c -> ModelCatalog.resolve(c.getModelAlias()))
-                .orElse(defaultChoice);
-        return conversations.save(AgentConversation.web(owner, choice));
+        if (empty.isPresent()) return empty.get(); // a escolha feita nela (se houve) fica
+        Padrao p = padraoEfetivo(owner);
+        return conversations.save(AgentConversation.web(owner, p.choice(), p.effort()));
+    }
+
+    /** O que uma conversa nova do dono usa: o padrão dele, senão o da última conversa usada, senão AGENT_DEFAULT_MODEL. */
+    @Transactional(readOnly = true)
+    public Padrao padraoEfetivo(String owner) {
+        Optional<Padrao> pad = padrao(owner);
+        if (pad.isPresent()) return pad.get();
+        Optional<AgentConversation> last = conversations.findFirstByOwnerOrderByUpdatedAtDesc(owner);
+        for (AgentConversation c : last.stream().toList()) {
+            Optional<ModelCatalog.Choice> ch = ModelCatalog.resolve(c.getModelAlias());
+            if (ch.isPresent()) return new Padrao(ch.get(), validEffort(c.getEffort(), ch.get()));
+        }
+        return padraoDoServidor();
     }
 
     /** Conversa que o painel abre sem escolha: a mais recente do próprio usuário, ou uma nova. */

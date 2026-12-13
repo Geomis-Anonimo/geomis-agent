@@ -11,6 +11,15 @@ export type Auth = "owner" | "apikey" | "server-apikey";
 /** Por onde o usuário está falando: o painel web ou o grupo do agente no WhatsApp. */
 export type Channel = "web" | "whatsapp";
 
+/** Esforço do app (o backend já conferiu que o modelo o aceita). Cada provedor converte para o parâmetro nativo. */
+export type Effort = "baixo" | "medio" | "alto" | "extra" | "max";
+export const EFFORTS: Effort[] = ["baixo", "medio", "alto", "extra", "max"];
+
+/** Claude (Agent SDK, opção effort) e OpenAI (reasoning.effort) usam os mesmos nomes nos níveis que aceitam. */
+export function nativeEffort(effort: Effort): "low" | "medium" | "high" | "xhigh" | "max" {
+  return { baixo: "low", medio: "medium", alto: "high", extra: "xhigh", max: "max" }[effort] as "low" | "medium" | "high" | "xhigh" | "max";
+}
+
 export interface HistoryMessage {
   role: "user" | "assistant";
   content: string;
@@ -28,6 +37,8 @@ export interface ChatRequest {
   provider: Provider;
   channel: Channel;
   model?: string;
+  /** Só Claude e OpenAI, e só em modelo que aceita esforço. Ausente = padrão do modelo. */
+  effort?: Effort;
   /** Sessão do Claude Agent SDK, só quando a conversa continua no Claude. */
   sessionId?: string;
   /** Histórico guardado pelo Geomis (Postgres). Usado quando não há sessão para retomar. */

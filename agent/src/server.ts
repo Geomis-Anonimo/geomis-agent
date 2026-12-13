@@ -4,7 +4,8 @@ import { runClaude } from "./providers/claude.js";
 import { runOpenAI } from "./providers/openai.js";
 import { runCompat } from "./providers/compat.js";
 import { parseTools, toolsConfigured } from "./tools.js";
-import type { Auth, Channel, ChatRequest, HistoryMessage, Provider } from "./types.js";
+import { listModels } from "./models.js";
+import { EFFORTS, type Auth, type Channel, type ChatRequest, type Effort, type HistoryMessage, type Provider } from "./types.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN ?? "";
@@ -91,6 +92,7 @@ function parseChatRequest(raw: unknown): ChatRequest {
   const channel: Channel = body.channel === "web" ? "web" : "whatsapp";
   const modelRe = provider === "compat" ? COMPAT_MODEL : MODEL;
   const model = typeof body.model === "string" && modelRe.test(body.model) ? body.model : undefined;
+  const effort = provider !== "compat" && EFFORTS.includes(body.effort as Effort) ? (body.effort as Effort) : undefined;
   const auth = AUTHS.includes(body.auth as Auth) ? (body.auth as Auth) : undefined;
   if (!auth) throw new HttpError(400, "auth inválido");
   const apiKey = typeof body.apiKey === "string" && API_KEY.test(body.apiKey) ? body.apiKey : undefined;
@@ -121,6 +123,7 @@ function parseChatRequest(raw: unknown): ChatRequest {
     provider,
     channel,
     model,
+    effort,
     sessionId: provider === "claude" ? sessionId : undefined,
     history,
     runId,
@@ -148,6 +151,17 @@ const server = createServer(async (req, res) => {
       const result =
         chat.provider === "openai" ? await runOpenAI(chat) : chat.provider === "compat" ? await runCompat(chat) : await runClaude(chat);
       return send(res, 200, result);
+    }
+
+    // Lista de modelos de um provedor (o backend guarda em cache e filtra só chat). A chave do usuário vem na requisição.
+    if (req.method === "POST" && req.url === "/v1/models") {
+      const body = (await readJson(req)) as Record<string, unknown>;
+      const provider = body.provider === "openai" ? "openai" : body.provider === "claude" ? "claude" : undefined;
+      const auth = AUTHS.includes(body.auth as Auth) ? (body.auth as Auth) : undefined;
+      if (!provider || !auth) throw new HttpError(400, "provider/auth inválidos");
+      const apiKey = typeof body.apiKey === "string" && API_KEY.test(body.apiKey) ? body.apiKey : undefined;
+      if (auth === "apikey" && !apiKey) throw new HttpError(400, "apiKey inválida");
+      return send(res, 200, await listModels(provider, auth, apiKey));
     }
 
     send(res, 404, { message: "Não encontrado" });
