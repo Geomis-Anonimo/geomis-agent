@@ -3,7 +3,13 @@ package com.geomis.command;
 /** Comando do WhatsApp. Executado pelo Java, sem IA. */
 public interface Command {
 
-    record Context(String chatJid, String args) {}
+    /**
+     * @param chatJid        chat do WhatsApp onde o comando foi enviado
+     * @param conversationId conversa ativa do chat (a ligada por /continuar-conversa, ou o próprio JID)
+     */
+    record Context(String chatJid, String args, String conversationId) {
+        public Context(String chatJid, String args) { this(chatJid, args, chatJid); }
+    }
 
     /** Nome completo, ex.: "/listar-monitoramentos". Padrão /<ação>-<recurso>. */
     String name();

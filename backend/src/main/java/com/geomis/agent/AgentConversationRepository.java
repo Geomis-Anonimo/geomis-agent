@@ -36,4 +36,9 @@ public interface AgentConversationRepository extends JpaRepository<AgentConversa
 
     /** Última conversa mexida (para herdar o modelo escolhido). */
     Optional<AgentConversation> findFirstByOwnerOrderByUpdatedAtDesc(String owner);
+
+    /** Conversas do dono (do app e do WhatsApp) com mensagem, a mais recente primeiro. */
+    @Query("select c from AgentConversation c where c.lastMessageAt is not null and c.owner = :owner "
+            + "order by c.lastMessageAt desc")
+    List<AgentConversation> minhasConversas(String owner, Pageable page);
 }

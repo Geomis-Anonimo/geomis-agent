@@ -8,6 +8,7 @@ import com.geomis.command.GeneralCommands;
 import com.geomis.command.TemplateHandler;
 import com.geomis.monitor.MonitorWatcher;
 import com.geomis.settings.SettingsService;
+import com.geomis.tools.ToolCatalog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -31,11 +32,14 @@ public class MessageRouter {
     private final Executor webhookExecutor;
     private final Executor agentExecutor;
     private final SendPolicy policy;
+    private final ChatConversas chats;
 
     public MessageRouter(AgentMessenger messenger, SettingsService settings, CommandService commands,
                          List<TemplateHandler> templates, MonitorWatcher watcher, AgentClient agent,
                          @Qualifier("webhookExecutor") Executor webhookExecutor,
-                         @Qualifier("agentExecutor") Executor agentExecutor, SendPolicy policy) {
+                         @Qualifier("agentExecutor") Executor agentExecutor, SendPolicy policy,
+                         ChatConversas chats) {
+        this.chats = chats;
         this.policy = policy;
         this.messenger = messenger;
         this.settings = settings;
@@ -83,7 +87,7 @@ public class MessageRouter {
 
         switch (res) {
             case CommandResolver.Match m ->
-                    messenger.send(chatJid, commands.run(m.name(), new Command.Context(chatJid, m.args())));
+                    messenger.send(chatJid, commands.run(m.name(), new Command.Context(chatJid, m.args(), chats.ativa(chatJid))));
             case CommandResolver.Typo t ->
                     messenger.send(chatJid, CommandService.typoMessage(t));
             case CommandResolver.NotCommand n -> {
@@ -100,7 +104,7 @@ public class MessageRouter {
 
     private void askAgent(String chatJid, String text) {
         try {
-            messenger.send(chatJid, agent.chat(chatJid, text));
+            messenger.send(chatJid, agent.chat(chats.ativa(chatJid), text, null, ToolCatalog.CHANNEL_WHATSAPP));
         } catch (Exception e) {
             log.error("Falha ao falar com o agente", e);
             messenger.send(chatJid, "⚠️ Não consegui falar com o agente agora. Tente de novo em instantes.");
