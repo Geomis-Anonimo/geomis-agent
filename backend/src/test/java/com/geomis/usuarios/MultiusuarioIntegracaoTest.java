@@ -328,10 +328,12 @@ class MultiusuarioIntegracaoTest {
                 org.mockito.ArgumentMatchers.eq(carla), org.mockito.ArgumentMatchers.eq("senha errada"),
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq("203.0.113.7"),
                 org.mockito.ArgumentMatchers.eq("Navegador de teste"), org.mockito.ArgumentMatchers.isNull());
-        // 5º erro bloqueia: 429 com o tempo e aviso de bloqueio
+        // 5º erro bloqueia: 429 genérico e aviso de bloqueio (com o tempo) por e-mail
         BusinessException e = assertThrows(BusinessException.class, () -> login.requestCode(carla, "senha-errada-123", null, origem));
         assertEquals(429, e.status().value());
-        assertTrue(e.getMessage().contains("10 min"), e.getMessage());
+        // Mensagem genérica: não entrega o tempo nem o limite (o tempo só vai no e-mail ao dono)
+        assertEquals("Muitas tentativas erradas. Tente de novo mais tarde.", e.getMessage());
+        assertFalse(e.getMessage().matches(".*\\d.*"), e.getMessage());
         org.mockito.Mockito.verify(mailer).sendAlert(org.mockito.ArgumentMatchers.eq(carla), org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq("10 min"));

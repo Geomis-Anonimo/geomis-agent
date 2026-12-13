@@ -207,7 +207,7 @@ public class SiteService {
         if (opt.isEmpty() || !"senha".equals(opt.get().getAcesso())) return Optional.empty();
         Site site = opt.get();
         String key = "site:" + site.getSlug();
-        if (passwordLimiter.isBlocked(key)) throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS, "Muitas tentativas. Tente em 15 minutos.");
+        if (passwordLimiter.isBlocked(key)) throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS, "Muitas tentativas. Tente de novo mais tarde.");
         if (!SiteTokens.checkPassword(senha == null ? "" : senha, site.getSenhaHash())) {
             passwordLimiter.recordFailure(key);
             return Optional.empty();

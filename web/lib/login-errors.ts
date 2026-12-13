@@ -1,12 +1,8 @@
 /**
- * Mensagem de bloqueio do backend ("Muitas tentativas erradas. Tente de novo em 10 min.").
- * Só repassa se tiver esse formato; qualquer outra coisa vira a mensagem genérica.
+ * Mensagem de bloqueio por tentativas erradas. Texto fixo e genérico de propósito: não diz quanto falta
+ * nem quantas tentativas existem, para não ensinar o ritmo a um robô.
  */
-export async function bloqueio(res: Response): Promise<string> {
-  const data = (await res.json().catch(() => ({}))) as { message?: unknown };
-  const m = typeof data.message === "string" ? data.message : "";
-  return /^Muitas tentativas[\w\s.,áéíóúãõç]{0,80}$/i.test(m) ? m : "Muitas tentativas erradas. Aguarde alguns minutos.";
-}
+export const BLOQUEIO = "Muitas tentativas erradas. Tente de novo mais tarde.";
 
 /**
  * IP do navegador para o aviso de tentativa errada (REGRAS.md 10.4). Em produção quem põe é o Cloudflare

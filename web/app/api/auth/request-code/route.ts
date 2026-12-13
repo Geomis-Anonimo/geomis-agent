@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { backendFetch, sameOrigin } from "@/lib/backend";
-import { bloqueio, clientIp } from "@/lib/login-errors";
+import { BLOQUEIO, clientIp } from "@/lib/login-errors";
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 
@@ -32,7 +32,7 @@ export async function POST(req: Request) {
     });
     if (res.status === 401) return NextResponse.json({ message: "E-mail ou senha inválidos." }, { status: 401 });
     if (res.status === 400) return NextResponse.json({ message: "Confirme a verificação (captcha) e tente de novo." }, { status: 400 });
-    if (res.status === 429) return NextResponse.json({ message: await bloqueio(res) }, { status: 429 });
+    if (res.status === 429) return NextResponse.json({ message: BLOQUEIO }, { status: 429 });
     if (!res.ok) return NextResponse.json({ message: "Não foi possível entrar agora" }, { status: 502 });
     return NextResponse.json(await res.json(), { status: 202 });
   } catch {

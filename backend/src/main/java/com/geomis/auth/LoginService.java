@@ -155,12 +155,13 @@ public class LoginService {
         bloqueado(email);
     }
 
-    /** Bloqueado por erros demais: 429 dizendo quanto falta. */
+    /** Mensagem do bloqueio: genérica de propósito, não diz quanto falta nem quantas tentativas há. */
+    static final String BLOQUEADO = "Muitas tentativas erradas. Tente de novo mais tarde.";
+
+    /** Bloqueado por erros demais: 429 genérico (o tempo restante só vai no e-mail de aviso ao dono da conta). */
     private void bloqueado(String email) {
-        var falta = limiter.restante(email);
-        if (falta.isPresent()) {
-            throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS,
-                    "Muitas tentativas erradas. Tente de novo em " + LoginRateLimiter.minutos(falta.get()) + ".");
+        if (limiter.restante(email).isPresent()) {
+            throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS, BLOQUEADO);
         }
     }
 

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { backendFetch, sameOrigin } from "@/lib/backend";
-import { bloqueio, clientIp } from "@/lib/login-errors";
+import { BLOQUEIO, clientIp } from "@/lib/login-errors";
 import { SESSION_COOKIE, cookieOptions } from "@/lib/session";
 
 export async function POST(req: Request) {
@@ -23,7 +23,7 @@ export async function POST(req: Request) {
       headers: clientIp(req) ? { "X-Client-IP": clientIp(req)! } : {},
       body: JSON.stringify({ email: body.email.trim(), code: body.code, remember: body.remember === true }),
     });
-    if (res.status === 429) return NextResponse.json({ message: await bloqueio(res) }, { status: 429 });
+    if (res.status === 429) return NextResponse.json({ message: BLOQUEIO }, { status: 429 });
     if (!res.ok) return NextResponse.json({ message: "Código inválido ou expirado." }, { status: 401 });
     const { token, expiresAt } = (await res.json()) as { token: string; expiresAt: string };
     const response = NextResponse.json({ ok: true });

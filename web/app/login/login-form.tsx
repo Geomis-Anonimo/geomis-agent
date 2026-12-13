@@ -179,9 +179,6 @@ export function LoginForm({ siteKey }: { siteKey: string | null }) {
               >
                 {loading ? "Conferindo…" : "Continuar"}
               </button>
-              <p className="text-center text-xs leading-relaxed text-faint">
-                5 tentativas erradas (senha ou código) bloqueiam por 10 min; mais 5, por 30 min.
-              </p>
             </form>
           ) : (
             <div className="flex flex-col gap-5">

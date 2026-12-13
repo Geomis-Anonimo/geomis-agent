@@ -127,7 +127,7 @@ export async function POST(req: Request, ctx: Ctx) {
   const volta = safeReturnPath(form.get("volta"));
 
   const res = await backendFetch("/sites-serve/password", { method: "POST", body: JSON.stringify({ slug: p.slug, senha }) });
-  if (res.status === 429) return html(passwordPage(p.slug, volta, "Muitas tentativas. Tente em 15 minutos."), 429);
+  if (res.status === 429) return html(passwordPage(p.slug, volta, "Muitas tentativas. Tente de novo mais tarde."), 429);
   const data = (await res.json().catch(() => ({}))) as { ok?: boolean; token?: string };
   if (!data.ok || !data.token) return html(passwordPage(p.slug, volta, "Senha incorreta."), 401);
   const out = NextResponse.redirect(origin + volta, 303);
