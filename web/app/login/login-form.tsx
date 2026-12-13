@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Turnstile } from "@/components/turnstile";
+import { Logo } from "@/components/logo";
 
 type Step = "email" | "code";
 
@@ -121,8 +122,7 @@ export function LoginForm({ siteKey }: { siteKey: string | null }) {
 
       <section className="flex w-full items-center justify-center bg-panel px-6 lg:w-[560px] lg:flex-none">
         <div className="w-full max-w-[380px]">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/icons/maskable-512.png" alt="" className="mb-6 h-14 w-14 rounded-2xl lg:hidden" />
+          <Logo className="mb-6 h-14 w-14 object-contain lg:hidden" />
 
           {step === "email" ? (
             <form onSubmit={requestCode} className="flex flex-col gap-5">
