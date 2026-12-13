@@ -653,8 +653,13 @@ Como isso é garantido (repositório privado no plano gratuito: **não há prote
   produção; um PR que tentasse mudá-la seria recusado por ela.
 - **CI**: o job `core-protegido` falha em PR de branch `agente/*` que toque o core.
 - O job que roda a IA não tem token de escrita; o merge usa o token do backend (`EVOLUCAO_GITHUB_TOKEN`), que a IA nunca vê.
-- Ainda assim, quem tem o token do backend ou acesso de escrita ao repositório consegue dar push na `main`
-  (é o caso do desenvolvimento pelo VS Code até a fase 5).
+- Ainda assim, quem tem o token do backend ou acesso de escrita ao repositório consegue dar push na `main`.
+- **Claude Code local (VS Code)**: não dá push na `main` nem faz merge de PR. O hook
+  `.claude/hooks/bloquear-push-main.mjs` (PreToolUse em Bash/PowerShell, ligado em `.claude/settings.json`) recusa
+  push para `main`/`master` (explícito, `--all`/`--mirror` ou `git push` estando na `main`) e `gh pr merge`; o
+  `settings.json` também nega ao Claude editar `.claude/**`. Ele trabalha em branch `claude/<assunto>`, faz o push dela
+  e abre o PR (o CI roda no PR); **o merge é do dono**, e o merge na `main` dispara o deploy como antes.
+  É uma trava do Claude Code, não do GitHub: o dono continua podendo dar push na `main` pelo terminal.
 
 ### 18.4 Homologação (`deploy/k8s/overlays/hml`, `hml.yml`, `scripts/vps/deploy-geomis-hml.sh`)
 - Namespace `geomis-hml`, **desligado por padrão** (réplicas 0), ResourceQuota de 2,5 GiB de memória.
@@ -690,8 +695,7 @@ Como isso é garantido (repositório privado no plano gratuito: **não há prote
 2. ~~Workflow `agente-codigo.yml` + pedidos no backend + tela "Evoluções".~~ Feito.
 3. ~~Homologação: overlay, imagens `hml-<7>`, subir/desligar, entrada assinada.~~ Feito.
 4. ~~Aprovar/rejeitar no painel (merge com checagem do core) e "Voltar versão".~~ Feito.
-5. **Por último**, com tudo testado: tirar o push direto na `main` de quem desenvolve pelo VS Code (Claude Code
-   local) e passar a usar só PR. Até lá o desenvolvimento continua com commit e push na `main`.
+5. ~~Tirar o push direto na `main` do Claude Code local e passar a usar só PR (ver 18.3).~~ Feito.
 
 ## 19. Vários usuários
 
