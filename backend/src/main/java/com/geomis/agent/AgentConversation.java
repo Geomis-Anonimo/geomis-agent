@@ -11,10 +11,15 @@ public class AgentConversation {
     public static final String PRIVADO = "PRIVADO";
     public static final String COMPARTILHADO = "COMPARTILHADO";
     public static final String PUBLICO = "PUBLICO";
+    static final String WEB_PREFIX = "web:";
 
     @Id
     @Column(name = "conversation_id")
     private String conversationId;
+
+    /** Id público (uuid) que o painel usa. Nas conversas "web:<uuid>" é o próprio uuid; no WhatsApp é um uuid à parte. */
+    @Column(name = "public_id", nullable = false, updatable = false)
+    private UUID publicId;
 
     @Column(nullable = false)
     private String provider;
@@ -53,11 +58,12 @@ public class AgentConversation {
 
     /** Conversa nova do painel. */
     public static AgentConversation web(String owner, ModelCatalog.Choice choice) {
-        return new AgentConversation("web:" + UUID.randomUUID(), choice, owner);
+        return new AgentConversation(WEB_PREFIX + UUID.randomUUID(), choice, owner);
     }
 
     public AgentConversation(String conversationId, ModelCatalog.Choice choice, String owner) {
         this.conversationId = conversationId;
+        this.publicId = conversationId.startsWith(WEB_PREFIX) ? UUID.fromString(conversationId.substring(WEB_PREFIX.length())) : UUID.randomUUID();
         this.owner = owner;
         apply(choice);
     }
@@ -115,8 +121,11 @@ public class AgentConversation {
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public OffsetDateTime getLastMessageAt() { return lastMessageAt; }
 
-    /** Id que o painel usa: o uuid, sem o prefixo "web:". */
+    /** Conversa criada no painel (id "web:<uuid>"). As outras são do WhatsApp (id = JID do chat). */
+    public boolean isWeb() { return conversationId.startsWith(WEB_PREFIX); }
+
+    /** Id que o painel usa (uuid). */
     public String publicId() {
-        return conversationId.startsWith("web:") ? conversationId.substring(4) : conversationId;
+        return publicId.toString();
     }
 }

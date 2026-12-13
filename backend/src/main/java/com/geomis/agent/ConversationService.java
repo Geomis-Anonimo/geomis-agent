@@ -86,7 +86,10 @@ public class ConversationService {
 
     // ---------- conversas do painel (Recentes) ----------
 
-    /** Recentes do usuário: as dele, as compartilhadas com ele e as públicas. Conversas vazias não entram. */
+    /**
+     * Recentes do usuário: as dele (do app e do WhatsApp), as compartilhadas com ele e as públicas.
+     * Conversas vazias não entram.
+     */
     @Transactional(readOnly = true)
     public List<AgentConversation> webRecent(String email, int limit) {
         return conversations.recentes(email, PageRequest.of(0, Math.min(Math.max(limit, 1), 100)));
@@ -128,6 +131,7 @@ public class ConversationService {
 
     boolean canAccess(String email, AgentConversation c) {
         if (email.equals(c.getOwner())) return true;
+        if (!c.isWeb()) return false; // conversa do WhatsApp: só o dono, nunca compartilhada nem pública
         return switch (c.getVisibilidade()) {
             case AgentConversation.PUBLICO -> true;
             case AgentConversation.COMPARTILHADO -> shares.existsByConversationIdAndEmail(c.getConversationId(), email);
@@ -148,6 +152,7 @@ public class ConversationService {
     @Transactional
     public AgentConversation setVisibility(String owner, String publicId, String visibilidade, Collection<String> emails) {
         AgentConversation c = webOwned(owner, publicId);
+        if (!c.isWeb()) throw new BusinessException("Conversas do WhatsApp são sempre privadas.");
         String v = visibilidade == null ? "" : visibilidade.toUpperCase(Locale.ROOT);
         if (!Set.of(AgentConversation.PRIVADO, AgentConversation.COMPARTILHADO, AgentConversation.PUBLICO).contains(v)) {
             throw new BusinessException("Visibilidade inválida.");
@@ -177,7 +182,7 @@ public class ConversationService {
 
     private AgentConversation web(String publicId) {
         if (publicId == null || !WEB_ID.matcher(publicId).matches()) throw notFound();
-        return conversations.findById("web:" + publicId).orElseThrow(ConversationService::notFound);
+        return conversations.findByPublicId(java.util.UUID.fromString(publicId)).orElseThrow(ConversationService::notFound);
     }
 
     private static final java.util.regex.Pattern WEB_ID =

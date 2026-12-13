@@ -1,6 +1,9 @@
 package com.geomis.agent;
 
+import com.geomis.tools.ToolCatalog;
 import com.geomis.usuarios.UsuarioService;
+import com.geomis.whatsapp.WhatsAppGroup;
+import com.geomis.whatsapp.WhatsAppGroupRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -47,7 +50,7 @@ public class AgentController {
     public record MessageDto(Long id, String role, String content, String provider, String model, OffsetDateTime createdAt,
                              String author, String authorName, boolean mine) {}
     public record ConversationDto(String id, String title, String model, OffsetDateTime createdAt, OffsetDateTime lastMessageAt,
-                                  String visibility, boolean mine, String ownerName) {}
+                                  String visibility, boolean mine, String ownerName, String channel) {}
     public record SharingDto(String visibility, List<String> emails) {}
     public record SharingRequest(@NotBlank String visibility, @Size(max = 50) List<@Size(max = 255) String> emails) {}
 
@@ -56,9 +59,11 @@ public class AgentController {
     private final AttachmentService attachments;
     private final CredencialService credenciais;
     private final UsuarioService usuarios;
+    private final WhatsAppGroupRepository grupos;
 
     public AgentController(ConversationService conversations, AgentClient agent, AttachmentService attachments,
-                           CredencialService credenciais, UsuarioService usuarios) {
+                           CredencialService credenciais, UsuarioService usuarios, WhatsAppGroupRepository grupos) {
+        this.grupos = grupos;
         this.attachments = attachments;
         this.conversations = conversations;
         this.agent = agent;
@@ -73,7 +78,11 @@ public class AgentController {
         String me = owner(jwt);
         List<AgentConversation> list = conversations.webRecent(me, limit);
         Map<String, String> nomes = usuarios.nomes(list.stream().map(AgentConversation::getOwner).filter(Objects::nonNull).toList());
-        return list.stream().map(c -> dto(c, me, nomes)).toList();
+        Map<String, String> grupoPorJid = list.stream().anyMatch(c -> !c.isWeb())
+                ? grupos.findAllByOrderByNameAsc().stream().collect(java.util.stream.Collectors.toMap(
+                        WhatsAppGroup::getJid, WhatsAppGroup::getName, (a, b) -> a))
+                : Map.of();
+        return list.stream().map(c -> dto(c, me, nomes, grupoPorJid)).toList();
     }
 
     /** Conversa nova (reaproveita uma vazia). Só entra nos Recentes depois da 1ª mensagem. */
@@ -180,7 +189,7 @@ public class AgentController {
                .append(AttachmentService.bloco(anexos));
         }
         String text = anexos.isEmpty() ? req.text() : req.text() + "\n" + AttachmentService.marca(anexos);
-        return new ChatResponse(agent.chat(c.getConversationId(), text, ctx.toString()), c.publicId(), false);
+        return new ChatResponse(agent.chat(c.getConversationId(), text, ctx.toString(), ToolCatalog.CHANNEL_WEB), c.publicId(), false);
     }
 
     /** Texto do comentário, se a mensagem for "/apenas-comentario ..."; null se não for. */
@@ -243,10 +252,21 @@ public class AgentController {
     }
 
     private ConversationDto dto(AgentConversation c, String me, Map<String, String> nomes) {
+        return dto(c, me, nomes, Map.of());
+    }
+
+    /** Conversa do WhatsApp: título = nome do grupo ou "WhatsApp (privado)"; sem isso, a 1ª mensagem. */
+    private ConversationDto dto(AgentConversation c, String me, Map<String, String> nomes, Map<String, String> grupoPorJid) {
         boolean mine = me.equals(c.getOwner());
         String ownerName = mine ? null : nomes.getOrDefault(c.getOwner(), usuarios.nome(c.getOwner()));
-        return new ConversationDto(c.publicId(), c.getTitle(), c.getModelAlias(), c.getCreatedAt(), c.getLastMessageAt(),
-                c.getVisibilidade(), mine, ownerName);
+        String title = c.getTitle();
+        if (!c.isWeb()) {
+            String jid = c.getConversationId();
+            if (jid.endsWith("@g.us")) title = grupoPorJid.getOrDefault(jid, title);
+            else if (jid.endsWith("@s.whatsapp.net") || jid.endsWith("@lid")) title = "WhatsApp (privado)";
+        }
+        return new ConversationDto(c.publicId(), title, c.getModelAlias(), c.getCreatedAt(), c.getLastMessageAt(),
+                c.getVisibilidade(), mine, ownerName, c.isWeb() ? ToolCatalog.CHANNEL_WEB : ToolCatalog.CHANNEL_WHATSAPP);
     }
 
     private static String owner(Jwt jwt) {

@@ -12,13 +12,17 @@ public interface AgentConversationRepository extends JpaRepository<AgentConversa
 
     /**
      * Recentes do painel: as conversas do usuário, as compartilhadas com ele e as públicas.
-     * Só conversas do painel com mensagem, a mais nova primeiro.
+     * Só conversas com mensagem, a mais nova primeiro. As do WhatsApp (id sem "web:") entram só para o próprio dono.
      */
-    @Query("select c from AgentConversation c where c.conversationId like 'web:%' and c.lastMessageAt is not null and ("
-            + "c.owner = :email or c.visibilidade = 'PUBLICO' or (c.visibilidade = 'COMPARTILHADO' and exists ("
-            + "select 1 from ConversationShare s where s.conversationId = c.conversationId and s.email = :email))) "
+    @Query("select c from AgentConversation c where c.lastMessageAt is not null and ("
+            + "(c.conversationId like 'web:%' and (c.owner = :email or c.visibilidade = 'PUBLICO' or "
+            + "(c.visibilidade = 'COMPARTILHADO' and exists (select 1 from ConversationShare s "
+            + "where s.conversationId = c.conversationId and s.email = :email)))) "
+            + "or (c.conversationId not like 'web:%' and c.owner = :email)) "
             + "order by c.lastMessageAt desc")
     List<AgentConversation> recentes(String email, Pageable page);
+
+    Optional<AgentConversation> findByPublicId(java.util.UUID publicId);
 
     /** Só as do próprio usuário (a conversa que o painel abre sem escolha). */
     @Query("select c from AgentConversation c where c.conversationId like 'web:%' and c.lastMessageAt is not null "

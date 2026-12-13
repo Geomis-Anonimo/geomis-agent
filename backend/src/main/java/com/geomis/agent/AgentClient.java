@@ -74,6 +74,14 @@ public class AgentClient {
      *                no histórico fica apenas o texto do usuário, para não inchar as próximas conversas.
      */
     public String chat(String conversationId, String text, String context) {
+        return chat(conversationId, text, context, ToolCatalog.channelOf(conversationId));
+    }
+
+    /**
+     * @param channel canal de quem escreve agora ("web" ou "whatsapp"): define o prompt, a formatação e as ferramentas.
+     *                O painel continua uma conversa do WhatsApp (id = JID) com channel "web", sem enviar nada ao WhatsApp.
+     */
+    public String chat(String conversationId, String text, String context, String channel) {
         String actor = Atual.email();
         String nome = usuarios.nome(actor);
         AgentConversation conv = conversations.getOrCreate(conversationId);
@@ -91,12 +99,12 @@ public class AgentClient {
                   + "\n---\nMensagem de " + nome + ":\n" + fala;
         String prompt = mascara.ocultar(prompt0);
 
-        ChatResponse res = call(conv, acesso.get(), actor, nome, prompt, history, mascara, true);
+        ChatResponse res = call(conv, acesso.get(), actor, nome, prompt, history, mascara, true, channel);
 
         // Sessão do Claude perdida (ex.: volume apagado): tenta de novo só com o histórico do Postgres
         if (res.failed() && !res.limit() && "claude".equals(conv.getProvider()) && conv.getClaudeSessionId() != null) {
             log.info("Retomada da sessão do Claude falhou; usando o histórico do Geomis");
-            res = call(conv, acesso.get(), actor, nome, prompt, history, mascara, false);
+            res = call(conv, acesso.get(), actor, nome, prompt, history, mascara, false, channel);
         }
 
         String notice = "";
@@ -107,7 +115,7 @@ public class AgentClient {
             if (fb.isPresent() && fbAcesso.isPresent()) {
                 String from = conv.getModelAlias();
                 AgentConversation switched = conversations.setModel(conversationId, fb.get().alias());
-                res = call(switched, fbAcesso.get(), actor, nome, prompt, history, mascara, false);
+                res = call(switched, fbAcesso.get(), actor, nome, prompt, history, mascara, false, channel);
                 notice = "⚠️ Limite do " + from + " atingido. Continuei com " + fb.get().alias()
                         + " (a conversa foi junto). Para voltar: /definir-modelo " + from + "\n\n";
             }
@@ -139,7 +147,7 @@ public class AgentClient {
 
     private ChatResponse call(AgentConversation conv, CredencialService.Acesso acesso, String actor, String nome,
                               String text, List<ConversationService.HistoryItem> history,
-                              CofreDeSegredos.Mascara mascara, boolean resumeSession) {
+                              CofreDeSegredos.Mascara mascara, boolean resumeSession, String channel) {
         Map<String, Object> body = new HashMap<>();
         body.put("text", text);
         body.put("provider", conv.getProvider());
@@ -157,7 +165,6 @@ public class AgentClient {
 
         // Ferramentas desta conversa (skills internas + MCPs ativos no canal), do usuário que mandou a mensagem.
         // O agente só recebe nome/descrição/esquema e um runId; quem executa e confere permissão é o backend.
-        String channel = ToolCatalog.channelOf(conv.getConversationId());
         body.put("channel", channel); // o prompt muda: painel (Markdown) ou grupo do WhatsApp
         List<ToolCatalog.ToolSpec> specs = tools.toolsFor(channel);
         RunRegistry.Run run = runs.open(actor, conv.getConversationId(), channel, conv.getProvider(), model,
