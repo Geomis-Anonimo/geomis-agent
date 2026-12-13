@@ -171,7 +171,7 @@ export function LoginForm({ siteKey }: { siteKey: string | null }) {
                 />
                 Lembrar este aparelho por 30 dias
               </label>
-              {error && <p className="rounded-md bg-red-500/10 px-3 py-2 text-sm text-danger">{error}</p>}
+              {error && <p className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
               <button
                 type="submit"
                 disabled={loading || (!!siteKey && !captcha)}
@@ -211,7 +211,7 @@ export function LoginForm({ siteKey }: { siteKey: string | null }) {
                   />
                 ))}
               </div>
-              {error && <p className="rounded-md bg-red-500/10 px-3 py-2 text-sm text-danger">{error}</p>}
+              {error && <p className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
               <button
                 onClick={() => verify(digits.join(""))}
                 disabled={loading || digits.some((d) => !d)}

@@ -14,6 +14,9 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["GET", /^me$/],
   ["PUT", /^me\/nome$/],
   ["PUT", /^me\/senha$/],
+  // cores do painel (Configurações › Aparência)
+  ["GET", /^aparencia$/],
+  ["PUT", /^aparencia$/],
   ["GET", /^pessoas$/],
   ["GET", /^sessions$/],
   ["POST", /^sessions\/revoke-all$/],

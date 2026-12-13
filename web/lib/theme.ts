@@ -1,5 +1,7 @@
 "use client";
 
+import { reapplyAppearance } from "./appearance";
+
 export type Theme = "light" | "dark" | "system";
 
 export function getTheme(): Theme {
@@ -21,4 +23,5 @@ export function applyTheme(t: Theme) {
   } catch {
     // sem armazenamento
   }
+  reapplyAppearance(); // o fundo do modo escolhido (claro/escuro/sistema)
 }
