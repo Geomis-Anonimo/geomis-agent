@@ -60,7 +60,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.preparar.outputs.base }}
           fetch-depth: 0
@@ -157,7 +157,7 @@ jobs:
     outputs:
       sha: ${{ steps.a.outputs.sha }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with: { ref: "${{ needs.preparar.outputs.base }}", fetch-depth: 0 }
       - uses: actions/download-artifact@v4
         with: { name: patch, path: "${{ runner.temp }}/evo" }
