@@ -25,7 +25,18 @@ import java.util.concurrent.atomic.AtomicLong;
 public class McpClient {
     /** Revisão mais recente suportada: é a que define elicitation { form: {} }. O servidor pode negociar uma anterior. */
     public static final String PROTOCOL_VERSION = "2025-11-25";
+    /** Revisão stateless (capabilities em cada requisição); usada só como fallback do -32021. */
+    public static final String STATELESS_PROTOCOL_VERSION = "2026-07-28";
     static final int MAX_RESPONSE_CHARS = 2_000_000;
+    static final int MAX_INPUT_ROUNDS = 3;
+    static final String META_PREFIX = "io.modelcontextprotocol/";
+
+    /** Erro JSON-RPC do servidor, com o código (ex.: -32021 confirmação exigida, -32020 cabeçalho divergente). */
+    public static class McpRpcException extends IOException {
+        private final Long code;
+        McpRpcException(Long code, String message) { super(message); this.code = code; }
+        public Long code() { return code; }
+    }
 
     public record RemoteTool(String name, String description, Map<String, Object> inputSchema,
                              Boolean readOnlyHint, Boolean destructiveHint) {}
@@ -136,13 +147,29 @@ public class McpClient {
     public CallResult callTool(String name, Map<String, Object> args) throws IOException {
         Map<String, Object> res;
         try {
-            res = request("tools/call", Map.of("name", name, "arguments", args == null ? Map.of() : args));
-        } catch (IOException e) {
-            if (unresolved != null || pendingApproval != null) {
-                return new CallResult(unresolved != null ? unresolved : "O servidor pediu confirmação: " + pendingApproval,
-                        true, List.copyOf(elicitationLog), pendingApproval);
+            res = callWithInputRounds(name, args);
+        } catch (McpRpcException e) {
+            if (e.code() != null && e.code() == -32021 && !STATELESS_PROTOCOL_VERSION.equals(protocolVersion)) {
+                // Fallback: servidor ainda exige confirmação mesmo com _meta; tenta a revisão stateless sem initialize.
+                traceNote("fallback -32021: tentando protocolVersion " + STATELESS_PROTOCOL_VERSION + " sem initialize");
+                protocolVersion = STATELESS_PROTOCOL_VERSION;
+                sessionId = null;
+                try {
+                    res = callWithInputRounds(name, args);
+                    traceNote("fallback funcionou com protocolVersion " + STATELESS_PROTOCOL_VERSION);
+                } catch (IOException e2) {
+                    traceNote("fallback não funcionou: " + e2.getMessage());
+                    return failed(e2);
+                }
+            } else {
+                return failed(e);
             }
-            throw e;
+        } catch (IOException e) {
+            return failed(e);
+        }
+        if (res == null) { // cancelado/pendente durante input_required
+            return new CallResult(unresolved != null ? unresolved : "O servidor pediu confirmação: " + pendingApproval,
+                    true, List.copyOf(elicitationLog), pendingApproval);
         }
         StringBuilder sb = new StringBuilder();
         if (res.get("content") instanceof List<?> content) {
@@ -162,6 +189,92 @@ public class McpClient {
         return new CallResult(text, isError, List.copyOf(elicitationLog), pendingApproval);
     }
 
+    private CallResult failed(IOException e) throws IOException {
+        if (unresolved != null || pendingApproval != null) {
+            return new CallResult(unresolved != null ? unresolved : "O servidor pediu confirmação: " + pendingApproval,
+                    true, List.copyOf(elicitationLog), pendingApproval);
+        }
+        throw e;
+    }
+
+    /**
+     * tools/call com o fluxo stateless (resultType = input_required): reenvia com inputResponses + requestState.
+     * Devolve null se a confirmação foi cancelada (unresolved/pendingApproval preenchidos).
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> callWithInputRounds(String name, Map<String, Object> args) throws IOException {
+        Map<String, Object> base = new LinkedHashMap<>();
+        base.put("name", name);
+        base.put("arguments", args == null ? Map.of() : args);
+        Map<String, Object> params = new LinkedHashMap<>(base);
+        for (int round = 0; ; round++) {
+            Map<String, Object> res = request("tools/call", params);
+            Object rt = res.get("resultType");
+            if (!("input_required".equals(rt) || "inputRequired".equals(rt))) return res;
+            Object req = res.get("inputRequests");
+            String state = res.get("requestState") instanceof String st ? st : null;
+            traceNote("resultType=" + rt + " inputRequests=" + (req instanceof Map<?, ?> rm ? rm.keySet() : req)
+                    + " requestState=" + truncate(state));
+            if (round >= MAX_INPUT_ROUNDS) {
+                throw new IOException("O servidor MCP pediu confirmação mais de " + MAX_INPUT_ROUNDS + " vezes seguidas");
+            }
+            if (!(req instanceof Map<?, ?> reqs) || reqs.isEmpty()) {
+                throw new IOException("O servidor MCP pediu dados (input_required) sem inputRequests");
+            }
+            Map<String, Object> responses = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> e : reqs.entrySet()) {
+                Map<String, Object> ir = e.getValue() instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
+                if (!"elicitation/create".equals(ir.get("method"))) {
+                    throw new IOException("O servidor MCP pediu algo que o cliente não suporta: " + ir.get("method"));
+                }
+                Map<String, Object> p = ir.get("params") instanceof Map<?, ?> pm ? (Map<String, Object>) pm : Map.of();
+                ElicitationDecision d = decide(p);
+                if (!"accept".equals(d.action())) return null;
+                Map<String, Object> r = new LinkedHashMap<>();
+                r.put("action", "accept");
+                r.put("content", d.content() == null ? Map.of() : d.content());
+                responses.put(String.valueOf(e.getKey()), r);
+            }
+            params = new LinkedHashMap<>(base);
+            params.put("inputResponses", responses);
+            if (state != null) params.put("requestState", state);
+            traceNote("reenvio tools/call (rodada " + (round + 2) + ") com inputResponses=" + responses.keySet()
+                    + " requestState=" + truncate(state));
+        }
+    }
+
+    private static String truncate(String s) {
+        if (s == null) return "(nenhum)";
+        return s.length() <= 24 ? s : s.substring(0, 24) + "…(" + s.length() + " chars)";
+    }
+
+    /** Aplica a política (handler), registra no histórico e marca pendência/erro quando não aceita. */
+    private ElicitationDecision decide(Map<String, Object> p) {
+        String message = p.get("message") instanceof String s ? s : "";
+        @SuppressWarnings("unchecked")
+        Map<String, Object> schema = p.get("requestedSchema") instanceof Map<?, ?> sm ? (Map<String, Object>) sm : Map.of();
+        ElicitationDecision d = elicitationHandler == null
+                ? new ElicitationDecision("cancel", null, "sem tratador de confirmação")
+                : elicitationHandler.handle(message, schema);
+        String action = d.action();
+        elicitationLog.add(OffsetDateTime.now() + " elicitation recebida: \""
+                + bodyHintText(message) + "\" → respondida: " + action + (d.note() == null ? "" : " (" + d.note() + ")"));
+        if (!"accept".equals(action)) {
+            if (d.note() != null && d.note().startsWith("campos:")) {
+                unresolved = "o servidor pediu: " + message + " — " + d.note();
+            } else if (d.note() != null && d.note().startsWith("sem aprovação")) {
+                pendingApproval = message;
+            }
+        }
+        return d;
+    }
+
+    private void traceNote(String text) {
+        if (trace == null) return;
+        trace.accept(new McpTraceStore.Entry(OffsetDateTime.now(), tracePath, "nota", null, null, null,
+                protocolVersion, sessionId, McpTraceStore.sanitize(text)));
+    }
+
     // ---------- transporte ----------
 
     private Map<String, Object> request(String method, Map<String, Object> params) throws IOException {
@@ -170,10 +283,16 @@ public class McpClient {
         msg.put("jsonrpc", "2.0");
         msg.put("id", id);
         msg.put("method", method);
+        if (!"initialize".equals(method)) params = withMeta(params);
         msg.put("params", params);
         String sent = MiniJson.stringify(msg);
+        String mcpName = "tools/call".equals(method) && params.get("name") instanceof String n ? n : null;
         traceMessage("enviado", sent, null, null);
-        HttpResponse<InputStream> resp = postStream(sent);
+        if (!"initialize".equals(method)) {
+            traceNote("cabeçalhos: MCP-Protocol-Version=" + protocolVersion + " Mcp-Method=" + method
+                    + (mcpName != null ? " Mcp-Name=" + mcpName : ""));
+        }
+        HttpResponse<InputStream> resp = send(sent, HttpResponse.BodyHandlers.ofInputStream(), method, mcpName);
 
         String sid = resp.headers().firstValue("Mcp-Session-Id").orElse(null);
         if (sid != null) sessionId = sid;
@@ -187,7 +306,14 @@ public class McpClient {
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
             String errBody = readLimited(resp.body());
             traceMessage("recebido", errBody, resp.statusCode(), sid);
-            throw new IOException("Servidor MCP respondeu " + resp.statusCode() + " (" + method + ")" + errorDetail(errBody));
+            Long code = errorCode(errBody);
+            if (code != null && code == -32020) {
+                traceNote("-32020 (cabeçalho × corpo divergente): enviado Mcp-Method=" + method
+                        + (mcpName != null ? " Mcp-Name=" + mcpName : "") + " MCP-Protocol-Version=" + protocolVersion);
+            }
+            String msgText = "Servidor MCP respondeu " + resp.statusCode() + " (" + method + ")" + errorDetail(errBody);
+            if (code != null) throw new McpRpcException(code, msgText);
+            throw new IOException(msgText);
         }
 
         String type = resp.headers().firstValue("Content-Type").orElse("");
@@ -200,11 +326,38 @@ public class McpClient {
             rpc = MiniJson.parseObject(raw);
         }
         if (rpc.get("error") instanceof Map<?, ?> err) {
-            throw new IOException(rpcError(err));
+            Long code = err.get("code") instanceof Number n ? n.longValue() : null;
+            throw new McpRpcException(code, rpcError(err));
         }
         if (!(rpc.get("result") instanceof Map<?, ?> result)) throw new IOException("Resposta do MCP sem resultado");
         @SuppressWarnings("unchecked") Map<String, Object> r = (Map<String, Object>) result;
         return r;
+    }
+
+    /** Código JSON-RPC de um corpo de erro HTTP, ou null. */
+    static Long errorCode(String body) {
+        if (body == null || !body.trim().startsWith("{")) return null;
+        try {
+            if (MiniJson.parseObject(body.trim()).get("error") instanceof Map<?, ?> err && err.get("code") instanceof Number n) {
+                return n.longValue();
+            }
+        } catch (RuntimeException ignored) {
+            // não é JSON-RPC
+        }
+        return null;
+    }
+
+    /** Mescla o _meta de toda requisição (stateless); chaves já existentes de outros autores são preservadas. */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> withMeta(Map<String, Object> params) {
+        Map<String, Object> out = new LinkedHashMap<>(params);
+        Map<String, Object> meta = out.get("_meta") instanceof Map<?, ?> m
+                ? new LinkedHashMap<>((Map<String, Object>) m) : new LinkedHashMap<>();
+        meta.put(META_PREFIX + "protocolVersion", protocolVersion);
+        meta.put(META_PREFIX + "clientInfo", Map.of("name", "geomis-agent", "version", "0.1"));
+        meta.put(META_PREFIX + "clientCapabilities", Map.of("elicitation", Map.of("form", Map.of())));
+        out.put("_meta", meta);
+        return out;
     }
 
     /** "Erro do MCP (código -32021): mensagem" a partir de um objeto error do JSON-RPC. */
@@ -298,21 +451,8 @@ public class McpClient {
         reply.put("id", rid);
         if ("elicitation/create".equals(method)) {
             Map<String, Object> p = params instanceof Map<?, ?> pm ? (Map<String, Object>) pm : Map.of();
-            String message = p.get("message") instanceof String s ? s : "";
-            Map<String, Object> schema = p.get("requestedSchema") instanceof Map<?, ?> sm ? (Map<String, Object>) sm : Map.of();
-            ElicitationDecision d = elicitationHandler == null
-                    ? new ElicitationDecision("cancel", null, "sem tratador de confirmação")
-                    : elicitationHandler.handle(message, schema);
+            ElicitationDecision d = decide(p);
             String action = d.action();
-            elicitationLog.add(OffsetDateTime.now() + " elicitation recebida: \""
-                    + bodyHintText(message) + "\" → respondida: " + action + (d.note() == null ? "" : " (" + d.note() + ")"));
-            if (!"accept".equals(action)) {
-                if (d.note() != null && d.note().startsWith("campos:")) {
-                    unresolved = "o servidor pediu: " + message + " — " + d.note();
-                } else if (d.note() != null && d.note().startsWith("sem aprovação")) {
-                    pendingApproval = message;
-                }
-            }
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("action", action);
             if ("accept".equals(action)) result.put("content", d.content() == null ? Map.of() : d.content());
@@ -341,7 +481,7 @@ public class McpClient {
     private void notify(String method) throws IOException {
         String sent = MiniJson.stringify(Map.of("jsonrpc", "2.0", "method", method));
         traceMessage("enviado", sent, null, null);
-        HttpResponse<String> resp = post(sent);
+        HttpResponse<String> resp = send(sent, HttpResponse.BodyHandlers.ofString(), method, null);
         traceMessage("recebido", resp.body(), resp.statusCode(), null);
         if (resp.statusCode() >= 400) {
             throw new IOException("Servidor MCP recusou " + method + " (" + resp.statusCode() + ")" + bodyHint(resp.body()));
@@ -352,11 +492,12 @@ public class McpClient {
         return send(json, HttpResponse.BodyHandlers.ofString());
     }
 
-    private HttpResponse<InputStream> postStream(String json) throws IOException {
-        return send(json, HttpResponse.BodyHandlers.ofInputStream());
+    private <T> HttpResponse<T> send(String json, HttpResponse.BodyHandler<T> handler) throws IOException {
+        return send(json, handler, null, null);
     }
 
-    private <T> HttpResponse<T> send(String json, HttpResponse.BodyHandler<T> handler) throws IOException {
+    private <T> HttpResponse<T> send(String json, HttpResponse.BodyHandler<T> handler, String mcpMethod, String mcpName)
+            throws IOException {
         HttpRequest.Builder b = HttpRequest.newBuilder(uri)
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
@@ -364,6 +505,8 @@ public class McpClient {
                 .header("MCP-Protocol-Version", protocolVersion)
                 .POST(HttpRequest.BodyPublishers.ofString(json));
         if (sessionId != null) b.header("Mcp-Session-Id", sessionId);
+        if (mcpMethod != null && !"initialize".equals(mcpMethod)) b.header("Mcp-Method", mcpMethod);
+        if (mcpName != null && !mcpName.isBlank()) b.header("Mcp-Name", mcpName);
         headers.forEach(b::header);
         try {
             return http.send(b.build(), handler);
