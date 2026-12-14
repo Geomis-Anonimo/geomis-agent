@@ -34,7 +34,7 @@ import java.util.concurrent.Executor;
 public class NotificationService {
     private static final Logger log = LoggerFactory.getLogger(NotificationService.class);
 
-    public enum Event { LEMBRETE, ALERTA, APROVACAO }
+    public enum Event { LEMBRETE, ALERTA, APROVACAO, EVOLUCAO }
     public enum Channel { DISCORD, WHATSAPP, PUSH }
 
     public record Notice(Event event, String title, String body, String url) {}
@@ -119,8 +119,9 @@ public class NotificationService {
 
     // ---------- configuração ----------
 
-    /** Padrão de quem ainda não mexeu na tela (o mesmo da V5): lembrete em tudo; alerta e aprovação sem Discord. */
+    /** Padrão de quem ainda não mexeu na tela (o mesmo da V5): lembrete em tudo; alerta e aprovação sem Discord; evolução só push. */
     static boolean defaultEnabled(Event e, Channel c) {
+        if (e == Event.EVOLUCAO) return c == Channel.PUSH;
         return e == Event.LEMBRETE || c != Channel.DISCORD;
     }
 

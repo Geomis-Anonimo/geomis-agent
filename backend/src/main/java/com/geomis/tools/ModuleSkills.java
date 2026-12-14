@@ -147,7 +147,7 @@ public class ModuleSkills {
     InternalSkill listarCanaisNotificacoesSkill(com.geomis.notify.NotificationService notify,
                                                 com.geomis.settings.SettingsService settings) {
         return skill("listar_canais_notificacoes", "Mostra por quais canais (Discord, WhatsApp, Push) cada tipo de aviso "
-                        + "(lembretes, alertas, aprovações) sai hoje, conforme a tela Notificações, e se o canal está configurado. "
+                        + "(lembretes, alertas, aprovações, evoluções de código) sai hoje, conforme a tela Notificações, e se o canal está configurado. "
                         + "Use antes de criar lembretes. Não mostra URLs nem segredos.",
                 obj(props()), ToolPolicy.ALLOW, false, (a, c) -> {
                     Map<String, Boolean> pronto = new LinkedHashMap<>();
@@ -155,7 +155,7 @@ public class ModuleSkills {
                     pronto.put("WHATSAPP", settings.agentGroupJid().isPresent());
                     pronto.put("PUSH", !notify.devices().isEmpty());
                     Map<String, String> nomeEvento = Map.of("LEMBRETE", "Lembretes", "ALERTA", "Alertas de monitoramento",
-                            "APROVACAO", "Aprovações");
+                            "APROVACAO", "Aprovações", "EVOLUCAO", "Evoluções de código");
                     StringBuilder sb = new StringBuilder("Canais configurados: ");
                     pronto.forEach((k, v) -> sb.append(k).append(v ? " (sim) " : " (não configurado) "));
                     sb.append('\n');

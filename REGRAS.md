@@ -644,7 +644,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 
 ## 16. Notificações
 
-- Eventos: **Lembretes**, **Monitoramentos** (alertas), **Aprovações**. Canais: **WhatsApp**, **Discord**, **Push (PWA)**.
+- Eventos: **Lembretes**, **Monitoramentos** (alertas), **Aprovações**, **Evoluções** (fim de cada rodada do agente de código: pronto, respondeu ou falhou; padrão só push). Canais: **WhatsApp**, **Discord**, **Push (PWA)**.
   O dono liga/desliga cada combinação em Configurações.
 - Cada usuário tem as próprias regras, o próprio webhook do Discord e os próprios aparelhos de push (seção 19.2).
 - Discord: só `https://discord.com/api/webhooks/...`; URL criptografada no banco (mesma chave dos MCPs);
@@ -698,6 +698,8 @@ testa numa homologação e aprova; o resto (branch, PR, testes, merge, deploy) a
 - O painel consulta a execução a cada 10 s enquanto o agente trabalha; ao terminar, o backend lê os artefatos
   `resposta` (vai para a conversa), `bloqueio` e `aplicado`, abre o PR (com o token do backend) e muda o status:
   `TRABALHANDO` → `PRONTO` (testado e na homologação) · `RESPONDIDO` (sem mudança de código) · `FALHOU`.
+- Ao fim da rodada o dono recebe o aviso do evento **Evoluções** (seção 16). Um verificador no backend (a cada 30 s)
+  confere as rodadas em andamento, então o aviso chega mesmo com o painel fechado.
   Em `PRONTO`, se o PR toca o core, a mensagem da rodada lista esses arquivos.
 - **Aprovar** só aceita se: status `PRONTO`, a cabeça do PR é exatamente o commit testado e nenhuma migração existente
   mudou. Se o PR toca o core, o backend responde 428 com a lista; o painel mostra e o admin confirma (`confirmarCore`).
