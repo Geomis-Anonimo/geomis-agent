@@ -5,7 +5,7 @@ import { runOpenAI } from "./providers/openai.js";
 import { runCompat } from "./providers/compat.js";
 import { parseTools, toolsConfigured } from "./tools.js";
 import { listModels } from "./models.js";
-import { EFFORTS, IMAGE_MIMES, type Auth, type Channel, type ChatRequest, type Effort, type HistoryMessage, type ImageInput, type Provider } from "./types.js";
+import { EFFORTS, IMAGE_MIMES, type Auth, type Channel, type ChatRequest, type ChatResult, type Effort, type HistoryMessage, type ImageInput, type Provider } from "./types.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 const INTERNAL_TOKEN = process.env.INTERNAL_TOKEN ?? "";
@@ -164,6 +164,17 @@ function parseChatRequest(raw: unknown): ChatRequest {
   };
 }
 
+/** Execuções em andamento (runId → controle de aborto), para o botão "Parar" do chat. */
+const running = new Map<string, AbortController>();
+
+function runChat(chat: ChatRequest): Promise<ChatResult> {
+  return chat.provider === "openai"
+    ? runOpenAI(chat)
+    : chat.provider === "compat" || chat.provider === "gemini" || chat.provider === "deepseek"
+      ? runCompat({ ...chat, provider: chat.provider })
+      : runClaude(chat);
+}
+
 const server = createServer(async (req, res) => {
   try {
     // Toda rota exige o token, inclusive /health: nada fica aberto na rede interna
@@ -173,15 +184,26 @@ const server = createServer(async (req, res) => {
 
     if (req.method === "GET" && req.url === "/health") return send(res, 200, { ok: true });
 
+    // Parar: o dono clicou em "Parar" no chat. Aborta a execução daquele runId (se ainda estiver rodando)
+    if (req.method === "POST" && req.url === "/v1/cancel") {
+      const body = (await readJson(req)) as Record<string, unknown>;
+      const id = typeof body.runId === "string" && RUN_ID.test(body.runId) ? body.runId : undefined;
+      if (!id) throw new HttpError(400, "runId inválido");
+      const found = running.get(id);
+      found?.abort();
+      return send(res, 200, { cancelled: Boolean(found) });
+    }
+
     if (req.method === "POST" && req.url === "/v1/chat") {
       const chat = parseChatRequest(await readJson(req));
-      const result =
-        chat.provider === "openai"
-          ? await runOpenAI(chat)
-          : chat.provider === "compat" || chat.provider === "gemini" || chat.provider === "deepseek"
-            ? await runCompat({ ...chat, provider: chat.provider })
-            : await runClaude(chat);
-      return send(res, 200, result);
+      const controller = new AbortController();
+      chat.signal = controller.signal;
+      if (chat.runId) running.set(chat.runId, controller);
+      try {
+        return send(res, 200, await runChat(chat));
+      } finally {
+        if (chat.runId) running.delete(chat.runId);
+      }
     }
 
     // Lista de modelos de um provedor (o backend guarda em cache e filtra só chat). A chave do usuário vem na requisição.

@@ -551,6 +551,10 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   `<mensagem_marcada>\n…\n</mensagem_marcada>\n<texto do dono>` (marcada limitada a 1.500 caracteres; marcação dentro de marcação é removida) e fica no histórico, desenhada como citação no balão. Comentário enviado com marcação ignora a marcação. Só frontend (`web/components/chat.tsx`).
 - Cada bloco de código (```) nas respostas e nos documentos tem seu próprio botão "Copiar código" no canto (copia só o código do bloco).
 
+### 13.2.4 Várias conversas ao mesmo tempo e botão Parar
+- Cada conversa espera a própria resposta: com uma "pensando", dá para trocar de conversa, abrir "Nova" ou escolher outra em Recentes e conversar lá; a resposta aparece na conversa certa (na lista de Recentes, a que está respondendo mostra "…"). Só é bloqueado enviar outra mensagem **na mesma** conversa enquanto ela responde.
+- Enquanto responde, o botão Enviar vira **Parar** (quadrado vermelho). `POST /api/agent/conversations/{id}/stop` (BFF liberado): só quem mandou a mensagem consegue parar (o run é do ator). O backend fecha o run (as ferramentas deixam de rodar), o agente aborta a chamada ao modelo (`POST /v1/cancel` por `runId`; no Claude, `abortController`) e a conversa recebe "⏹ Interrompido a pedido do usuário." (sem tentar reserva nem repetir). O texto enviado volta para a caixa para corrigir. Ações já executadas por ferramentas antes do clique não são desfeitas.
+
 ### 13.2.3 Imagens no chat
 - Três formas de anexar: **colar** (Ctrl+V / Cmd+V na caixa de texto), **arrastar e soltar** e o **botão de imagem** (no celular abre
   galeria ou câmera). Até 5 imagens por mensagem, JPEG, PNG, GIF ou WebP, até 5 MB cada. O navegador reduz fotos grandes

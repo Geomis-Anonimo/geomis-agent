@@ -72,6 +72,7 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
 
   try {
     for (let round = 0; ; round++) {
+      if (req.signal?.aborted) throw new Error("cancelado");
       const response = await client.responses.create({
         model,
         instructions: systemPrompt(req),
@@ -81,7 +82,7 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
         // Esforço = reasoning.effort. O raciocínio conta no limite de saída, então ele sobe quando há esforço.
         ...(req.effort ? { reasoning: { effort: nativeEffort(req.effort) } } : {}),
         max_output_tokens: req.effort ? 16000 : 4000,
-      });
+      }, { signal: req.signal });
 
       const calls = response.output.filter(
         (o): o is OpenAI.Responses.ResponseFunctionToolCall => o.type === "function_call",

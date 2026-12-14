@@ -223,6 +223,13 @@ public class AgentController {
                 ImageService.carregar(imagens)), c.publicId(), false);
     }
 
+    /** Botão "Parar": interrompe a resposta em andamento desta conversa. */
+    @PostMapping("/conversations/{id}/stop")
+    public Map<String, Boolean> stop(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
+        AgentConversation c = conversations.webAccessible(owner(jwt), id);
+        return Map.of("stopped", agent.parar(c.getConversationId()));
+    }
+
     /** Texto do comentário, se a mensagem for "/apenas-comentario ..."; null se não for. */
     static String comentario(String text) {
         String t = text == null ? "" : text.stripLeading();

@@ -27,6 +27,7 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["POST", /^agent\/(chat|attachments|images)$/],
   ["GET", /^agent\/conversations(\/current)?$/],
   ["POST", /^agent\/conversations$/],
+  ["POST", new RegExp(`^agent/conversations/${UUID}/stop$`)],
   ["GET", new RegExp(`^agent/conversations/${UUID}(/messages|/model|/sharing)?$`)],
   ["PUT", new RegExp(`^agent/conversations/${UUID}/(model|effort|sharing)$`)],
   // chaves de IA do usuário (REGRAS.md 19.3)

@@ -74,6 +74,7 @@ export async function runCompat(req: ChatRequest & { provider: ChatCompletionsPr
 
   try {
     for (let round = 0; ; round++) {
+      if (req.signal?.aborted) throw new Error("cancelado");
       const response = await client.chat.completions.create({
         model,
         messages,
@@ -81,7 +82,7 @@ export async function runCompat(req: ChatRequest & { provider: ChatCompletionsPr
         // Esforço do Gemini = reasoning_effort (o raciocínio conta na saída, então o limite sobe). DeepSeek e compat: sem esforço.
         ...(provider === "gemini" && req.effort ? { reasoning_effort: geminiEffort(req.effort) } : {}),
         max_tokens: provider === "gemini" && req.effort ? 16000 : 4000,
-      });
+      }, { signal: req.signal });
       const msg = response.choices[0]?.message;
       const text = (msg?.content ?? "").trim();
       const calls = (msg?.tool_calls ?? []).filter(

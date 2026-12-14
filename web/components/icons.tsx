@@ -30,6 +30,7 @@ const P: Record<string, string> = {
   refresh: "M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4",
   chevron: "M9 6l6 6-6 6",
   arrowDown: "M12 5v14M6 13l6 6 6-6",
+  stop: "M7 7h10v10H7z",
   more: "M12 5v.01M12 12v.01M12 19v.01",
   reply: "M10 8V4l-7 7 7 7v-4c5 0 8 1.5 11 6-1-6-4-11-11-12",
   copy: "M9 9h11v11H9zM5 15V4h11",
