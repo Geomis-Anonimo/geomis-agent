@@ -131,6 +131,7 @@ const SLOW = /^(agent\/(chat|attachments|images)|approvals\/\d+\/approve|mcp\/se
 /** Parâmetros de query aceitos (qualquer outro é descartado). */
 const QUERY: Record<string, RegExp> = {
   limit: /^\d{1,3}$/,
+  feitos: /^\d{1,3}$/,
   ativo: /^(true|false)$/,
   incluirArquivados: /^(true|false)$/,
   squadId: /^\d{1,12}$/,
