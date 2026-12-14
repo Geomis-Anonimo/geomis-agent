@@ -187,9 +187,11 @@ public class McpServerService {
 
     /** Chama a ferramenta no servidor. A URL é checada de novo (o DNS pode ter mudado desde o cadastro). */
     // Sem @Transactional: não segura conexão do banco durante a chamada HTTP
-    public McpClient.CallResult call(long serverId, String remoteName, Map<String, Object> args) throws IOException {
+    public McpClient.CallResult call(long serverId, String remoteName, Map<String, Object> args, boolean approved,
+                                     Long approvalId) throws IOException {
         McpServer s = get(serverId);
         McpClient c = client(s);
+        c.setElicitationHandler(approved ? McpElicitation.approved(approvalId) : McpElicitation.unapproved());
         c.initialize();
         McpClient.CallResult r = c.callTool(remoteName, args);
         s.touch();
