@@ -5,12 +5,16 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import com.geomis.usuarios.Atual;
 
 import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -28,26 +32,42 @@ public class McpServerService {
             "connection", "transfer-encoding", "mcp-session-id", "mcp-protocol-version", "cookie");
     static final int MAX_SERVERS = 30;
     static final int MAX_TOOLS_PER_SERVER = 200;
+    static final int MAX_HEADERS = 10;
+
+    public record Header(String name, String value) {}
+
+    public record OAuthInput(String clientId, String clientSecret, String scopes, String authorizeUrl, String tokenUrl) {}
 
     public record CreateInput(String name, String url, String authType, String authHeader, String credential,
-                              boolean enabledWeb, boolean enabledWhatsapp) {}
+                              boolean enabledWeb, boolean enabledWhatsapp, List<Header> headers, OAuthInput oauth) {
+        /** Sem cabeçalhos múltiplos nem OAuth (bearer, cabeçalho único, nenhuma). */
+        public CreateInput(String name, String url, String authType, String authHeader, String credential,
+                           boolean enabledWeb, boolean enabledWhatsapp) {
+            this(name, url, authType, authHeader, credential, enabledWeb, enabledWhatsapp, null, null);
+        }
+    }
 
     private final McpServerRepository servers;
     private final ToolPermissionRepository permissions;
     private final CredentialCipher cipher;
     private final UrlGuard.Resolver resolver;
+    private final McpOAuth oauth;
+    private final TransactionTemplate tx;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public McpServerService(McpServerRepository servers, ToolPermissionRepository permissions, CredentialCipher cipher) {
-        this(servers, permissions, cipher, UrlGuard.DNS);
+    public McpServerService(McpServerRepository servers, ToolPermissionRepository permissions, CredentialCipher cipher,
+                            McpOAuth oauth, PlatformTransactionManager txManager) {
+        this(servers, permissions, cipher, UrlGuard.DNS, oauth, new TransactionTemplate(txManager));
     }
 
     McpServerService(McpServerRepository servers, ToolPermissionRepository permissions,
-                     CredentialCipher cipher, UrlGuard.Resolver resolver) {
+                     CredentialCipher cipher, UrlGuard.Resolver resolver, McpOAuth oauth, TransactionTemplate tx) {
         this.servers = servers;
         this.permissions = permissions;
         this.cipher = cipher;
         this.resolver = resolver;
+        this.oauth = oauth;
+        this.tx = tx;
     }
 
     public List<McpServer> list() {
@@ -64,6 +84,8 @@ public class McpServerService {
 
         String authType = in.authType() == null ? "none" : in.authType();
         String header = null;
+        Map<String, String> headerMap = null;
+        OAuthInput oauthIn = null;
         switch (authType) {
             case "none" -> { }
             case "bearer" -> requireCredential(in.credential());
@@ -74,6 +96,15 @@ public class McpServerService {
                     throw new BusinessException("Nome de cabeçalho inválido.");
                 }
             }
+            case "headers" -> {
+                headerMap = validHeaders(in.headers());
+                header = String.join(",", headerMap.keySet());
+            }
+            case "oauth" -> {
+                oauthIn = validOauth(in.oauth());
+                oauth.checkUrl(oauthIn.authorizeUrl(), "URL de autorização");
+                oauth.checkUrl(oauthIn.tokenUrl(), "URL do token");
+            }
             default -> throw new BusinessException("Tipo de autenticação inválido.");
         }
 
@@ -81,10 +112,23 @@ public class McpServerService {
         String base = slug;
         for (int i = 2; servers.existsBySlug(slug); i++) slug = ToolPolicy.slug(base + "_" + i);
 
-        McpServer s = new McpServer(slug, name, uri.toString(), authType, header);
+        McpServer s = new McpServer(slug, name, uri.toString(), "headers".equals(authType) ? "headers" : authType,
+                "headers".equals(authType) ? null : header);
         s.setScope(in.enabledWeb(), in.enabledWhatsapp());
         s = servers.save(s); // precisa do id para amarrar a credencial (AAD)
-        if (!"none".equals(authType)) {
+        if ("headers".equals(authType)) {
+            s.setHeaderNames(header);
+            s.setCredential(cipher.encrypt(MiniJson.stringify(headerMap), aad(s)), null);
+        } else if ("oauth".equals(authType)) {
+            s.setOauth(cipher.encrypt(oauthIn.clientId(), McpOAuth.aad(s, "client_id")),
+                    cipher.encrypt(oauthIn.clientSecret(), McpOAuth.aad(s, "client_secret")),
+                    oauthIn.scopes(), oauthIn.authorizeUrl(), oauthIn.tokenUrl());
+            s.setCredential(null, CredentialCipher.hint(oauthIn.clientSecret()));
+            // Ainda não dá para listar ferramentas: falta o dono autorizar. O servidor fica "needs_auth" até o retorno.
+            s.markNeedsAuth("Falta autorizar. Clique em Autorizar para conectar a conta.");
+            log.info("MCP OAuth cadastrado, aguardando autorização: {}", slug);
+            return s;
+        } else if (!"none".equals(authType)) {
             s.setCredential(cipher.encrypt(in.credential().trim(), aad(s)), CredentialCipher.hint(in.credential().trim()));
         }
 
@@ -107,6 +151,8 @@ public class McpServerService {
         try {
             syncTools(s, fetchTools(s));
             s.markOk();
+        } catch (McpOAuth.ReauthException e) {
+            s.markNeedsAuth(e.getMessage()); // não lança: lançar desfaria a gravação do status (precisa Reconectar)
         } catch (IOException | RuntimeException e) {
             s.markError(safeMessage(e));
             throw new BusinessException(HttpStatus.BAD_GATEWAY, "Não consegui atualizar: " + safeMessage(e));
@@ -125,6 +171,9 @@ public class McpServerService {
     public McpServer replaceCredential(long id, String credential) {
         McpServer s = get(id);
         if ("none".equals(s.getAuthType())) throw new BusinessException("Este servidor não usa credencial.");
+        if ("oauth".equals(s.getAuthType()) || "headers".equals(s.getAuthType())) {
+            throw new BusinessException("Este servidor tem mais de um segredo: remova e cadastre de novo.");
+        }
         requireCredential(credential);
         s.setCredential(cipher.encrypt(credential.trim(), aad(s)), CredentialCipher.hint(credential.trim()));
         return s;
@@ -148,7 +197,85 @@ public class McpServerService {
         return r;
     }
 
+    // ---------- OAuth ----------
+
+    /** URL da tela de consentimento. O painel manda o próprio endereço de retorno (/api/mcp-oauth/callback). */
+    public String oauthStart(long id, String redirectUri) {
+        return oauth.start(get(id), redirectUri);
+    }
+
+    /**
+     * Retorno do navegador (sem sessão: quem vale é o state de uso único, que já amarra ao dono e ao servidor).
+     * Troca o código por tokens e lê as ferramentas. Roda como o dono do servidor.
+     */
+    public String oauthCallback(String code, String state, String error) {
+        McpOAuth.Pending p = oauth.consumeState(state)
+                .orElseThrow(() -> new BusinessException("Link de autorização inválido ou expirado. Tente Autorizar de novo."));
+        // A falha é gravada (status/erro) e só depois lançada: lançar dentro da transação desfaria a gravação.
+        RuntimeException[] falha = new RuntimeException[1];
+        String nome = Atual.como(p.owner(), () -> tx.execute(status -> {
+            McpServer s = get(p.serverId());
+            try {
+                if (error != null && !error.isBlank()) {
+                    throw new McpOAuth.ReauthException("Autorização não concedida (" + ToolPolicy.summarize(error, 60) + ").");
+                }
+                if (code == null || code.isBlank() || code.length() > 2048) throw new BusinessException("Código de autorização ausente.");
+                oauth.exchangeCode(s, code, p);
+                syncTools(s, fetchTools(s));
+                s.markOk();
+                log.info("MCP OAuth conectado: {}", s.getSlug());
+            } catch (McpOAuth.ReauthException e) {
+                s.markNeedsAuth(e.getMessage());
+                falha[0] = e;
+            } catch (IOException | RuntimeException e) {
+                s.markError(safeMessage(e));
+                falha[0] = e instanceof BusinessException b ? b
+                        : new BusinessException(HttpStatus.BAD_GATEWAY, "Não consegui conectar: " + safeMessage(e));
+            }
+            return s.getName();
+        }));
+        if (falha[0] != null) throw falha[0];
+        return nome;
+    }
+
     // ---------- interno ----------
+
+    private static OAuthInput validOauth(OAuthInput o) {
+        if (o == null) throw new BusinessException("Informe os dados do OAuth.");
+        String id = o.clientId() == null ? "" : o.clientId().trim();
+        String secret = o.clientSecret() == null ? "" : o.clientSecret().trim();
+        if (id.isEmpty() || id.length() > 500) throw new BusinessException("Informe o Client ID.");
+        if (secret.isEmpty() || secret.length() > 500) throw new BusinessException("Informe o Client Secret.");
+        if (id.chars().anyMatch(Character::isISOControl) || secret.chars().anyMatch(Character::isISOControl)) {
+            throw new BusinessException("Client ID/Secret inválido.");
+        }
+        String authorize = blank(o.authorizeUrl()) ? McpOAuth.DEFAULT_AUTHORIZE_URL : o.authorizeUrl().trim();
+        String token = blank(o.tokenUrl()) ? McpOAuth.DEFAULT_TOKEN_URL : o.tokenUrl().trim();
+        return new OAuthInput(id, secret, McpOAuth.normalizeScopes(o.scopes(), authorize), authorize, token);
+    }
+
+    private static boolean blank(String v) {
+        return v == null || v.isBlank();
+    }
+
+    /** Vários cabeçalhos próprios: nome válido, sem repetir, sem proibidos, valor sem quebra de linha. */
+    static Map<String, String> validHeaders(List<Header> list) {
+        if (list == null || list.isEmpty()) throw new BusinessException("Informe ao menos um cabeçalho.");
+        if (list.size() > MAX_HEADERS) throw new BusinessException("Até " + MAX_HEADERS + " cabeçalhos.");
+        Map<String, String> out = new LinkedHashMap<>();
+        Set<String> seen = new HashSet<>();
+        for (Header h : list) {
+            String n = h == null || h.name() == null ? "" : h.name().trim();
+            if (!HEADER_NAME.matcher(n).matches() || FORBIDDEN_HEADERS.contains(n.toLowerCase())
+                    || n.toLowerCase().startsWith("content-") || n.toLowerCase().startsWith("mcp-")) {
+                throw new BusinessException("Nome de cabeçalho inválido.");
+            }
+            if (!seen.add(n.toLowerCase())) throw new BusinessException("Cabeçalho repetido: " + n + ".");
+            requireCredential(h.value());
+            out.put(n, h.value().trim());
+        }
+        return out;
+    }
 
     private List<McpClient.RemoteTool> fetchTools(McpServer s) throws IOException {
         McpClient c = client(s);
@@ -182,9 +309,28 @@ public class McpServerService {
         Map<String, String> headers = switch (s.getAuthType()) {
             case "bearer" -> Map.of("Authorization", "Bearer " + cipher.decrypt(s.getCredentialEnc(), aad(s)));
             case "header" -> Map.of(s.getAuthHeader(), cipher.decrypt(s.getCredentialEnc(), aad(s)));
+            case "headers" -> decryptHeaders(s);
+            case "oauth" -> Map.of("Authorization", "Bearer " + oauthToken(s));
             default -> Map.of();
         };
         return new McpClient(uri, headers, Duration.ofSeconds(60));
+    }
+
+    private Map<String, String> decryptHeaders(McpServer s) {
+        Map<String, String> out = new LinkedHashMap<>();
+        MiniJson.parseObject(cipher.decrypt(s.getCredentialEnc(), aad(s))).forEach((k, v) -> out.put(k, String.valueOf(v)));
+        return out;
+    }
+
+    /** Token válido (renovado sozinho). Refresh recusado: o servidor passa a "needs_auth" e o painel mostra Reconectar. */
+    private String oauthToken(McpServer s) {
+        try {
+            return oauth.accessToken(s);
+        } catch (McpOAuth.ReauthException e) {
+            s.markNeedsAuth(e.getMessage());
+            servers.save(s);
+            throw e;
+        }
     }
 
     private URI guard(String url) {

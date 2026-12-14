@@ -16,6 +16,17 @@ const STATUS_TONE: Record<string, "ok" | "danger" | "warn" | "neutral" | "accent
   ok: "ok", approved: "ok", error: "danger", blocked: "danger", denied: "danger", pending: "warn", expired: "neutral",
 };
 
+/** Endereço que o Google/servidor OAuth chama de volta. Cadastre este valor em "Authorized redirect URIs". */
+function callbackUrl(): string {
+  return `${window.location.origin}/api/mcp-oauth/callback`;
+}
+
+/** Leva o navegador à tela de consentimento (Autorizar/Reconectar). */
+async function authorize(id: number) {
+  const r = await api<{ authorizeUrl: string }>(`mcp/servers/${id}/oauth/start`, { method: "POST", body: JSON.stringify({ redirectUri: callbackUrl() }) });
+  window.location.href = r.authorizeUrl;
+}
+
 export function McpsView() {
   const [servers, setServers] = useState<McpServer[]>([]);
   const [tools, setTools] = useState<Tool[]>([]);
@@ -33,6 +44,16 @@ export function McpsView() {
     setServers(s); setTools(t); setApprovals(a); setEvents(e);
   }, []);
   useEffect(() => { load().catch((e: Error) => setMsg({ kind: "err", text: e.message })); }, [load, setMsg]);
+
+  // volta do OAuth (/mcps?oauth=ok|erro): mostra o resultado uma vez e limpa o endereço
+  useEffect(() => {
+    const r = new URLSearchParams(window.location.search).get("oauth");
+    if (!r) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    setMsg(r === "ok"
+      ? { kind: "ok", text: "Conta conectada. Confira as permissões em Ferramentas." }
+      : { kind: "err", text: "Não consegui concluir a autorização. Veja o erro no cartão do servidor e use Reconectar." });
+  }, [setMsg]);
 
   // aprovações pendentes: atualiza a cada 10 s
   const pending = approvals.filter((a) => a.status === "pending");
@@ -100,7 +121,7 @@ export function McpsView() {
         servers.length === 0 ? <Empty>Nenhum MCP. As skills do Geomis já funcionam; adicione um MCP (ex.: Doop) para dar mais ferramentas ao agente.</Empty> : (
           <div className="grid gap-3 @4xl:grid-cols-2">
             {servers.map((s) => (
-              <Card key={s.id} title={<span className="flex items-center gap-2">{s.name} <Badge tone={s.status === "ok" ? "ok" : "danger"}>{s.status === "ok" ? "conectado" : "erro"}</Badge></span>}
+              <Card key={s.id} title={<span className="flex items-center gap-2">{s.name} <Badge tone={s.status === "ok" ? "ok" : s.status === "needs_auth" ? "warn" : "danger"}>{s.status === "ok" ? "conectado" : s.status === "needs_auth" ? "autorizar" : "erro"}</Badge></span>}
                 actions={<>
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => run(async () => { await api(`mcp/servers/${s.id}/refresh`, { method: "POST" }); await load(); }, "Ferramentas atualizadas.")}><Icon name="refresh" className="h-3.5 w-3.5" /></Button>
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => confirm(`Remover o MCP ${s.name}? As permissões das ferramentas dele somem junto.`) && run(async () => { await api(`mcp/servers/${s.id}`, { method: "DELETE" }); await load(); }, "MCP removido.")}><Icon name="trash" className="h-3.5 w-3.5" /></Button>
@@ -109,14 +130,20 @@ export function McpsView() {
                   <dt className="text-faint">Endereço</dt><dd className="truncate font-mono">{s.url}</dd>
                   <dt className="text-faint">Prefixo</dt><dd className="font-mono">{s.slug}__</dd>
                   <dt className="text-faint">Credencial</dt>
-                  <dd className="flex items-center gap-2">
-                    {s.authType === "none" ? "nenhuma" : <><span className="font-mono">{s.credentialHint}</span><span className="text-faint">({s.authType === "bearer" ? "Bearer" : s.authHeader})</span>
+                  <dd className="flex flex-wrap items-center gap-2">
+                    {s.authType === "none" ? "nenhuma" : s.authType === "oauth" ? <>
+                      <span>OAuth 2.0 · {s.oauthConnected ? "conta conectada" : "não autorizado"}</span>
+                      <Button size="sm" variant={s.status === "needs_auth" ? "primary" : "ghost"} disabled={busy} onClick={() => run(() => authorize(s.id))}>{s.oauthConnected ? "Reconectar" : "Autorizar"}</Button>
+                    </> : s.authType === "headers" ? <>
+                      <span className="font-mono">{s.headerNames.join(", ")}</span><span className="text-faint">(cabeçalhos próprios)</span>
+                    </> : <><span className="font-mono">{s.credentialHint}</span><span className="text-faint">({s.authType === "bearer" ? "Bearer" : s.authHeader})</span>
                       <button className="text-accent hover:underline" onClick={() => { const c = prompt("Nova credencial (fica criptografada; nunca é mostrada de novo):"); if (c) run(async () => { await api(`mcp/servers/${s.id}/credential`, { method: "PUT", body: JSON.stringify({ credential: c }) }); await load(); }, "Credencial trocada."); }}>trocar</button></>}
                   </dd>
+                  {s.authType === "oauth" && <><dt className="text-faint">Escopos</dt><dd className="break-all font-mono">{s.oauthScopes || "—"}</dd></>}
                   <dt className="text-faint">Ferramentas</dt><dd>{s.toolCount}</dd>
                   <dt className="text-faint">Último uso</dt><dd>{fmt(s.lastUsedAt)}</dd>
                 </dl>
-                {s.lastError && <p className="mt-2 text-xs text-danger">{s.lastError}</p>}
+                {s.lastError && <p className={`mt-2 text-xs ${s.status === "needs_auth" ? "text-warn" : "text-danger"}`}>{s.lastError}</p>}
                 <div className="mt-3 flex flex-wrap gap-4 border-t border-line pt-3 text-xs">
                   <span className="text-faint">Ativo em:</span>
                   {([["enabledWeb", "Chat do painel"], ["enabledWhatsapp", "WhatsApp"]] as const).map(([k, label]) => (
@@ -209,17 +236,40 @@ export function McpsView() {
         )
       )}
 
-      {adding && <AddServer onClose={() => setAdding(false)} onAdded={async (name) => { setAdding(false); setMsg({ kind: "ok", text: `${name} conectado. Confira as permissões em Ferramentas.` }); setTab("ferramentas"); await load(); }} />}
+      {adding && <AddServer onClose={() => setAdding(false)} onAdded={async (name, oauthError) => { setAdding(false); if (oauthError) setMsg({ kind: "err", text: `${name} salvo, mas não consegui abrir a autorização: ${oauthError}. Use Autorizar no cartão.` }); else { setMsg({ kind: "ok", text: `${name} conectado. Confira as permissões em Ferramentas.` }); setTab("ferramentas"); } await load(); }} />}
     </div>
   );
 }
 
-function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: (name: string) => void }) {
-  const [f, setF] = useState({ name: "", url: "https://", authType: "bearer", authHeader: "", credential: "", enabledWeb: true, enabledWhatsapp: false });
+type HeaderRow = { name: string; value: string };
+
+function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: (name: string, oauthError?: string) => void }) {
+  const [f, setF] = useState({ name: "", url: "https://", authType: "bearer", credential: "", enabledWeb: true, enabledWhatsapp: false });
+  const [headers, setHeaders] = useState<HeaderRow[]>([{ name: "", value: "" }]);
+  const [o, setO] = useState({ clientId: "", clientSecret: "", scopes: "", authorizeUrl: "", tokenUrl: "" });
   const { busy, msg, run } = useAction();
+  const [copied, setCopied] = useState(false);
+  const redirect = typeof window === "undefined" ? "" : callbackUrl();
+
+  function body() {
+    const base = { name: f.name, url: f.url, authType: f.authType, enabledWeb: f.enabledWeb, enabledWhatsapp: f.enabledWhatsapp };
+    if (f.authType === "bearer") return { ...base, credential: f.credential };
+    if (f.authType === "headers") return { ...base, headers };
+    if (f.authType === "oauth") return { ...base, oauth: { ...o, authorizeUrl: o.authorizeUrl || null, tokenUrl: o.tokenUrl || null } };
+    return base;
+  }
+
   return (
     <Modal title="Adicionar servidor MCP" onClose={onClose}>
-      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); run(async () => { const s = await api<McpServer>("mcp/servers", { method: "POST", body: JSON.stringify({ ...f, authHeader: f.authType === "header" ? f.authHeader : null, credential: f.authType === "none" ? null : f.credential }) }); onAdded(s.name); }); }}>
+      <form className="space-y-3" onSubmit={(e) => {
+        e.preventDefault();
+        run(async () => {
+          const s = await api<McpServer>("mcp/servers", { method: "POST", body: JSON.stringify(body()) });
+          if (f.authType !== "oauth") return onAdded(s.name);
+          // OAuth: o servidor já está salvo; falta o consentimento. Se algo falhar aqui, o cartão tem o botão Autorizar.
+          try { await authorize(s.id); } catch (err) { onAdded(s.name, (err as Error).message); }
+        });
+      }}>
         <Field label="Nome"><input required maxLength={80} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Doop" className={inputCls} /></Field>
         <Field label="Endereço (HTTPS)" hint="Só https://. Endereços internos da VPS são recusados.">
           <input required type="url" pattern="https://.*" maxLength={500} value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} className={inputCls} />
@@ -227,17 +277,55 @@ function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: (name: 
         <Field label="Autenticação">
           <select value={f.authType} onChange={(e) => setF({ ...f, authType: e.target.value })} className={inputCls}>
             <option value="bearer">Token (Authorization: Bearer)</option>
-            <option value="header">Cabeçalho próprio</option>
+            <option value="headers">Cabeçalhos próprios (um ou mais)</option>
+            <option value="oauth">OAuth 2.0 (ex.: Google Calendar)</option>
             <option value="none">Nenhuma</option>
           </select>
         </Field>
-        {f.authType === "header" && (
-          <Field label="Nome do cabeçalho"><input required pattern="[A-Za-z0-9-]{1,60}" value={f.authHeader} onChange={(e) => setF({ ...f, authHeader: e.target.value })} placeholder="X-API-Key" className={inputCls} /></Field>
-        )}
-        {f.authType !== "none" && (
+        {f.authType === "bearer" && (
           <Field label="Credencial" hint="Criptografada no banco (AES-256-GCM). Nunca vai para o modelo nem volta para a tela.">
             <input required type="password" maxLength={4000} value={f.credential} onChange={(e) => setF({ ...f, credential: e.target.value })} autoComplete="off" className={inputCls} />
           </Field>
+        )}
+        {f.authType === "headers" && (
+          <div className="space-y-2">
+            {headers.map((h, i) => (
+              <div key={i} className="flex gap-2">
+                <input required aria-label="Nome do cabeçalho" pattern="[A-Za-z0-9\-]{1,60}" maxLength={60} value={h.name} placeholder="X-API-Key" className={`${inputCls} w-2/5`}
+                  onChange={(e) => setHeaders(headers.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+                <input required aria-label="Valor do cabeçalho" type="password" maxLength={4000} value={h.value} placeholder="valor" autoComplete="off" className={inputCls}
+                  onChange={(e) => setHeaders(headers.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
+                {headers.length > 1 && <Button type="button" size="sm" variant="ghost" aria-label="Remover cabeçalho" onClick={() => setHeaders(headers.filter((_, j) => j !== i))}><Icon name="trash" className="h-3.5 w-3.5" /></Button>}
+              </div>
+            ))}
+            {headers.length < 10 && <Button type="button" size="sm" variant="ghost" onClick={() => setHeaders([...headers, { name: "", value: "" }])}><Icon name="plus" className="h-3.5 w-3.5" /> Cabeçalho</Button>}
+            <p className="text-[11px] text-faint">Os valores ficam criptografados (AES-256-GCM) e nunca voltam para a tela. Host, Cookie, Content-* e Mcp-* são recusados.</p>
+          </div>
+        )}
+        {f.authType === "oauth" && (
+          <div className="space-y-3 rounded-lg border border-line p-3">
+            <Field label="URL de retorno (callback) do Geomis" hint="Cadastre este endereço em “Authorized redirect URIs” do cliente OAuth (Google Cloud › Credenciais) antes de autorizar.">
+              <div className="flex gap-2">
+                <input readOnly value={redirect} onFocus={(e) => e.currentTarget.select()} className={`${inputCls} font-mono text-xs`} />
+                <Button type="button" size="sm" variant="ghost" onClick={() => { void navigator.clipboard?.writeText(redirect); setCopied(true); }}>{copied ? "Copiado" : "Copiar"}</Button>
+              </div>
+            </Field>
+            <Field label="Client ID"><input required maxLength={500} value={o.clientId} onChange={(e) => setO({ ...o, clientId: e.target.value })} autoComplete="off" className={inputCls} /></Field>
+            <Field label="Client Secret" hint="Criptografado no banco. Nunca volta para a tela.">
+              <input required type="password" maxLength={500} value={o.clientSecret} onChange={(e) => setO({ ...o, clientSecret: e.target.value })} autoComplete="off" className={inputCls} />
+            </Field>
+            <Field label="Escopos" hint="Separe por espaço ou linha. No Google, o nome curto basta (ex.: calendar.events); o Geomis completa a URL.">
+              <textarea rows={3} maxLength={1000} value={o.scopes} onChange={(e) => setO({ ...o, scopes: e.target.value })} placeholder={"calendar.calendarlist.readonly\ncalendar.events.freebusy\ncalendar.events.readonly\ncalendar.events"} className={`${inputCls} font-mono text-xs`} />
+            </Field>
+            <details className="text-sm">
+              <summary className="cursor-pointer text-muted">Outro servidor OAuth (opcional)</summary>
+              <div className="mt-2 space-y-3">
+                <Field label="URL de autorização" hint="Vazio = Google."><input type="url" maxLength={500} value={o.authorizeUrl} onChange={(e) => setO({ ...o, authorizeUrl: e.target.value })} placeholder="https://accounts.google.com/o/oauth2/v2/auth" className={inputCls} /></Field>
+                <Field label="URL do token" hint="Vazio = Google."><input type="url" maxLength={500} value={o.tokenUrl} onChange={(e) => setO({ ...o, tokenUrl: e.target.value })} placeholder="https://oauth2.googleapis.com/token" className={inputCls} /></Field>
+              </div>
+            </details>
+            <p className="text-[11px] text-faint">Ao salvar, você vai para a tela de consentimento. O Geomis guarda o refresh token e renova o acesso sozinho; se a renovação falhar, aparece o botão Reconectar.</p>
+          </div>
         )}
         <div className="flex gap-5 text-sm">
           <label className="flex items-center gap-2"><Toggle checked={f.enabledWeb} onChange={(v) => setF({ ...f, enabledWeb: v })} label="Chat do painel" /> Chat do painel</label>
@@ -245,7 +333,7 @@ function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: (name: 
         </div>
         <p className="text-[11px] text-faint">Ferramentas de leitura entram liberadas; as que apagam, publicam ou enviam entram como “Perguntar antes”.</p>
         <Notice msg={msg} />
-        <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button><Button type="submit" disabled={busy}>{busy ? "Conectando…" : "Conectar"}</Button></div>
+        <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button><Button type="submit" disabled={busy}>{busy ? "Conectando…" : f.authType === "oauth" ? "Salvar e autorizar" : "Conectar"}</Button></div>
       </form>
     </Modal>
   );

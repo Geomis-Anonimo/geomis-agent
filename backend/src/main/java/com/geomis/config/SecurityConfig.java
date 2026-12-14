@@ -71,6 +71,8 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/auth/request-code", "/auth/verify-code", "/auth/hml-sso").permitAll()
                 .requestMatchers("/webhook/evolution/**").permitAll()
+                // retorno do OAuth de MCP: sem JWT (o state de uso único identifica o dono); só chega com X-Service-Token
+                .requestMatchers(org.springframework.http.HttpMethod.POST, "/auth/mcp-oauth/callback").permitAll()
                 // servir sites: só X-Service-Token (visitante não tem JWT); acesso por site é checado no SiteService
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/sites-serve/resolve", "/sites-serve/password",
                         "/sites-serve/sso").permitAll()
