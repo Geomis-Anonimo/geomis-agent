@@ -1,6 +1,7 @@
 package com.geomis.evolucao;
 
 import com.geomis.common.BusinessException;
+import com.geomis.notify.NotificationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -46,12 +47,15 @@ public class EvolucaoService {
     private final PedidoRepository pedidos;
     private final PedidoMensagemRepository mensagens;
     private final EvolucaoProperties props;
+    private final NotificationService notifications;
     private final GitHubEvolucao github;
     private final CorePaths core = CorePaths.load();
     private final SecureRandom rnd = new SecureRandom();
     private final Clock clock = Clock.systemUTC();
 
-    public EvolucaoService(PedidoRepository pedidos, PedidoMensagemRepository mensagens, EvolucaoProperties props) {
+    public EvolucaoService(PedidoRepository pedidos, PedidoMensagemRepository mensagens, EvolucaoProperties props,
+                          NotificationService notifications) {
+        this.notifications = notifications;
         this.pedidos = pedidos;
         this.mensagens = mensagens;
         this.props = props;
@@ -218,6 +222,7 @@ public class EvolucaoService {
             if (run == null) {
                 if (p.getDespachadoEm() != null && p.getDespachadoEm().isBefore(OffsetDateTime.now(clock).minusMinutes(10))) {
                     p.status(Pedido.FALHOU);
+                    avisar(p, "⚠️ Evolução falhou: " + p.getTitulo(), "O workflow não começou. Abra Evoluções para ver.");
                     mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
                             "O workflow não começou em 10 minutos. Veja se o agente-codigo.yml está na main e se o segredo do Claude existe."));
                 }
@@ -251,16 +256,19 @@ public class EvolucaoService {
                 if (aplicado != null) p.testado(aplicado);
                 if (p.getTestadoSha() != null) {
                     p.status(Pedido.PRONTO);
+                    avisar(p, "✅ Evolução pronta: " + p.getTitulo(), "Rodada " + p.getRodada() + " testada e na homologação. Abra Evoluções para testar e aprovar.");
                     mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
                             "Rodada " + p.getRodada() + " ok: testes passaram e a homologação está com esta versão. "
                                     + "Teste por \"Entrar na homologação\" e aprove ou peça ajustes." + avisoCore(p)));
                 } else {
                     p.status(Pedido.RESPONDIDO);
+                    avisar(p, "💬 O agente respondeu: " + p.getTitulo(), "O agente respondeu sem mudar código. Abra Evoluções para ver.");
                 }
             } else {
                 if (aplicado != null) p.testado(null); // código novo na branch que não passou nos testes
                 List<String> jobs = github.failedJobs(run.id());
                 p.status(Pedido.FALHOU);
+                avisar(p, "⚠️ Evolução falhou: " + p.getTitulo(), "A rodada " + p.getRodada() + " não terminou bem. Abra Evoluções para ver o motivo.");
                 mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
                         "Rodada " + p.getRodada() + " " + ("cancelled".equals(run.conclusion()) ? "cancelada" : "falhou")
                                 + (jobs.isEmpty() ? "" : " em: " + String.join(", ", jobs)) + ". Detalhes: " + run.url()
@@ -269,6 +277,22 @@ public class EvolucaoService {
         } catch (IOException | RuntimeException e) {
             log.warn("Evolução {}: não consegui ler o resultado no GitHub: {}", p.getId(), e.getMessage());
         }
+    }
+
+    /** Avisa o dono do pedido pelos canais ligados em Notificações (por padrão, push). Nunca atrapalha a rodada. */
+    private void avisar(Pedido p, String titulo, String corpo) {
+        try {
+            com.geomis.usuarios.Atual.como(p.getOwner(), () -> notifications.notifyAsync(
+                    new NotificationService.Notice(NotificationService.Event.EVOLUCAO, titulo, corpo, "/evolucoes")));
+        } catch (RuntimeException ex) {
+            log.warn("Evolução {}: não consegui avisar: {}", p.getId(), ex.getClass().getSimpleName());
+        }
+    }
+
+    /** Pedidos com o agente trabalhando (para conferir o resultado mesmo com o painel fechado). */
+    @Transactional(readOnly = true)
+    public List<Pedido> trabalhando() {
+        return pedidos.findByStatus(Pedido.TRABALHANDO);
     }
 
     private void encerrarHml(Pedido p) {
