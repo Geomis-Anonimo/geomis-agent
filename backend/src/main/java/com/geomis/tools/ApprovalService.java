@@ -43,6 +43,12 @@ public class ApprovalService {
     }
 
     public ToolApproval request(String conversationId, ToolPermission perm, String argsJson, String provider, String model) {
+        return request(conversationId, perm, argsJson, provider, model, null);
+    }
+
+    /** elicitation: mensagem de confirmação que o servidor MCP pediu (ou null). */
+    public ToolApproval request(String conversationId, ToolPermission perm, String argsJson, String provider, String model,
+                                String elicitation) {
         ToolApproval a = approvals.save(new ToolApproval(conversationId, perm.getToolKey(), argsJson,
                 OffsetDateTime.now().plus(TTL)));
         catalog.record(conversationId, perm.getToolKey(), argsJson, "aguardando aprovação #" + a.getId(),
@@ -51,7 +57,9 @@ public class ApprovalService {
         notifications.notifyAsync(new NotificationService.Notice(NotificationService.Event.APROVACAO, title,
                 title + "\n"
                 + "Ferramenta: " + perm.getToolKey() + (perm.isDestructive() ? " ⚠️ pode apagar/alterar dados" : "") + "\n"
-                + "Dados: " + ToolPolicy.summarize(argsJson, 400) + "\n\n"
+                + "Dados: " + ToolPolicy.summarize(argsJson, 400) + "\n"
+                + (elicitation == null ? "" : "O servidor pede confirmação: " + ToolPolicy.summarize(elicitation, 400) + "\n")
+                + "\n"
                 + "/aprovar-acao " + a.getId() + "  ou  /recusar-acao " + a.getId() + "\n"
                 + "Expira em " + TTL.toMinutes() + " min.", "/mcps"));
         return a;
@@ -79,7 +87,7 @@ public class ApprovalService {
         } else {
             @SuppressWarnings("unchecked")
             Map<String, Object> args = (Map<String, Object>) MiniJson.parseObject(a.getArgsJson());
-            ToolGateway.Outcome out = gateway.getObject().run(perm, args, a.getConversationId());
+            ToolGateway.Outcome out = gateway.getObject().run(perm, args, a.getConversationId(), true, id);
             result = out.text();
             status = out.status();
         }

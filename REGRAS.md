@@ -477,6 +477,11 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - Se o dono bloquear a ferramenta depois do pedido, o bloqueio vence: aprovar não executa.
 - O resultado entra no histórico da conversa e no registro: o próximo modelo (Claude ou OpenAI) sabe o que aconteceu.
 
+- **Elicitation (confirmação do servidor MCP)**: o cliente declara `elicitation.form` no `initialize` e responde `elicitation/create` lendo o stream SSE do `tools/call`.
+  - Ação **aprovada pelo dono**: responde `accept` sozinho (a aprovação vale como confirmação), com os `default` do formulário e `true` nos booleanos de confirmação. Se faltar campo obrigatório sem default, responde `cancel` e devolve "o servidor pediu: <mensagem> — campos: <lista>".
+  - Ação **sem aprovação** (Liberada) que receba elicitation: nunca aceita sozinha; responde `cancel` e vira um pedido de aprovação (mostra a mensagem do servidor).
+  - O resultado da ação guarda no histórico: mensagem recebida, resposta (accept/decline/cancel), quem confirmou (aprovação #N) e quando. Erro do servidor MCP mostra `code` + `message` do JSON-RPC.
+
 ### 12.6 Segurança dos MCPs
 - **Só HTTPS**. Sem `stdio` pela tela (seria rodar programa na VPS).
 - **Anti-SSRF** no cadastro **e antes de cada chamada**: recusa `localhost`, nomes sem ponto (containers), `.local`/`.internal`, IPs privados, loopback, link-local (`169.254.x`, metadados de nuvem), CGNAT, IPv6 local e IPv4 mapeado em IPv6. Usuário/senha na URL é recusado. Redirecionamento **não** é seguido.

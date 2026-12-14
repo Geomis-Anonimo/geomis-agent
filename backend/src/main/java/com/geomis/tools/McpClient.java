@@ -1,6 +1,11 @@
 package com.geomis.tools;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -24,7 +29,21 @@ public class McpClient {
     public record RemoteTool(String name, String description, Map<String, Object> inputSchema,
                              Boolean readOnlyHint, Boolean destructiveHint) {}
 
-    public record CallResult(String text, boolean isError) {}
+    /**
+     * @param log             histórico das elicitations (recebida, resposta, quem confirmou, quando); sem tokens
+     * @param pendingApproval mensagem de uma elicitation que NÃO foi aceita por faltar aprovação do dono (ou null)
+     */
+    public record CallResult(String text, boolean isError, List<String> log, String pendingApproval) {
+        public CallResult(String text, boolean isError) { this(text, isError, List.of(), null); }
+    }
+
+    /** Resposta a uma requisição elicitation/create. content só vai quando action = accept. */
+    public record ElicitationDecision(String action, Map<String, Object> content, String note) {}
+
+    /** Quem responde às elicitations vindas do servidor durante um tools/call. */
+    public interface ElicitationHandler {
+        ElicitationDecision handle(String message, Map<String, Object> requestedSchema);
+    }
 
     private final URI uri;
     private final Map<String, String> headers;
@@ -32,6 +51,10 @@ public class McpClient {
     private final Duration timeout;
     private final AtomicLong ids = new AtomicLong(1);
     private String sessionId;
+    private ElicitationHandler elicitationHandler;
+    private final List<String> elicitationLog = new ArrayList<>();
+    private String unresolved; // erro claro quando a elicitation foi cancelada por falta de dado/aprovação
+    private String pendingApproval;
 
     public McpClient(URI uri, Map<String, String> headers, Duration timeout) {
         this.uri = uri;
@@ -43,10 +66,12 @@ public class McpClient {
                 .build();
     }
 
+    public void setElicitationHandler(ElicitationHandler h) { this.elicitationHandler = h; }
+
     public void initialize() throws IOException {
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("protocolVersion", PROTOCOL_VERSION);
-        params.put("capabilities", Map.of());
+        params.put("capabilities", Map.of("elicitation", Map.of("form", Map.of())));
         params.put("clientInfo", Map.of("name", "geomis-agent", "version", "0.1"));
         request("initialize", params);
         notify("notifications/initialized");
@@ -79,7 +104,16 @@ public class McpClient {
     }
 
     public CallResult callTool(String name, Map<String, Object> args) throws IOException {
-        Map<String, Object> res = request("tools/call", Map.of("name", name, "arguments", args == null ? Map.of() : args));
+        Map<String, Object> res;
+        try {
+            res = request("tools/call", Map.of("name", name, "arguments", args == null ? Map.of() : args));
+        } catch (IOException e) {
+            if (unresolved != null || pendingApproval != null) {
+                return new CallResult(unresolved != null ? unresolved : "O servidor pediu confirmação: " + pendingApproval,
+                        true, List.copyOf(elicitationLog), pendingApproval);
+            }
+            throw e;
+        }
         StringBuilder sb = new StringBuilder();
         if (res.get("content") instanceof List<?> content) {
             for (Object o : content) {
@@ -92,7 +126,10 @@ public class McpClient {
         if (sb.length() == 0 && res.get("structuredContent") != null) {
             sb.append(MiniJson.stringify(res.get("structuredContent")));
         }
-        return new CallResult(sb.toString().trim(), Boolean.TRUE.equals(res.get("isError")));
+        boolean isError = Boolean.TRUE.equals(res.get("isError"));
+        String text = sb.toString().trim();
+        if (isError && unresolved != null) text = unresolved;
+        return new CallResult(text, isError, List.copyOf(elicitationLog), pendingApproval);
     }
 
     // ---------- transporte ----------
@@ -104,28 +141,151 @@ public class McpClient {
         msg.put("id", id);
         msg.put("method", method);
         msg.put("params", params);
-        HttpResponse<String> resp = post(MiniJson.stringify(msg));
+        HttpResponse<InputStream> resp = postStream(MiniJson.stringify(msg));
 
         String sid = resp.headers().firstValue("Mcp-Session-Id").orElse(null);
         if (sid != null) sessionId = sid;
 
         if (resp.statusCode() == 401 || resp.statusCode() == 403) {
+            closeQuietly(resp.body());
             throw new IOException("Não autorizado pelo servidor MCP (" + resp.statusCode() + ")");
         }
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
-            throw new IOException("Servidor MCP respondeu " + resp.statusCode() + " (" + method + ")" + bodyHint(resp.body()));
+            String errBody = readLimited(resp.body());
+            throw new IOException("Servidor MCP respondeu " + resp.statusCode() + " (" + method + ")" + errorDetail(errBody));
         }
-        String body = resp.body();
-        if (body.length() > MAX_RESPONSE_CHARS) throw new IOException("Resposta do MCP grande demais");
 
         String type = resp.headers().firstValue("Content-Type").orElse("");
-        Map<String, Object> rpc = type.contains("text/event-stream") ? fromSse(body, id) : MiniJson.parseObject(body);
+        Map<String, Object> rpc;
+        if (type.contains("text/event-stream")) {
+            rpc = readSse(resp.body(), id);
+        } else {
+            rpc = MiniJson.parseObject(readLimited(resp.body()));
+        }
         if (rpc.get("error") instanceof Map<?, ?> err) {
-            throw new IOException("Erro do MCP: " + err.get("message"));
+            throw new IOException(rpcError(err));
         }
         if (!(rpc.get("result") instanceof Map<?, ?> result)) throw new IOException("Resposta do MCP sem resultado");
         @SuppressWarnings("unchecked") Map<String, Object> r = (Map<String, Object>) result;
         return r;
+    }
+
+    /** "Erro do MCP (código -32021): mensagem" a partir de um objeto error do JSON-RPC. */
+    static String rpcError(Map<?, ?> err) {
+        Object code = err.get("code");
+        return "Erro do MCP" + (code != null ? " (código " + code + ")" : "") + ": " + bodyHintText(String.valueOf(err.get("message")));
+    }
+
+    /** Detalhe de um corpo de erro HTTP: se for JSON-RPC mostra code + message; senão um trecho do corpo. */
+    static String errorDetail(String body) {
+        if (body != null && body.trim().startsWith("{")) {
+            try {
+                if (MiniJson.parseObject(body.trim()).get("error") instanceof Map<?, ?> err) {
+                    return " — " + rpcError(err);
+                }
+            } catch (RuntimeException ignored) {
+                // não é JSON-RPC: cai no trecho do corpo
+            }
+        }
+        return bodyHint(body);
+    }
+
+    private static String bodyHintText(String t) {
+        String h = bodyHint(t);
+        return h.isEmpty() ? "" : h.substring(2);
+    }
+
+    private static String readLimited(InputStream in) throws IOException {
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            char[] buf = new char[8192];
+            int n;
+            while ((n = r.read(buf)) > 0) {
+                sb.append(buf, 0, n);
+                if (sb.length() > MAX_RESPONSE_CHARS) throw new IOException("Resposta do MCP grande demais");
+            }
+            return sb.toString();
+        }
+    }
+
+    private static void closeQuietly(InputStream in) {
+        try { in.close(); } catch (IOException ignored) { }
+    }
+
+    /** Lê o stream SSE aos poucos: responde pedidos do servidor (elicitation) e para na resposta do id esperado. */
+    private Map<String, Object> readSse(InputStream in, long id) throws IOException {
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            StringBuilder data = new StringBuilder();
+            long total = 0;
+            String line;
+            while ((line = r.readLine()) != null) {
+                total += line.length() + 1;
+                if (total > MAX_RESPONSE_CHARS) throw new IOException("Resposta do MCP grande demais");
+                if (line.startsWith("data:")) {
+                    data.append(line.substring(5).stripLeading()).append('\n');
+                } else if (line.isEmpty() && data.length() > 0) {
+                    Map<String, Object> m = dispatch(data.toString(), id);
+                    data.setLength(0);
+                    if (m != null) return m;
+                }
+            }
+            if (data.length() > 0) {
+                Map<String, Object> m = dispatch(data.toString(), id);
+                if (m != null) return m;
+            }
+        }
+        throw new IOException("Resposta SSE do MCP sem a mensagem esperada");
+    }
+
+    /** Devolve a mensagem se for a resposta esperada; trata pedidos do servidor; ignora o resto. */
+    private Map<String, Object> dispatch(String json, long id) throws IOException {
+        Map<String, Object> m;
+        try {
+            m = MiniJson.parseObject(json.trim());
+        } catch (IllegalArgumentException e) {
+            return null; // evento que não é JSON-RPC
+        }
+        Object mid = m.get("id");
+        if (m.get("method") instanceof String method && mid != null) {
+            answerServerRequest(method, mid, m.get("params"));
+            return null;
+        }
+        return mid instanceof Number n && n.longValue() == id ? m : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void answerServerRequest(String method, Object rid, Object params) throws IOException {
+        Map<String, Object> reply = new LinkedHashMap<>();
+        reply.put("jsonrpc", "2.0");
+        reply.put("id", rid);
+        if ("elicitation/create".equals(method)) {
+            Map<String, Object> p = params instanceof Map<?, ?> pm ? (Map<String, Object>) pm : Map.of();
+            String message = p.get("message") instanceof String s ? s : "";
+            Map<String, Object> schema = p.get("requestedSchema") instanceof Map<?, ?> sm ? (Map<String, Object>) sm : Map.of();
+            ElicitationDecision d = elicitationHandler == null
+                    ? new ElicitationDecision("cancel", null, "sem tratador de confirmação")
+                    : elicitationHandler.handle(message, schema);
+            String action = d.action();
+            elicitationLog.add(OffsetDateTime.now() + " elicitation recebida: \""
+                    + bodyHintText(message) + "\" → respondida: " + action + (d.note() == null ? "" : " (" + d.note() + ")"));
+            if (!"accept".equals(action)) {
+                if (d.note() != null && d.note().startsWith("campos:")) {
+                    unresolved = "o servidor pediu: " + message + " — " + d.note();
+                } else if (d.note() != null && d.note().startsWith("sem aprovação")) {
+                    pendingApproval = message;
+                }
+            }
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("action", action);
+            if ("accept".equals(action)) result.put("content", d.content() == null ? Map.of() : d.content());
+            reply.put("result", result);
+        } else {
+            reply.put("error", Map.of("code", -32601, "message", "Método não suportado pelo cliente: " + method));
+        }
+        HttpResponse<String> resp = post(MiniJson.stringify(reply));
+        if (resp.statusCode() >= 400) {
+            throw new IOException("Servidor MCP recusou a resposta a " + method + " (" + resp.statusCode() + ")" + errorDetail(resp.body()));
+        }
     }
 
     /** Trecho do corpo do erro para a mensagem (sem quebras; o que parece token é cortado). */
@@ -145,6 +305,14 @@ public class McpClient {
     }
 
     private HttpResponse<String> post(String json) throws IOException {
+        return send(json, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<InputStream> postStream(String json) throws IOException {
+        return send(json, HttpResponse.BodyHandlers.ofInputStream());
+    }
+
+    private <T> HttpResponse<T> send(String json, HttpResponse.BodyHandler<T> handler) throws IOException {
         HttpRequest.Builder b = HttpRequest.newBuilder(uri)
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
@@ -154,7 +322,7 @@ public class McpClient {
         if (sessionId != null) b.header("Mcp-Session-Id", sessionId);
         headers.forEach(b::header);
         try {
-            return http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+            return http.send(b.build(), handler);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Chamada ao MCP interrompida");
