@@ -27,6 +27,29 @@ async function authorize(id: number) {
   window.location.href = r.authorizeUrl;
 }
 
+const PAGE_SERVIDORES = 20;
+const PAGE_OUTRAS = 10;
+
+/** Fatia a lista na página atual (a página é limitada ao que existe). */
+function paginar<T>(list: T[], page: number, size: number) {
+  const pages = Math.max(1, Math.ceil(list.length / size));
+  const cur = Math.min(page, pages - 1);
+  return { items: list.slice(cur * size, cur * size + size), cur, pages, total: list.length };
+}
+
+function Pager({ cur, pages, total, onChange }: { cur: number; pages: number; total: number; onChange: (p: number) => void }) {
+  if (pages <= 1) return null;
+  return (
+    <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted">
+      <span>{total} itens · página {cur + 1} de {pages}</span>
+      <div className="flex gap-2">
+        <Button size="sm" variant="ghost" disabled={cur === 0} onClick={() => onChange(cur - 1)}>Anterior</Button>
+        <Button size="sm" variant="ghost" disabled={cur >= pages - 1} onClick={() => onChange(cur + 1)}>Próxima</Button>
+      </div>
+    </div>
+  );
+}
+
 export function McpsView() {
   const [servers, setServers] = useState<McpServer[]>([]);
   const [tools, setTools] = useState<Tool[]>([]);
@@ -35,6 +58,9 @@ export function McpsView() {
   const [tab, setTab] = useState<"servidores" | "ferramentas" | "aprovacoes" | "registro">("servidores");
   const [adding, setAdding] = useState(false);
   const [filter, setFilter] = useState("");
+  const [nameFilter, setNameFilter] = useState("");
+  const [pages, setPages] = useState({ servidores: 0, ferramentas: 0, aprovacoes: 0, registro: 0 });
+  const setPage = (k: keyof typeof pages, p: number) => setPages((x) => ({ ...x, [k]: p }));
   const [trace, setTrace] = useState<{ server: McpServer; entries: McpTraceEntry[] } | null>(null);
   const { busy, msg, setMsg, run } = useAction();
 
@@ -69,15 +95,28 @@ export function McpsView() {
       + `Aprovações pendentes: ${pending.map((a) => `#${a.id} ${a.toolKey}`).join(", ") || "nenhuma"}.`,
   );
 
+  const serversShown = useMemo(() => {
+    const q = nameFilter.trim().toLowerCase();
+    return q ? servers.filter((s) => s.name.toLowerCase().includes(q)) : servers;
+  }, [servers, nameFilter]);
+  const serversPage = paginar(serversShown, pages.servidores, PAGE_SERVIDORES);
+  const approvalsPage = paginar(approvals, pages.aprovacoes, PAGE_OUTRAS);
+  const eventsPage = paginar(events, pages.registro, PAGE_OUTRAS);
+
+  const toolsFiltered = useMemo(
+    () => tools.filter((t) => !filter || t.key.toLowerCase().includes(filter.toLowerCase())),
+    [tools, filter],
+  );
+  const toolsPage = paginar(toolsFiltered, pages.ferramentas, PAGE_OUTRAS);
+
   const grouped = useMemo(() => {
     const groups = new Map<string, Tool[]>();
-    for (const t of tools) {
-      if (filter && !t.key.toLowerCase().includes(filter.toLowerCase())) continue;
+    for (const t of toolsPage.items) {
       const name = t.serverId == null ? "Skills do Geomis" : servers.find((s) => s.id === t.serverId)?.name ?? "MCP";
       groups.set(name, [...(groups.get(name) ?? []), t]);
     }
     return [...groups.entries()];
-  }, [tools, servers, filter]);
+  }, [toolsPage.items, servers]);
 
   async function setPermission(key: string, permission: Permission) {
     await run(async () => {
@@ -120,8 +159,11 @@ export function McpsView() {
 
       {tab === "servidores" && (
         servers.length === 0 ? <Empty>Nenhum MCP. As skills do Geomis já funcionam; adicione um MCP (ex.: Doop) para dar mais ferramentas ao agente.</Empty> : (
+          <div>
+          <input value={nameFilter} onChange={(e) => { setNameFilter(e.target.value); setPage("servidores", 0); }} placeholder="Filtrar por nome…" aria-label="Filtrar por nome" className={`${inputCls} mb-3 max-w-xs`} />
+          {serversShown.length === 0 && <Empty>Nenhum servidor com esse nome.</Empty>}
           <div className="grid gap-3 @4xl:grid-cols-2">
-            {servers.map((s) => (
+            {serversPage.items.map((s) => (
               <Card key={s.id} title={<span className="flex items-center gap-2">{s.name} <Badge tone={s.status === "ok" ? "ok" : s.status === "needs_auth" ? "warn" : "danger"}>{s.status === "ok" ? "conectado" : s.status === "needs_auth" ? "autorizar" : "erro"}</Badge></span>}
                 actions={<>
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => run(async () => { await api(`mcp/servers/${s.id}/refresh`, { method: "POST" }); await load(); }, "Ferramentas atualizadas.")}><Icon name="refresh" className="h-3.5 w-3.5" /></Button>
@@ -170,12 +212,14 @@ export function McpsView() {
               </Card>
             ))}
           </div>
+          <Pager cur={serversPage.cur} pages={serversPage.pages} total={serversPage.total} onChange={(p) => setPage("servidores", p)} />
+          </div>
         )
       )}
 
       {tab === "ferramentas" && (
         <div className="space-y-4">
-          <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filtrar ferramentas…" className={`${inputCls} max-w-xs`} />
+          <input value={filter} onChange={(e) => { setFilter(e.target.value); setPage("ferramentas", 0); }} placeholder="Filtrar por nome…" aria-label="Filtrar por nome" className={`${inputCls} max-w-xs`} />
           {grouped.map(([name, list]) => (
             <Card key={name} title={`${name} · ${list.length}`}>
               <ul className="divide-y divide-line">
@@ -198,13 +242,15 @@ export function McpsView() {
               </ul>
             </Card>
           ))}
+          <Pager cur={toolsPage.cur} pages={toolsPage.pages} total={toolsPage.total} onChange={(p) => setPage("ferramentas", p)} />
         </div>
       )}
 
       {tab === "aprovacoes" && (
         approvals.length === 0 ? <Empty>Nenhum pedido de aprovação.</Empty> : (
+          <div>
           <ul className="space-y-2">
-            {approvals.map((a) => (
+            {approvalsPage.items.map((a) => (
               <li key={a.id} className={`rounded-xl border bg-panel p-3 ${a.status === "pending" ? "border-warn" : "border-line"}`}>
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <span className="font-mono text-xs text-faint">#{a.id}</span>
@@ -223,18 +269,21 @@ export function McpsView() {
               </li>
             ))}
           </ul>
+          <Pager cur={approvalsPage.cur} pages={approvalsPage.pages} total={approvalsPage.total} onChange={(p) => setPage("aprovacoes", p)} />
+          </div>
         )
       )}
 
       {tab === "registro" && (
         events.length === 0 ? <Empty>Nenhuma chamada de ferramenta ainda.</Empty> : (
+          <div>
           <div className="overflow-x-auto rounded-xl border border-line bg-panel">
             <table className="w-full text-xs">
               <thead className="bg-raised text-left text-muted">
                 <tr><th className="px-3 py-2">Quando</th><th className="px-3 py-2">Ferramenta</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Onde</th><th className="px-3 py-2">Dados → resultado</th></tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {events.map((e) => (
+                {eventsPage.items.map((e) => (
                   <tr key={e.id} className="align-top">
                     <td className="whitespace-nowrap px-3 py-2 text-faint">{fmt(e.createdAt)}</td>
                     <td className="px-3 py-2 font-mono">{e.toolKey}</td>
@@ -245,6 +294,8 @@ export function McpsView() {
                 ))}
               </tbody>
             </table>
+          </div>
+          <Pager cur={eventsPage.cur} pages={eventsPage.pages} total={eventsPage.total} onChange={(p) => setPage("registro", p)} />
           </div>
         )
       )}
