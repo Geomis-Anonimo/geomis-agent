@@ -309,9 +309,13 @@ public class McpClient {
         String action = d.action();
         elicitationLog.add(OffsetDateTime.now() + " elicitation recebida: \""
                 + bodyHintText(message) + "\" → respondida: " + action + (d.note() == null ? "" : " (" + d.note() + ")"));
+        traceNote("elicitation: mensagem=\"" + bodyHintText(message) + "\" requestedSchema=" + MiniJson.stringify(schema)
+                + " → action=" + action + (d.content() == null ? "" : " content=" + MiniJson.stringify(d.content()))
+                + (d.note() == null ? "" : " motivo=" + d.note()));
         if (!"accept".equals(action)) {
-            if (d.note() != null && d.note().startsWith("campos:")) {
-                unresolved = "o servidor pediu: " + message + " — " + d.note();
+            if (d.note() != null && (d.note().startsWith("campos:") || d.note().startsWith("ambíguo:"))) {
+                unresolved = "não executada: servidor pediu confirmação que o Geomis não soube responder — \""
+                        + message + "\" — " + d.note();
             } else if (d.note() != null && d.note().startsWith("sem aprovação")) {
                 pendingApproval = message;
             }
