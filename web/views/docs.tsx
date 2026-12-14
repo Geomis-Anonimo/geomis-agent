@@ -8,25 +8,7 @@ import { CodeBlock, langOf, prettyIfJson } from "@/lib/highlight";
 import { loadLocal, OPEN_DOC_EVENT, saveLocal, useShareContext, type OpenDocDetail } from "@/lib/workspace";
 import { Button, Notice, inputCls, useAction, type Msg } from "@/components/ui";
 import { Icon } from "@/components/icons";
-
-type Node = { name: string; path: string; folder: boolean; children: Node[] };
-
-// Igual a DocPaths.TEXT_EXT no backend (sem ".env": costuma guardar segredos).
-const TEXT_EXT = /\.(md|markdown|txt|log|csv|tsv|vtt|srt|jsonc?|ya?ml|toml|ini|conf|cfg|properties|xml|svg|html?|vue|css|scss|sass|less|[mc]?js|jsx|tsx?|java|kts?|gradle|groovy|scala|cs|go|rs|c|h|cpp|hpp|cc|swift|dart|php|py|rb|lua|r|sh|bash|zsh|ps1|bat|cmd|sql|graphql|gql|proto|tf|diff|patch|gitignore|editorconfig|env\.example)$|^(readme|license|dockerfile)$/i;
-
-function buildTree(entries: DocEntry[]): Node[] {
-  const root: Node = { name: "", path: "", folder: true, children: [] };
-  const index = new Map<string, Node>([["", root]]);
-  for (const e of entries) {
-    const parent = index.get(e.path.includes("/") ? e.path.slice(0, e.path.lastIndexOf("/")) : "") ?? root;
-    const node: Node = { name: e.path.split("/").pop()!, path: e.path, folder: e.folder, children: [] };
-    parent.children.push(node);
-    if (e.folder) index.set(e.path, node);
-  }
-  const sort = (n: Node) => { n.children.sort((a, b) => (a.folder === b.folder ? a.name.localeCompare(b.name) : a.folder ? -1 : 1)); n.children.forEach(sort); };
-  sort(root);
-  return root.children;
-}
+import { DocTree, TEXT_EXT } from "@/components/doc-tree";
 
 /** Nenhum arquivo aberto: o chat recebe a lista de caminhos (o agente lê o conteúdo com ler_doc). */
 function docList(entries: DocEntry[]): string {
@@ -74,8 +56,6 @@ export function DocsView() {
     if (p) openRef.current(p).catch(() => {});
   }, []);
 
-  const tree = useMemo(() => buildTree(entries), [entries]);
-
   useShareContext(
     current ? `Documento · ${current.path}` : "Documentos",
     current ? `Arquivo aberto: ${current.path}\n\n${(editing ? draft : current.content).slice(0, 5500)}` : docList(entries),
@@ -117,39 +97,46 @@ export function DocsView() {
     }
   }
 
-  async function newItem(folder: boolean) {
-    const base = current ? current.path.split("/").slice(0, -1).join("/") : "";
-    const name = prompt(folder ? "Nome da pasta (caminho completo):" : "Caminho do novo arquivo:", base ? `${base}/${folder ? "" : "novo.md"}` : folder ? "" : "novo.md")?.trim();
-    if (!name) return;
-    if (!(await segueOPadrao(name, folder))) return;
-    await run(async () => {
-      if (folder) await api("docs/folder", { method: "POST", body: JSON.stringify({ path: name }) });
+  /** Cria arquivo ou pasta (o caminho já vem completo; as pastas intermediárias nascem no backend). */
+  async function createItem(path: string, folder: boolean): Promise<boolean> {
+    if (!(await segueOPadrao(path, folder))) return false;
+    const ok = await run(async () => {
+      if (folder) await api("docs/folder", { method: "POST", body: JSON.stringify({ path }) });
       else {
-        await api("docs/file", { method: "PUT", body: JSON.stringify({ path: name, content: `# ${name.split("/").pop()?.replace(/\.md$/, "")}\n` }) });
+        await api("docs/file", { method: "PUT", body: JSON.stringify({ path, content: `# ${path.split("/").pop()?.replace(/\.[^.]+$/, "")}\n` }) });
       }
       await loadTree();
-      if (!folder) { await openFile(name); setEditing(true); }
+      return true;
     });
+    if (!ok) return false;
+    if (!folder) { await openFile(path); setEditing(true); } // arquivo novo já abre no editor
+    return true;
   }
 
-  async function rename(path: string) {
-    const to = prompt("Novo caminho:", path)?.trim();
-    if (!to || to === path) return;
-    if (!(await segueOPadrao(to, entries.find((e) => e.path === path)?.folder ?? false))) return;
-    await run(async () => {
-      await api("docs/move", { method: "POST", body: JSON.stringify({ from: path, to }) });
+  /** Renomeia ou move. O backend leva junto times, projetos, tarefas e lembretes ligados (REGRAS.md 14.2). */
+  async function renameItem(from: string, to: string, folder: boolean): Promise<boolean> {
+    if (!(await segueOPadrao(to, folder))) return false;
+    const ok = await run(async () => {
+      await api("docs/move", { method: "POST", body: JSON.stringify({ from, to }) });
       await loadTree();
-      if (current && (current.path === path || current.path.startsWith(path + "/"))) await openFile(to + current.path.slice(path.length));
-    }, "Movido.");
+      return true;
+    }, "Movido. Times, projetos, tarefas e lembretes ligados acompanharam o caminho novo.");
+    if (!ok) return false;
+    if (current && (current.path === from || current.path.startsWith(from + "/"))) {
+      const novo = to + current.path.slice(from.length);
+      setCurrent((c) => (c ? { ...c, path: novo } : c));
+    }
+    return true;
   }
 
-  async function remove(path: string, folder: boolean) {
-    if (!confirm(folder ? `Apagar a pasta ${path} e tudo dentro dela?` : `Apagar ${path}?`)) return;
-    await run(async () => {
+  async function removeItem(path: string): Promise<boolean> {
+    const ok = await run(async () => {
       await api("docs/delete", { method: "POST", body: JSON.stringify({ path }) });
       if (current && (current.path === path || current.path.startsWith(path + "/"))) setCurrent(null);
       await loadTree();
+      return true;
     }, "Apagado.");
+    return !!ok;
   }
 
   async function search(e: React.FormEvent) {
@@ -186,42 +173,11 @@ export function DocsView() {
     if (fileInput.current) fileInput.current.value = "";
   }
 
-  function TreeRows({ nodes, depth }: { nodes: Node[]; depth: number }) {
-    return (
-      <>
-        {nodes.map((n) => {
-          const isOpen = open.has(n.path);
-          const active = current?.path === n.path;
-          return (
-            <div key={n.path}>
-              <div
-                className={`group flex cursor-pointer items-center gap-1 rounded-md py-1 pr-1 text-[13px] ${active ? "bg-accent-soft text-accent" : "hover:bg-raised"}`}
-                style={{ paddingLeft: 6 + depth * 12 }}
-                onClick={() => n.folder ? setOpen((o) => { const s = new Set(o); if (isOpen) s.delete(n.path); else s.add(n.path); return s; }) : openFile(n.path)}
-              >
-                {n.folder ? <Icon name="chevron" className={`h-3 w-3 shrink-0 text-faint transition ${isOpen ? "rotate-90" : ""}`} /> : <span className="w-3 shrink-0" />}
-                <Icon name={n.folder ? "folder" : "file"} className={`h-3.5 w-3.5 shrink-0 ${n.folder ? "text-accent" : "text-faint"}`} />
-                <span className="truncate">{n.name}</span>
-                <span className="ml-auto hidden shrink-0 gap-0.5 group-hover:flex">
-                  <button onClick={(e) => { e.stopPropagation(); rename(n.path); }} className="rounded p-0.5 text-faint hover:text-ink" aria-label="Renomear"><Icon name="edit" className="h-3 w-3" /></button>
-                  <button onClick={(e) => { e.stopPropagation(); remove(n.path, n.folder); }} className="rounded p-0.5 text-faint hover:text-danger" aria-label="Apagar"><Icon name="trash" className="h-3 w-3" /></button>
-                </span>
-              </div>
-              {n.folder && isOpen && <TreeRows nodes={n.children} depth={depth + 1} />}
-            </div>
-          );
-        })}
-      </>
-    );
-  }
-
   return (
     <div className="flex h-full min-h-0 flex-col">
       <aside className="flex min-h-0 w-full flex-1 flex-col rounded-xl border border-line bg-panel">
         <div className="flex items-center gap-1 border-b border-line px-2 py-1.5">
           <span className="mr-auto text-xs font-semibold uppercase tracking-wide text-muted">Documentos</span>
-          <button onClick={() => newItem(false)} className="rounded p-1 text-muted hover:bg-raised hover:text-ink" title="Novo arquivo"><Icon name="file" className="h-3.5 w-3.5" /></button>
-          <button onClick={() => newItem(true)} className="rounded p-1 text-muted hover:bg-raised hover:text-ink" title="Nova pasta"><Icon name="folder" className="h-3.5 w-3.5" /></button>
           <button onClick={() => fileInput.current?.click()} className="rounded p-1 text-muted hover:bg-raised hover:text-ink" title="Importar pasta do computador"><Icon name="plus" className="h-3.5 w-3.5" /></button>
           <input
             ref={fileInput}
@@ -247,17 +203,31 @@ export function DocsView() {
           </div>
         )}
         {!reading && msg && <div className="px-2 pt-2"><Notice msg={msg} onClose={() => setMsg(null)} /></div>}
-        <div className="thin-scroll min-h-0 flex-1 overflow-y-auto p-1">
-          {hits ? (
-            hits.length === 0 ? <p className="p-3 text-xs text-faint">Nada encontrado.</p> : hits.map((h) => (
+        {hits && (
+          <div className="thin-scroll min-h-0 flex-1 overflow-y-auto p-1">
+            {hits.length === 0 ? <p className="p-3 text-xs text-faint">Nada encontrado.</p> : hits.map((h) => (
               <button key={h.path} onClick={() => openFile(h.path)} className="block w-full rounded-md px-2 py-1.5 text-left hover:bg-raised">
                 <span className="block truncate text-xs font-medium">{h.path}</span>
                 <span className="line-clamp-2 text-[11px] text-faint">{h.snippet}</span>
               </button>
-            ))
-          ) : entries.length === 0 ? (
-            <p className="p-3 text-xs text-faint">Vazio. Use “+” para importar sua pasta de docs.</p>
-          ) : <TreeRows nodes={tree} depth={0} />}
+            ))}
+          </div>
+        )}
+        {/* montada sempre (só escondida na busca): guarda seleção e campo de nome */}
+        <div className={hits ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+          <DocTree
+            entries={entries}
+            open={open}
+            setOpen={setOpen}
+            activePath={current?.path ?? null}
+            busy={busy}
+            onOpenFile={openFile}
+            onCreate={createItem}
+            onRename={renameItem}
+            onDelete={removeItem}
+            onRefresh={() => { run(loadTree); }}
+            onError={(text) => setMsg({ kind: "err", text })}
+          />
         </div>
       </aside>
 

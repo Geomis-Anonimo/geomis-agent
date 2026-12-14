@@ -451,6 +451,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 | Anexos do chat: `ler_anexo` | Liberada |
 | Sites: `listar_sites`, `criar_site`, `listar_arquivos_site`, `ler_arquivo_site`, `salvar_arquivo_site`, `salvar_versao_site` | Liberada |
 | `remover_lembrete`, `remover_tarefa`, `apagar_doc`, `apagar_arquivo_site` | Perguntar antes (destrutiva) |
+| Documentos: `mover_doc` (renomear/mover arquivo ou pasta) | Perguntar antes |
 
 - **Não existe** `criar_monitoramento`: monitoramento novo continua só pelo modelo preenchido (seção 6). O agente devolve o modelo pronto para o dono reenviar.
 - Todas com o prefixo `geomis__`. Skill nova = registrar um bean `InternalSkill`.
@@ -598,6 +599,20 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
     sincronização), ao subir o backend e pelo botão "Sincronizar agora" (Times e projetos).
   - Pasta que sumiu: arquiva (as tarefas ficam); se a pasta voltar, desarquiva. O que foi arquivado na mão continua arquivado.
   - Só mexe no que veio de pasta: time/projeto criado na mão fica como está (aparece em "Sem empresa").
+- **Renomear e mover (`BoardRelink`)**: o vínculo entre pasta e board é pelo **caminho** (colunas `pasta` em empresa/squad/projeto;
+  o slug só nasce do nome da pasta). Renomear ou mover uma pasta ou arquivo em Documentos (tela, `POST /api/docs/move` ou
+  `mover_doc` do agente) **não cria nem arquiva nada**: o `DocService.move` publica `DocsMoved` e o `BoardRelink` atualiza,
+  **na mesma transação** do move (falhou = nada muda):
+  - empresa, time e projeto ligados à pasta (ou a qualquer pasta dentro dela) continuam os **mesmos registros** (mesmos ids):
+    `pasta` passa ao caminho novo; `nome` e `slug` acompanham só se eram o nome da pasta (o time "Geral" e nomes editados
+    não mudam); slug em uso ganha sufixo (`-2`…). Tarefas ficam no mesmo time/projeto e na mesma coluna;
+  - `link` das tarefas e `contextoMd` dos lembretes e dos projetos que apontam para o arquivo/pasta movido passam ao caminho
+    novo (vale para renomear um `.md` solto também; links `http(s)://` não mudam);
+  - registro arquivado que ainda guardava o caminho de destino (pasta apagada antes) é solto da pasta para não haver dois
+    no mesmo caminho (empresa, que exige pasta, fica com `(arquivada <id>)`);
+  - mover time para outra empresa ou projeto para outro time troca `empresa_id`/`squad_id` na sincronização seguinte (mesmo registro);
+    se o novo lugar não é time/projeto pelo padrão (ex.: empresa levada para dentro de outra pasta), o registro é arquivado
+    como pasta que sumiu (tarefas ficam) e volta se a pasta voltar ao padrão.
 - Tarefa sem vínculo: só o time (sem projeto e sem link).
 - Link `.md` da tarefa é clicável (card, faixa da tarefa selecionada e formulário): abre no painel de Documentos
   aberto na Mesa ou na página `/docs?path=…`. No formulário, o campo Link sugere os `.md` (os do projeto primeiro).
@@ -636,7 +651,27 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   pelo nome da linguagem, como no Discord. JSON válido aparece indentado só na leitura (o arquivo não muda).
   Acima de 300 mil caracteres mostra sem cor.
 - Caminhos validados: sem `..`, sem caracteres de controle, até 12 níveis.
-- Skills: listar, ler, buscar, salvar (liberadas) e apagar (perguntar antes).
+- Skills: listar, ler, buscar, salvar (liberadas), mover/renomear e apagar (perguntar antes). `mover_doc` tem o mesmo efeito
+  da tela nos vínculos do board (14.2); não use salvar + apagar para renomear.
+- **Explorador** (`web/components/doc-tree.tsx`, estilo VS Code):
+  - Clique seleciona (pasta destacada); arquivo selecionado → a pasta de destino é a pasta dele; sem seleção → raiz.
+    Clicar no espaço vazio tira a seleção.
+  - Topo da árvore: Novo arquivo, Nova pasta (criam na pasta de destino), Recolher tudo, Atualizar.
+  - Nome digitado na própria árvore: a pasta de destino abre e aparece o campo. Enter confirma, Esc cancela, clicar fora
+    confirma se tiver texto (vazio cancela; com erro o campo fica aberto). `a/b/arquivo.md` cria as pastas que faltam
+    (no backend, `write`/`mkdir` já criam os ancestrais). Arquivo sem extensão ganha `.md`. Arquivo novo abre no editor.
+  - Renomear na árvore (campo com o nome atual selecionado, sem a extensão); aceita `/` para mover relativo à pasta do item.
+  - Menu do botão direito (pasta e arquivo): Novo arquivo, Nova pasta, Renomear, Apagar, Copiar caminho. Fora dos itens:
+    só criar na raiz. Botão "⋯" na linha serve de menu no toque.
+  - Atalhos com a árvore em foco: F2 renomeia, Delete apaga (com confirmação; pasta diz quantos itens tem), ↑ ↓ navegam,
+    → abre/entra, ← fecha/sobe, Enter abre arquivo ou alterna pasta.
+  - Validação: nome vazio, `\ : * ? " < > |`, `.`/`..`, terminar em espaço ou ponto, mais de 12 níveis, arquivo que não é
+    texto e **nome que já existe** bloqueiam. Fora do padrão de nomes (minúsculas, sem acento, hífens, a partir da segunda
+    parte do caminho; `README.md`, `INDEX.md`, `CLAUDE.md` livres) só **sugere** a versão normalizada, sem bloquear.
+  - Pastas abertas ficam salvas no navegador e continuam abertas depois de criar, renomear, apagar ou atualizar; o item
+    novo ou renomeado fica selecionado e visível (e a lista de abertas acompanha o caminho novo).
+  - Arrastar e soltar (arquivo ou pasta sobre uma pasta, ou sobre o fundo = raiz) move com as mesmas regras de vínculo
+    de 14.2 e a mesma checagem de padrão de pastas.
 - **Padrão de pastas** (o do README.md da raiz de Documentos; `DocPattern`):
   ```
   <Empresa>/INDEX.md · README.md · contatos.json

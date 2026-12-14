@@ -44,6 +44,17 @@ public class Projeto {
         return p;
     }
 
+    /** A pasta foi renomeada/movida em Documentos: o mesmo registro passa a apontar para o caminho novo. */
+    public void religar(String pasta, String slug, String nome, Long squadId) {
+        this.pasta = pasta;
+        if (slug != null) this.slug = slug;
+        if (nome != null) this.nome = nome;
+        if (squadId != null) this.squadId = squadId;
+    }
+
+    public void soltarPasta() { this.pasta = null; }
+    public void setContextoMd(String contextoMd) { this.contextoMd = contextoMd; }
+
     public void presente() { if (pastaAusente) { pastaAusente = false; arquivado = false; } }
     public void ausente() { if (!pastaAusente) { pastaAusente = true; arquivado = true; } }
     /** README da pasta apareceu e o projeto ainda não tem documento: passa a usar o README. */
