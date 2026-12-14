@@ -82,14 +82,14 @@ export function EvolucoesView() {
   const [texto, setTexto] = useState("");
   const { busy, msg, setMsg, run } = useAction();
   const fim = useRef<HTMLDivElement>(null);
-  /** Só no celular: altura (rem) da lista de pedidos; o resto da tela fica com a conversa. */
-  const [alturaLista, setAlturaLista] = useState(9);
-  const arrasto = useRef<{ y: number; h: number } | null>(null);
+  /** Só no celular: uma coisa por vez, a lista de pedidos ou a conversa do pedido (no desktop aparecem juntas). */
+  const [tela, setTela] = useState<"lista" | "conversa">("lista");
 
   /** Pedidos feitos (aprovados/rejeitados) mostrados: 10, e "Ver mais 10" a cada clique. Os abertos vêm sempre. */
   const [feitos, setFeitos] = useState(10);
   const carregar = useCallback(async () => setEstado(await api<Estado>(`evolucao?feitos=${feitos}`)), [feitos]);
   const abrir = useCallback(async (id: string) => setAtual(await api<Detalhe>(`evolucao/${id}`)), []);
+  const escolher = async (id: string) => { await run(() => abrir(id)); setTela("conversa"); };
 
   useEffect(() => { carregar().catch((e: Error) => setMsg({ kind: "err", text: e.message })); }, [carregar, setMsg]);
 
@@ -163,16 +163,18 @@ export function EvolucoesView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      <div className={tela === "conversa" ? "hidden md:block" : ""}>
       <ViewHeader
         title="Evoluções"
         subtitle="Peça mudanças no código do Geomis. O agente trabalha numa branch, você testa na homologação e aprova."
         actions={
-          <Button onClick={() => setNovo({ titulo: "", texto: "" })} disabled={!estado?.configurado || temAberto}
+          <Button className="w-full md:w-auto" onClick={() => setNovo({ titulo: "", texto: "" })} disabled={!estado?.configurado || temAberto}
             title={temAberto ? "Aprove ou rejeite o pedido aberto antes" : undefined}>
             <Icon name="plus" /> Novo pedido
           </Button>
         }
       />
+      </div>
       <Notice msg={msg} onClose={() => setMsg(null)} />
 
       {estado && !estado.configurado && (
@@ -183,15 +185,14 @@ export function EvolucoesView() {
       )}
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
-        <aside style={{ "--lista": `${alturaLista}rem` } as React.CSSProperties}
-          className="thin-scroll max-h-[var(--lista)] shrink-0 overflow-y-auto md:max-h-none md:w-64">
+        <aside className={`thin-scroll min-h-0 flex-1 overflow-y-auto md:block md:w-64 md:flex-none md:shrink-0 ${tela === "lista" ? "block" : "hidden"}`}>
           {!estado ? <p className="text-sm text-muted">Carregando…</p>
             : estado.pedidos.length === 0 ? <Empty>Nenhum pedido ainda.</Empty>
             : (
               <ul className="space-y-1">
                 {estado.pedidos.map((x) => (
                   <li key={x.id}>
-                    <button onClick={() => run(() => abrir(x.id))}
+                    <button onClick={() => escolher(x.id)}
                       className={`w-full rounded-lg border px-3 py-2 text-left text-sm transition ${p?.id === x.id ? "border-accent bg-accent-soft" : "border-line hover:border-accent"}`}>
                       <span className="block truncate font-medium">{x.titulo}</span>
                       <span className="mt-1 flex items-center justify-between gap-2">
@@ -210,27 +211,15 @@ export function EvolucoesView() {
           )}
         </aside>
 
-        <div role="separator" aria-orientation="horizontal"
-          aria-label="Arraste para cima ou para baixo para ajustar o tamanho do histórico e da conversa"
-          onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); arrasto.current = { y: e.clientY, h: alturaLista }; }}
-          onPointerMove={(e) => {
-            const a = arrasto.current;
-            if (!a) return;
-            const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-            setAlturaLista(Math.min(28, Math.max(4, a.h + (e.clientY - a.y) / rem)));
-          }}
-          onPointerUp={() => { arrasto.current = null; }}
-          onPointerCancel={() => { arrasto.current = null; }}
-          style={{ touchAction: "none" }}
-          className="flex h-6 shrink-0 cursor-row-resize items-center justify-center md:hidden">
-          <span className="h-1.5 w-16 rounded-full bg-line" />
-        </div>
-
-        <section className="flex min-h-[28rem] min-w-0 flex-1 flex-col rounded-xl border border-line bg-panel md:min-h-0">
+        <section className={`min-h-0 min-w-0 flex-1 flex-col rounded-xl border border-line bg-panel md:flex ${tela === "conversa" ? "flex" : "hidden"}`}>
           {!p ? <div className="p-6"><Empty>Escolha um pedido ou crie um novo.</Empty></div> : (
             <>
-              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-                <div className="min-w-0">
+              <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-3 md:px-4">
+                <div className="flex min-w-0 items-start gap-2">
+                  <button onClick={() => setTela("lista")} aria-label="Voltar para os pedidos"
+                    className="-ml-1 shrink-0 rounded-lg px-2 py-1 text-sm text-accent hover:bg-raised md:hidden">← Pedidos</button>
+                </div>
+                <div className="min-w-0 basis-full md:basis-auto">
                   <h2 className="truncate font-semibold">{p.titulo}</h2>
                   <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
                     <Badge tone={STATUS[p.status].tone}>{STATUS[p.status].label}</Badge>
@@ -240,9 +229,9 @@ export function EvolucoesView() {
                     {p.runUrl && <a className="text-accent hover:underline" href={p.runUrl} target="_blank" rel="noreferrer">execução</a>}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="grid w-full grid-cols-2 gap-2 md:flex md:w-auto md:flex-wrap">
                   {p.status === "PRONTO" && estado?.hml && (
-                    <Button variant="outline" size="sm" disabled={busy} onClick={entrarHml}><Icon name="external" /> Entrar na homologação</Button>
+                    <Button variant="outline" size="sm" className="col-span-2 md:col-span-1" disabled={busy} onClick={entrarHml}><Icon name="external" /> Entrar na homologação</Button>
                   )}
                   {p.status === "PRONTO" && (
                     <Button size="sm" disabled={busy}
@@ -257,7 +246,7 @@ export function EvolucoesView() {
                     </Button>
                   )}
                   {!aberto && !temAberto && estado?.configurado && (
-                    <Button variant="outline" size="sm" disabled={busy} onClick={() => atual && setNovo(rascunhoContinuacao(atual))}
+                    <Button variant="outline" size="sm" className="col-span-2 md:col-span-1" disabled={busy} onClick={() => atual && setNovo(rascunhoContinuacao(atual))}
                       title="Abre um pedido novo já com o resumo deste">
                       <Icon name="plus" /> Novo pedido a partir deste
                     </Button>
@@ -271,13 +260,13 @@ export function EvolucoesView() {
                 </div>
               </header>
 
-              <div className="thin-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+              <div className="thin-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3 md:p-4">
                 {atual.mensagens.map((m) => (
                   <div key={m.id} className={m.autor === "admin" ? "flex justify-end" : ""}>
                     {m.autor === "sistema" ? (
                       <p className="whitespace-pre-wrap rounded-lg bg-raised px-3 py-2 text-xs text-muted">{m.texto}</p>
                     ) : (
-                      <div className={`max-w-[85%] rounded-xl px-3 py-2 text-sm ${m.autor === "admin" ? "bg-accent text-accent-ink" : "border border-line"}`}>
+                      <div className={`max-w-[92%] break-words rounded-xl md:max-w-[85%] px-3 py-2 text-sm ${m.autor === "admin" ? "bg-accent text-accent-ink" : "border border-line"}`}>
                         {m.autor === "agente" ? <div className="md"><Markdown source={m.texto} /></div> : <p className="whitespace-pre-wrap">{m.texto}</p>}
                         <span className="mt-1 block text-right text-[10px] opacity-70">{quando(m.criadoEm)}</span>
                       </div>
@@ -290,7 +279,7 @@ export function EvolucoesView() {
 
               {aberto && (
                 <footer className="border-t border-line p-3">
-                  <textarea className={`${inputCls} min-h-[72px]`} value={texto} maxLength={20_000}
+                  <textarea className={`${inputCls} min-h-[64px]`} value={texto} maxLength={20_000}
                     disabled={busy || trabalhando}
                     placeholder={trabalhando ? "Aguarde o agente terminar esta rodada." : "Peça um ajuste ou responda ao agente…"}
                     onChange={(e) => setTexto(e.target.value)}
@@ -309,7 +298,7 @@ export function EvolucoesView() {
         <NovoPedido
           inicial={novo}
           onClose={() => setNovo(null)}
-          onCriado={async (d) => { setNovo(null); setAtual(d); await carregar(); }}
+          onCriado={async (d) => { setNovo(null); setAtual(d); setTela("conversa"); await carregar(); }}
         />
       )}
     </div>

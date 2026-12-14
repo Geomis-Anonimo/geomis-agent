@@ -688,6 +688,8 @@ testa numa homologação e aprova; o resto (branch, PR, testes, merge, deploy) a
 6. **Um pedido aberto por vez**, como uma esteira: a homologação é uma só.
 7. **Cada pedido é uma conversa.** Ajustes ("ficou bom, mas muda isso") vão no mesmo pedido, em novas rodadas na
    mesma branch. Aprovado ou rejeitado, o pedido fica **só para leitura**, como registro da evolução.
+10. **Celular**: a tela mostra uma coisa por vez, a lista de pedidos ou a conversa do pedido (botão "← Pedidos" volta).
+   Janelas (Novo pedido) e o Chat em tela cheia ficam acima da barra inferior, para não cobrir botões.
 9. **Paginação da lista**: a lista mostra todos os pedidos abertos e só os 10 últimos feitos (aprovados/rejeitados);
    "Ver mais 10 feitos" pede mais ao backend (`GET /api/evolucao?feitos=N`, até 500), que não lê o resto do banco.
 8. **Histórico em outra conversa**: com um pedido na tela, o Chat ao lado recebe a conversa dele (as falas mais
