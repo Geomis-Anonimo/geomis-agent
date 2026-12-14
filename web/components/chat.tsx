@@ -259,6 +259,8 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   const [current, setCurrent] = useState<CurrentModel | null>(null);
   const [showRecent, setShowRecent] = useState(false);
   const [recent, setRecent] = useState<Conversation[] | null>(null);
+  /** Quantas conversas recentes mostrar: 10, e "Ver mais 10" a cada clique (o servidor só devolve essas). */
+  const [recentLimit, setRecentLimit] = useState(10);
   const listRef = useRef<HTMLDivElement>(null);
   const wanted = useRef<string | null>(null); // evita que uma resposta antiga sobrescreva a conversa escolhida depois
 
@@ -332,9 +334,10 @@ export function Chat({ onClose }: { onClose?: () => void }) {
     inputRef.current?.focus();
   }
 
+  // Pede uma a mais que o limite só para saber se há mais conversas
   const loadRecent = useCallback(() => {
-    api<Conversation[]>("agent/conversations?limit=50").then(setRecent).catch((e) => setError((e as Error).message));
-  }, []);
+    api<Conversation[]>(`agent/conversations?limit=${recentLimit + 1}`).then(setRecent).catch((e) => setError((e as Error).message));
+  }, [recentLimit]);
 
   useEffect(() => {
     if (showRecent) loadRecent();
@@ -528,7 +531,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
           </span>
         ))}
         <button
-          onClick={() => { setShowRecent((s) => !s); setShowSharing(false); }}
+          onClick={() => { setShowRecent((s) => !s); setShowSharing(false); setRecentLimit(10); }}
           className={`rounded-md p-1 hover:bg-raised hover:text-ink ${showRecent ? "bg-accent-soft text-accent" : "text-muted"}`}
           title="Recentes"
           aria-label="Conversas recentes"
@@ -558,7 +561,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
             {recent === null && <p className="px-2 text-sm text-faint">Carregando…</p>}
             {recent?.length === 0 && <p className="px-2 text-sm text-faint">Nenhuma conversa ainda.</p>}
             <ul className="space-y-0.5">
-              {recent?.map((c) => (
+              {recent?.slice(0, recentLimit).map((c) => (
                 <li key={c.id} className="group flex items-center gap-1">
                   <button
                     onClick={() => pick(c.id)}
@@ -587,6 +590,12 @@ export function Chat({ onClose }: { onClose?: () => void }) {
                 </li>
               ))}
             </ul>
+            {recent && recent.length > recentLimit && (
+              <button onClick={() => setRecentLimit((n) => n + 10)}
+                className="mt-2 w-full rounded-lg border border-line px-2 py-1.5 text-xs text-muted hover:border-accent hover:text-accent">
+                Ver mais 10
+              </button>
+            )}
           </div>
         )}
 

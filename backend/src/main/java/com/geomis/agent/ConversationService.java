@@ -138,7 +138,7 @@ public class ConversationService {
      */
     @Transactional(readOnly = true)
     public List<AgentConversation> webRecent(String email, int limit) {
-        return conversations.recentes(email, PageRequest.of(0, Math.min(Math.max(limit, 1), 100)));
+        return conversations.recentes(email, PageRequest.of(0, Math.min(Math.max(limit, 1), 500)));
     }
 
     /**

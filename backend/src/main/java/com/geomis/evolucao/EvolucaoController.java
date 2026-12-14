@@ -24,8 +24,8 @@ public class EvolucaoController {
     }
 
     @GetMapping
-    public EvolucaoService.Estado estado() {
-        return service.estado();
+    public EvolucaoService.Estado estado(@RequestParam(defaultValue = "10") int feitos) {
+        return service.estado(feitos);
     }
 
     @PostMapping

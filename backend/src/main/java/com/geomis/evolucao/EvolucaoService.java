@@ -1,5 +1,6 @@
 package com.geomis.evolucao;
 
+import org.springframework.data.domain.PageRequest;
 import com.geomis.common.BusinessException;
 import com.geomis.notify.NotificationService;
 import org.slf4j.Logger;
@@ -41,7 +42,8 @@ public class EvolucaoService {
         }
     }
     public record MensagemDto(long id, String autor, String texto, OffsetDateTime criadoEm) {}
-    public record Estado(boolean configurado, boolean hml, List<PedidoDto> pedidos) {}
+    /** pedidos: os abertos (todos) e os feitos (só `feitos`); maisFeitos: há mais pedidos feitos no banco. */
+    public record Estado(boolean configurado, boolean hml, List<PedidoDto> pedidos, boolean maisFeitos) {}
     public record Detalhe(PedidoDto pedido, List<MensagemDto> mensagens) {}
 
     private final PedidoRepository pedidos;
@@ -67,9 +69,14 @@ public class EvolucaoService {
     }
 
     @Transactional(readOnly = true)
-    public Estado estado() {
-        return new Estado(props.configured(), hmlEntrada(),
-                pedidos.findTop50ByOrderByCriadoEmDesc().stream().map(PedidoDto::of).toList());
+    public Estado estado(int feitos) {
+        int n = Math.min(Math.max(feitos, 1), 500);
+        List<Pedido> abertos = pedidos.findByStatusNotInOrderByCriadoEmDesc(Pedido.FECHADOS);
+        // Pede um a mais que o limite só para saber se há mais
+        List<Pedido> encerrados = pedidos.findByStatusInOrderByCriadoEmDesc(Pedido.FECHADOS, PageRequest.of(0, n + 1));
+        List<PedidoDto> lista = new java.util.ArrayList<>(abertos.stream().map(PedidoDto::of).toList());
+        encerrados.stream().limit(n).map(PedidoDto::of).forEach(lista::add);
+        return new Estado(props.configured(), hmlEntrada(), lista, encerrados.size() > n);
     }
 
     @Transactional
