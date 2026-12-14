@@ -525,6 +525,9 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 ### 13.2.2 Caixa de texto e cópia no chat
 - A caixa de mensagem cresce com o texto (até 40% da altura da tela) e tem botão para ampliar (até 70%, mínimo maior).
 - Cada mensagem tem botão "Copiar mensagem" (texto puro; aparece ao passar o mouse, sempre visível no toque).
+- **Ir para as recentes:** ao subir a conversa (mais de ~160 px do fim) aparece o botão "Recentes" no canto; no fim some. Clicar rola até a última mensagem.
+- **Responder (mensagem marcada):** em qualquer mensagem, menos comentários (`/apenas-comentario`) e as ainda não salvas: no celular, deslizar a mensagem para a direita; no desktop, três pontinhos › "Responder". Uma faixa acima da caixa mostra a marcada (× tira). Ao enviar, o texto vai como
+  `<mensagem_marcada>\n…\n</mensagem_marcada>\n<texto do dono>` (marcada limitada a 1.500 caracteres; marcação dentro de marcação é removida) e fica no histórico, desenhada como citação no balão. Comentário enviado com marcação ignora a marcação. Só frontend (`web/components/chat.tsx`).
 - Cada bloco de código (```) nas respostas e nos documentos tem seu próprio botão "Copiar código" no canto (copia só o código do bloco).
 
 ### 13.2.3 Imagens no chat
