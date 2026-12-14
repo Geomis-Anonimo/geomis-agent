@@ -82,6 +82,8 @@ export function EvolucoesView() {
   const [texto, setTexto] = useState("");
   const { busy, msg, setMsg, run } = useAction();
   const fim = useRef<HTMLDivElement>(null);
+  /** Só no celular: altura (rem) da lista de pedidos; o resto da tela fica com a conversa. */
+  const [alturaLista, setAlturaLista] = useState(9);
 
   const carregar = useCallback(async () => setEstado(await api<Estado>("evolucao")), []);
   const abrir = useCallback(async (id: string) => setAtual(await api<Detalhe>(`evolucao/${id}`)), []);
@@ -178,7 +180,8 @@ export function EvolucoesView() {
       )}
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
-        <aside className="thin-scroll max-h-36 shrink-0 overflow-y-auto md:max-h-none md:w-64">
+        <aside style={{ "--lista": `${alturaLista}rem` } as React.CSSProperties}
+          className="thin-scroll max-h-[var(--lista)] shrink-0 overflow-y-auto md:max-h-none md:w-64">
           {!estado ? <p className="text-sm text-muted">Carregando…</p>
             : estado.pedidos.length === 0 ? <Empty>Nenhum pedido ainda.</Empty>
             : (
@@ -198,6 +201,14 @@ export function EvolucoesView() {
               </ul>
             )}
         </aside>
+
+        <div className="flex items-center gap-2 text-xs text-muted md:hidden">
+          <label htmlFor="evo-altura" className="shrink-0">Conversa maior</label>
+          <input id="evo-altura" type="range" min={4} max={28} step={1} value={alturaLista}
+            onChange={(e) => setAlturaLista(Number(e.target.value))}
+            aria-label="Ajustar o tamanho do histórico e da conversa" className="h-8 min-w-0 flex-1 accent-accent" />
+          <span className="shrink-0">Histórico maior</span>
+        </div>
 
         <section className="flex min-h-[28rem] min-w-0 flex-1 flex-col rounded-xl border border-line bg-panel md:min-h-0">
           {!p ? <div className="p-6"><Empty>Escolha um pedido ou crie um novo.</Empty></div> : (
