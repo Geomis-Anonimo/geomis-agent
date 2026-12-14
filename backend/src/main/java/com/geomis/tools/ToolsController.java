@@ -22,7 +22,19 @@ public class ToolsController {
                                       @Size(max = 60) String authHeader,
                                       @Size(max = 4000) String credential,
                                       @NotNull Boolean enabledWeb,
-                                      @NotNull Boolean enabledWhatsapp) {}
+                                      @NotNull Boolean enabledWhatsapp,
+                                      @Size(max = McpServerService.MAX_HEADERS) List<@Valid HeaderRequest> headers,
+                                      @Valid OAuthRequest oauth) {}
+
+    public record HeaderRequest(@Size(max = 60) String name, @Size(max = 4000) String value) {}
+
+    public record OAuthRequest(@Size(max = 500) String clientId, @Size(max = 500) String clientSecret,
+                               @Size(max = 1000) String scopes, @Size(max = 500) String authorizeUrl,
+                               @Size(max = 500) String tokenUrl) {}
+
+    public record OAuthStartRequest(@NotBlank @Size(max = 300) String redirectUri) {}
+
+    public record OAuthStartDto(String authorizeUrl) {}
 
     public record ScopeRequest(@NotNull Boolean enabledWeb, @NotNull Boolean enabledWhatsapp) {}
 
@@ -31,7 +43,8 @@ public class ToolsController {
     public record PermissionRequest(@NotBlank String permission) {}
 
     public record ServerDto(Long id, String slug, String name, String url, String authType, String authHeader,
-                            String credentialHint, boolean enabledWeb, boolean enabledWhatsapp,
+                            String credentialHint, List<String> headerNames, String oauthScopes,
+                            String oauthAuthorizeUrl, String oauthTokenUrl, boolean oauthConnected, boolean enabledWeb, boolean enabledWhatsapp,
                             String status, String lastError, OffsetDateTime lastUsedAt, long toolCount) {}
 
     public record ToolDto(String key, Long serverId, String description, String permission, boolean destructive,
@@ -67,13 +80,22 @@ public class ToolsController {
     @ResponseStatus(HttpStatus.CREATED)
     public ServerDto create(@Valid @RequestBody CreateServerRequest r) {
         McpServer s = servers.create(new McpServerService.CreateInput(r.name(), r.url(), r.authType(), r.authHeader(),
-                r.credential(), r.enabledWeb(), r.enabledWhatsapp()));
+                r.credential(), r.enabledWeb(), r.enabledWhatsapp(),
+                r.headers() == null ? null : r.headers().stream().map(h -> new McpServerService.Header(h.name(), h.value())).toList(),
+                r.oauth() == null ? null : new McpServerService.OAuthInput(r.oauth().clientId(), r.oauth().clientSecret(),
+                        r.oauth().scopes(), r.oauth().authorizeUrl(), r.oauth().tokenUrl())));
         return dto(s, catalog.all());
     }
 
     @PostMapping("/mcp/servers/{id}/refresh")
     public ServerDto refresh(@PathVariable long id) {
         return dto(servers.refresh(id), catalog.all());
+    }
+
+    /** Autorizar/Reconectar: devolve a URL da tela de consentimento; o painel leva o navegador até ela. */
+    @PostMapping("/mcp/servers/{id}/oauth/start")
+    public OAuthStartDto oauthStart(@PathVariable long id, @Valid @RequestBody OAuthStartRequest r) {
+        return new OAuthStartDto(servers.oauthStart(id, r.redirectUri()));
     }
 
     @PutMapping("/mcp/servers/{id}/scope")
@@ -142,6 +164,8 @@ public class ToolsController {
         long count = tools.stream().filter(t -> t.getServer() != null && t.getServer().getId().equals(s.getId())).count();
         return new ServerDto(s.getId(), s.getSlug(), s.getName(), s.getUrl(), s.getAuthType(), s.getAuthHeader(),
                 s.getCredentialHint() == null ? null : "••••" + s.getCredentialHint(),
+                s.getHeaderNames() == null || s.getHeaderNames().isBlank() ? List.of() : List.of(s.getHeaderNames().split(",")),
+                s.getOauthScopes(), s.getOauthAuthorizeUrl(), s.getOauthTokenUrl(), s.isOauthConnected(),
                 s.isEnabledWeb(), s.isEnabledWhatsapp(), s.getStatus(), s.getLastError(), s.getLastUsedAt(), count);
     }
 }

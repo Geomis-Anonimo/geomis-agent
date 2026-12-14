@@ -54,6 +54,7 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["GET", /^mcp\/servers$/],
   ["POST", /^mcp\/servers$/],
   ["POST", new RegExp(`^mcp/servers/${ID}/refresh$`)],
+  ["POST", new RegExp(`^mcp/servers/${ID}/oauth/start$`)],
   ["PUT", new RegExp(`^mcp/servers/${ID}/(scope|credential)$`)],
   ["DELETE", new RegExp(`^mcp/servers/${ID}$`)],
   ["GET", /^tools$/],

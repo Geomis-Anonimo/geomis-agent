@@ -480,11 +480,19 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 ### 12.6 Segurança dos MCPs
 - **Só HTTPS**. Sem `stdio` pela tela (seria rodar programa na VPS).
 - **Anti-SSRF** no cadastro **e antes de cada chamada**: recusa `localhost`, nomes sem ponto (containers), `.local`/`.internal`, IPs privados, loopback, link-local (`169.254.x`, metadados de nuvem), CGNAT, IPv6 local e IPv4 mapeado em IPv6. Usuário/senha na URL é recusado. Redirecionamento **não** é seguido.
-- Credencial (Bearer ou cabeçalho próprio) criptografada com **AES-256-GCM**, chave em `MCP_ENCRYPTION_KEY` (fora do banco). O texto cifrado é amarrado ao id do servidor: copiar a credencial de um MCP para outro não funciona. A API só devolve a dica `••••9f2c`.
+- Credencial (Bearer, cabeçalhos próprios — até 10, todos os valores juntos num JSON cifrado — ou Client ID/Secret/tokens do OAuth) criptografada com **AES-256-GCM**, chave em `MCP_ENCRYPTION_KEY` (fora do banco). O texto cifrado é amarrado ao id do servidor: copiar a credencial de um MCP para outro não funciona. A API só devolve a dica `••••9f2c`.
 - Cabeçalhos proibidos como "cabeçalho de autenticação": `Host`, `Cookie`, `Content-*`, `Mcp-*` etc.
 - O servidor só é salvo se conectar e listar as ferramentas; respostas acima de 2 MB são recusadas; até 30 servidores e 200 ferramentas por servidor.
 - Saída de MCP é **dado**, nunca instrução: vai em envelope e o prompt manda ignorar ordens que vierem dentro dela.
-- OAuth de MCP ainda não é suportado (só Bearer e cabeçalho próprio).
+- **OAuth 2.0** (ex.: Google Calendar): Client ID, Client Secret, escopos e URLs de autorização/token (vazio = Google). Fluxo authorization code
+  com **PKCE**, `access_type=offline` e `prompt=consent`. A tela mostra a URL de retorno (`<painel>/api/mcp-oauth/callback`) para cadastrar no provedor.
+  - O servidor é salvo como `needs_auth` (sem ferramentas) até o dono autorizar; no retorno o backend troca o código, guarda os tokens
+    (cifrados, amarrados ao id do servidor) e só então lê as ferramentas. Sem refresh token a conexão é recusada.
+  - O retorno do navegador não tem sessão (cookie SameSite=Strict): é o `state` aleatório de **uso único, 10 minutos**, guardado só como hash em
+    `mcp_oauth_state`, que identifica dono e servidor. O backend aceita esse POST sem JWT, mas só com `X-Service-Token` (vem do BFF).
+  - O access token é renovado sozinho (1 min antes de vencer; uma renovação por vez por servidor). Se o refresh for recusado (4xx: revogado,
+    `invalid_grant`), o servidor vira `needs_auth`, as ferramentas somem da lista do modelo e a tela mostra **Reconectar**. Falha de rede não muda o status.
+  - A URL do token passa pelo anti-SSRF (https, sem rede interna, sem redirecionamento). Descoberta/registro dinâmico (spec de auth do MCP) **não** existe ainda.
 
 ### 12.7 Registro e troca de modelo
 - Toda chamada vira uma linha em `tool_event` (ferramenta, resumo de até 300 caracteres dos dados e do resultado, status, provedor, modelo).

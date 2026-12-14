@@ -85,8 +85,11 @@ export type Session = { id: string; userAgent: string | null; createdAt: string;
 
 // ---------- MCP e ferramentas ----------
 export type McpServer = {
-  id: number; slug: string; name: string; url: string; authType: "none" | "bearer" | "header"; authHeader: string | null;
-  credentialHint: string | null; enabledWeb: boolean; enabledWhatsapp: boolean; status: "ok" | "error";
+  id: number; slug: string; name: string; url: string; authType: "none" | "bearer" | "header" | "headers" | "oauth"; authHeader: string | null;
+  credentialHint: string | null; headerNames: string[]; oauthScopes: string | null; oauthAuthorizeUrl: string | null;
+  oauthTokenUrl: string | null; oauthConnected: boolean; enabledWeb: boolean; enabledWhatsapp: boolean;
+  /** needs_auth = OAuth ainda não autorizado ou refresh recusado (botão Reconectar). */
+  status: "ok" | "error" | "needs_auth";
   lastError: string | null; lastUsedAt: string | null; toolCount: number;
 };
 export type Permission = "allow" | "ask" | "deny";
