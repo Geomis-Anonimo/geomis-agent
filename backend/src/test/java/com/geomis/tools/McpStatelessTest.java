@@ -22,6 +22,11 @@ class McpStatelessTest {
     private volatile int inputRounds = 1;   // quantas vezes responde input_required
     private volatile boolean demand32021 = false; // exige confirmação (-32021) até ver a versão stateless
     private volatile boolean mismatch = false;
+    private volatile boolean statelessInfo = true; // initialize devolve serverInfo StatelessServer
+    private volatile boolean demand32022 = false;  // recusa qualquer versão ≠ 2026-07-28 com -32022
+
+    @org.junit.jupiter.api.BeforeEach
+    void reset() { McpClient.forgetStatelessServers(); }
 
     @AfterEach
     void stop() { if (server != null) server.stop(0); }
@@ -45,7 +50,10 @@ class McpStatelessTest {
             Object id = m.get("id");
             String method = String.valueOf(m.get("method"));
             if ("initialize".equals(method)) {
-                reply(ex, 200, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"serverInfo\":{\"name\":\"StatelessServer\"}}}");
+                reply(ex, 200, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"serverInfo\":{\"name\":\"" + (statelessInfo ? "StatelessServer" : "Legado") + "\"}}}");
+            } else if (demand32022 && method.startsWith("tools/") && !"2026-07-28".equals(ex.getRequestHeaders().getFirst("MCP-Protocol-Version"))) {
+                reply(ex, 400, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version\","
+                        + "\"data\":{\"requested\":\"2025-11-25\",\"supported\":[\"2025-11-25\",\"2025-03-26\",\"2026-07-28\",\"2024-11-05\"]}}}");
             } else if ("tools/call".equals(method)) {
                 Map<?, ?> p = (Map<?, ?>) m.get("params");
                 Map<?, ?> meta = (Map<?, ?>) p.get("_meta");
@@ -90,18 +98,51 @@ class McpStatelessTest {
         c.setElicitationHandler(McpElicitation.approved(1L));
         inputRounds = 0;
         c.initialize();
+        assertTrue(c.isStateless());
         c.listTools();
         c.callTool("delete_event", Map.of("id", "x"));
+        assertEquals(0, bodies.stream().filter(b -> b.contains("notifications/initialized")).count());
         for (String method : List.of("tools/list", "tools/call")) {
             Map<?, ?> meta = (Map<?, ?>) ((Map<?, ?>) last(method).get("params")).get("_meta");
-            assertEquals(McpClient.PROTOCOL_VERSION, meta.get("io.modelcontextprotocol/protocolVersion"));
+            assertEquals(McpClient.STATELESS_PROTOCOL_VERSION, meta.get("io.modelcontextprotocol/protocolVersion"));
             assertEquals(Map.of("name", "geomis-agent", "version", "0.1"), meta.get("io.modelcontextprotocol/clientInfo"));
             assertEquals(Map.of("elicitation", Map.of("form", Map.of())), meta.get("io.modelcontextprotocol/clientCapabilities"));
         }
         Map<String, String> h = hdrs.get(hdrs.size() - 1);
         assertEquals("tools/call", h.get("method"));
         assertEquals("delete_event", h.get("name"));
-        assertEquals(McpClient.PROTOCOL_VERSION, h.get("ver"));
+        assertEquals(McpClient.STATELESS_PROTOCOL_VERSION, h.get("ver"));
+    }
+
+    @Test
+    void modoLegadoNaoEnviaMetaDeProtocolo() throws Exception {
+        McpClient c = start();
+        statelessInfo = false;
+        inputRounds = 0;
+        c.initialize();
+        assertFalse(c.isStateless());
+        c.listTools();
+        c.callTool("x", Map.of());
+        for (String b : bodies) assertFalse(b.contains("io.modelcontextprotocol/"), b);
+        assertEquals(McpClient.PROTOCOL_VERSION, hdrs.get(hdrs.size() - 1).get("ver"));
+        assertEquals(1, bodies.stream().filter(b -> b.contains("notifications/initialized")).count());
+    }
+
+    @Test
+    void erro32022ComSupportedRepeteEm20260728() throws Exception {
+        McpClient c = start();
+        c.setElicitationHandler(McpElicitation.approved(1L));
+        statelessInfo = false;
+        demand32022 = true;
+        inputRounds = 0;
+        c.initialize();
+        McpClient.CallResult r = c.callTool("delete_event", Map.of());
+        assertEquals("excluido", r.text());
+        assertTrue(c.isStateless());
+        Map<?, ?> meta = (Map<?, ?>) ((Map<?, ?>) last("tools/call").get("params")).get("_meta");
+        assertEquals("2026-07-28", meta.get("io.modelcontextprotocol/protocolVersion"));
+        assertEquals("2026-07-28", hdrs.get(hdrs.size() - 1).get("ver"));
+        assertEquals(2, bodies.stream().filter(b -> b.contains("\"tools/call\"")).count()); // uma tentativa + um retry
     }
 
     @Test
