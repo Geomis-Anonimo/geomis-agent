@@ -43,6 +43,17 @@ public class Squad {
         return s;
     }
 
+    /** A pasta foi renomeada/movida em Documentos: o mesmo registro passa a apontar para o caminho novo. */
+    public void religar(String pasta, String slug, String nome, Long empresaId) {
+        this.pasta = pasta;
+        if (slug != null) this.slug = slug;
+        if (nome != null) this.nome = nome;
+        if (empresaId != null) this.empresaId = empresaId;
+    }
+
+    /** Solta o vínculo com a pasta (vira time criado na mão; tarefas ficam). */
+    public void soltarPasta() { this.pasta = null; }
+
     public void presente() { if (pastaAusente) { pastaAusente = false; arquivado = false; } }
     public void ausente() { if (!pastaAusente) { pastaAusente = true; arquivado = true; } }
 

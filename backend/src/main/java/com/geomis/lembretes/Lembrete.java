@@ -71,6 +71,9 @@ public class Lembrete {
         proximoDisparo = prox.get().minusMinutes(antecedenciaMin).toOffsetDateTime();
     }
 
+    /** Documento renomeado/movido: só troca o caminho do contexto. */
+    public void religarContexto(String contextoMd) { this.contextoMd = contextoMd; }
+
     public void desativar() {
         ativo = false;
         proximoDisparo = null;

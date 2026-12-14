@@ -58,6 +58,9 @@ public class Tarefa {
         this.atualizadaEm = OffsetDateTime.now();
     }
 
+    /** Documento renomeado/movido: só troca o caminho do link (não conta como edição da tarefa). */
+    public void religar(String link) { this.link = link; }
+
     public void setOrdem(int ordem) { this.ordem = ordem; }
 
     public Long getId() { return id; }

@@ -94,6 +94,8 @@ public class DocService {
         if (nodes.isEmpty()) throw new BusinessException(HttpStatus.NOT_FOUND, "Não encontrado: " + from);
         ensureFolders(to);
         for (DocNode n : nodes) n.setPath(to + n.getPath().substring(from.length()));
+        // síncrono, na mesma transação: vínculos do board (time, projeto, tarefa, lembrete) acompanham o caminho novo
+        events.publishEvent(new DocsMoved(Atual.email(), from, to));
         events.publishEvent(new DocsChanged(Atual.email()));
     }
 

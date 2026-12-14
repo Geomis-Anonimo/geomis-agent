@@ -380,6 +380,17 @@ public class ModuleSkills {
                 ToolPolicy.ASK, true, (a, c) -> "Apagados: " + svc.delete(s(a, "caminho")) + " itens.");
     }
 
+    @Bean
+    InternalSkill moverDocSkill(DocService svc) {
+        return skill("mover_doc", "Renomeia ou move um documento ou uma pasta inteira. Os times, projetos, tarefas (link) e lembretes "
+                        + "ligados a ela acompanham o caminho novo (nada é recriado). Use isto em vez de salvar_doc + apagar_doc.",
+                obj(props("de", str("Caminho atual", 500), "para", str("Caminho novo", 500)), "de", "para"),
+                ToolPolicy.ASK, false, (a, c) -> {
+                    svc.move(s(a, "de"), s(a, "para"));
+                    return "Movido: " + s(a, "de") + " → " + s(a, "para");
+                });
+    }
+
     // ---------- sites ----------
 
     @Bean

@@ -128,6 +128,7 @@ public class BoardSync {
                 s = Squad.daPasta(slug, cortar(tp.nome()), e.getId(), tp.pasta());
                 criados++;
             }
+            else s.religar(s.getPasta(), null, null, empresaPorPasta.get(tp.empresaPasta()).getId()); // time movido de empresa
             s.presente();
             timePorPasta.put(tp.pasta(), squads.save(s));
         }
@@ -148,6 +149,7 @@ public class BoardSync {
                 p = Projeto.daPasta(squadId, slug, cortar(pp.nome()), pp.readme(), pp.pasta());
                 criados++;
             }
+            else p.religar(p.getPasta(), null, null, timePorPasta.get(pp.timePasta()).getId()); // projeto movido de time
             p.presente();
             p.documentoPadrao(pp.readme());
             projetoPorPasta.put(pp.pasta(), projetos.save(p));

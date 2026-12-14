@@ -27,6 +27,13 @@ public class Empresa {
         this.pasta = pasta;
     }
 
+    /** A pasta foi renomeada em Documentos: a mesma empresa passa a apontar para o caminho novo. */
+    public void religar(String pasta, String slug, String nome) {
+        this.pasta = pasta;
+        if (slug != null) this.slug = slug;
+        if (nome != null) this.nome = nome;
+    }
+
     /** A pasta existe: desarquiva se quem arquivou foi a sincronização. */
     public void presente() {
         if (pastaAusente) { pastaAusente = false; arquivado = false; }
