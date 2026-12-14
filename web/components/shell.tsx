@@ -44,6 +44,14 @@ export function Shell({ children, sitesDomain, sitesScheme }: { children: React.
   }
 
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+  const shortcuts = NAV.filter((n) => MOBILE.includes(n.href));
+  const half = Math.ceil(shortcuts.length / 2);
+  const shortcut = (n: (typeof NAV)[number]) => (
+    <Link key={n.href} href={n.href} className={`flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] ${isActive(n.href) ? "text-accent" : "text-muted"}`}>
+      <Icon name={n.icon} className="h-5 w-5" />
+      {n.label}
+    </Link>
+  );
 
   // Senha inicial ou temporária: nada do painel abre antes da troca (o backend também bloqueia, REGRAS.md 10.4)
   if (me?.trocarSenha) return <TrocaObrigatoria onLogout={logout} />;
@@ -84,32 +92,51 @@ export function Shell({ children, sitesDomain, sitesScheme }: { children: React.
 
         <main className="min-w-0 flex-1 overflow-hidden pb-14 md:pb-0">{children}</main>
 
-        {/* Barra inferior (celular) */}
-        <nav className="fixed inset-x-0 bottom-0 z-40 flex border-t border-line bg-panel pb-[env(safe-area-inset-bottom)] md:hidden" aria-label="Módulos">
-          {NAV.filter((n) => MOBILE.includes(n.href)).map((n) => (
-            <Link key={n.href} href={n.href} className={`flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] ${isActive(n.href) ? "text-accent" : "text-muted"}`}>
-              <Icon name={n.icon} className="h-5 w-5" />
-              {n.label}
-            </Link>
-          ))}
-          <button onClick={() => setMore((m) => !m)} className={`flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] ${more ? "text-accent" : "text-muted"}`}>
-            <Icon name="plus" className="h-5 w-5" />
-            Mais
-          </button>
-        </nav>
-        {more && (
-          <div className="fixed inset-x-0 bottom-14 z-40 mx-2 mb-[env(safe-area-inset-bottom)] rounded-xl border border-line bg-panel p-2 shadow-xl md:hidden">
-            {NAV.filter((n) => !MOBILE.includes(n.href)).map((n) => (
-              <Link key={n.href} href={n.href} className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-muted hover:bg-raised">
-                <Icon name={n.icon} /> {n.label}
+        {/* Barra inferior (celular): atalhos dos lados e botão "+" no centro, que abre todos os módulos */}
+        <div
+          onClick={() => setMore(false)}
+          aria-hidden="true"
+          className={`fixed inset-0 z-40 bg-black/40 backdrop-blur-sm transition-opacity duration-200 md:hidden ${more ? "opacity-100" : "pointer-events-none opacity-0"}`}
+        />
+        <div
+          role="dialog"
+          aria-label="Todos os módulos"
+          aria-hidden={!more}
+          className={`fixed inset-x-0 bottom-0 z-50 rounded-t-3xl border-t border-line bg-panel px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-3 shadow-2xl transition duration-200 md:hidden ${more ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-8 opacity-0"}`}
+        >
+          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" />
+          <div className="grid grid-cols-3 gap-2">
+            {NAV.map((n) => (
+              <Link
+                key={n.href}
+                href={n.href}
+                tabIndex={more ? 0 : -1}
+                className={`flex flex-col items-center gap-1.5 rounded-2xl px-1 py-3 text-xs transition active:scale-95 ${isActive(n.href) ? "bg-accent-soft font-medium text-accent" : "bg-raised text-muted"}`}
+              >
+                <Icon name={n.icon} className="h-6 w-6" />
+                {n.label}
               </Link>
             ))}
-            <div className="mt-1 flex border-t border-line pt-1">
-              <button onClick={cycleTheme} className="flex flex-1 items-center gap-2 rounded-lg px-3 py-2.5 text-sm text-muted"><Icon name={theme === "dark" ? "sun" : "moon"} /> Tema</button>
-              <button onClick={logout} className="flex flex-1 items-center gap-2 rounded-lg px-3 py-2.5 text-sm text-muted"><Icon name="logout" /> Sair</button>
-            </div>
           </div>
-        )}
+          <div className="mt-3 flex border-t border-line pt-2">
+            <button tabIndex={more ? 0 : -1} onClick={cycleTheme} className="flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm text-muted"><Icon name={theme === "dark" ? "sun" : "moon"} /> Tema</button>
+            <button tabIndex={more ? 0 : -1} onClick={logout} className="flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm text-muted"><Icon name="logout" /> Sair</button>
+          </div>
+        </div>
+        <nav className="fixed inset-x-0 bottom-0 z-[60] flex items-end border-t border-line bg-panel/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" aria-label="Módulos">
+          {shortcuts.slice(0, half).map(shortcut)}
+          <div className="flex flex-1 justify-center">
+            <button
+              onClick={() => setMore((m) => !m)}
+              aria-label={more ? "Fechar módulos" : "Abrir módulos"}
+              aria-expanded={more}
+              className="-mt-5 mb-1.5 flex h-14 w-14 items-center justify-center rounded-full bg-accent text-accent-ink shadow-lg ring-4 ring-panel transition active:scale-95"
+            >
+              <Icon name="plus" className={`h-7 w-7 transition-transform duration-200 ${more ? "rotate-45" : ""}`} />
+            </button>
+          </div>
+          {shortcuts.slice(half).map(shortcut)}
+        </nav>
       </div>
     </WorkspaceProvider>
   );
