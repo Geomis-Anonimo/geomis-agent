@@ -358,6 +358,6 @@ public class McpServerService {
     /** Mensagem de erro sem eco de credencial. */
     static String safeMessage(Exception e) {
         String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-        return ToolPolicy.summarize(m, 200);
+        return ToolPolicy.summarize(m, 700);
     }
 }

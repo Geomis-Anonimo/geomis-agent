@@ -89,7 +89,7 @@ public class ToolGateway {
         } catch (BusinessException e) {
             return new Outcome("Erro: " + e.getMessage(), "error", true);
         } catch (Exception e) {
-            log.warn("Ferramenta {} falhou: {}", perm.getToolKey(), e.getClass().getSimpleName());
+            log.warn("Ferramenta {} falhou: {}", perm.getToolKey(), McpServerService.safeMessage(e));
             return new Outcome("Erro ao executar: " + McpServerService.safeMessage(e), "error", true);
         }
     }
