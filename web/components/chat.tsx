@@ -50,6 +50,111 @@ function CopyButton({ text, mine }: { text: string; mine: boolean }) {
   );
 }
 
+/** Mensagem marcada (responder): vai ao agente como contexto, antes do texto do dono. */
+const QUOTE_RE = /^<mensagem_marcada>\n([\s\S]*?)\n<\/mensagem_marcada>\n([\s\S]*)$/;
+const MAX_QUOTE = 1500;
+
+/** Texto da mensagem sem a marcação de resposta que ela mesma carrega (não encadeia marcações). */
+function plainBody(content: string): string {
+  const m = QUOTE_RE.exec(content);
+  return (m ? m[2] : content).trim();
+}
+
+/** Rótulo curto de quem escreveu, para a faixa "respondendo a". */
+type Reply = { text: string; author: string };
+
+/** Três pontinhos (desktop) com a ação "Responder". */
+function MoreMenu({ mine, onReply }: { mine: boolean; onReply: () => void }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("click", close); window.removeEventListener("keydown", onKey); };
+  }, [open]);
+  return (
+    <div className={`absolute -top-2 ${mine ? "left-2" : "right-2"} hidden md:block ${open ? "" : "md:opacity-0 md:group-hover/msg:opacity-100 md:focus-within:opacity-100"}`}>
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}
+        className="rounded-md border border-line bg-panel p-1 text-muted shadow-sm hover:text-ink"
+        aria-label="Mais ações da mensagem" aria-haspopup="menu" aria-expanded={open} title="Mais ações"
+      >
+        <Icon name="more" className="h-3 w-3" />
+      </button>
+      {open && (
+        <div role="menu" className={`absolute top-6 z-20 min-w-28 rounded-lg border border-line bg-panel py-1 shadow-lg ${mine ? "left-0" : "right-0"}`}>
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); onReply(); }}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink hover:bg-raised">
+            <Icon name="reply" className="h-3.5 w-3.5" /> Responder
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Celular: deslizar a mensagem para o lado marca ela (como no WhatsApp). */
+function useSwipeReply(onReply: () => void) {
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const el = useRef<HTMLDivElement>(null);
+  const SWIPE = 56;
+  function move(x: number) {
+    if (el.current) el.current.style.transform = x ? `translateX(${x}px)` : "";
+  }
+  return {
+    ref: el,
+    onTouchStart: (e: React.TouchEvent) => {
+      const t = e.touches[0];
+      start.current = { x: t.clientX, y: t.clientY };
+    },
+    onTouchMove: (e: React.TouchEvent) => {
+      if (!start.current) return;
+      const t = e.touches[0];
+      const dx = t.clientX - start.current.x;
+      const dy = Math.abs(t.clientY - start.current.y);
+      if (dy > 24 && dy > Math.abs(dx)) { start.current = null; move(0); return; } // rolagem vertical
+      move(dx > 0 ? Math.min(dx, 80) : 0);
+    },
+    onTouchEnd: (e: React.TouchEvent) => {
+      const s = start.current;
+      start.current = null;
+      move(0);
+      if (!s) return;
+      const dx = e.changedTouches[0].clientX - s.x;
+      if (dx >= SWIPE) onReply();
+    },
+    onTouchCancel: () => { start.current = null; move(0); },
+  };
+}
+
+/** Uma mensagem do chat: balão, copiar, responder (deslizar no celular, três pontinhos no desktop). */
+function MessageBubble({ m, mine, tip, bubble, onReply }: {
+  m: ChatMessage; mine: boolean; tip: string; bubble: string; onReply: (() => void) | null;
+}) {
+  const swipe = useSwipeReply(() => onReply?.());
+  const quote = m.role === "user" ? QUOTE_RE.exec(m.content) : null;
+  const touch = onReply ? { onTouchStart: swipe.onTouchStart, onTouchMove: swipe.onTouchMove, onTouchEnd: swipe.onTouchEnd, onTouchCancel: swipe.onTouchCancel } : {};
+  return (
+    <div className="group/msg relative">
+      <div ref={swipe.ref} {...touch} className="transition-transform duration-75">
+        <div title={tip} className={`rounded-2xl px-3 py-2 text-sm ${bubble}`}>
+          {m.role === "assistant" ? <Markdown source={m.content} /> : quote ? (
+            <>
+              <blockquote className={`mb-1.5 line-clamp-4 whitespace-pre-wrap border-l-2 pl-2 text-xs opacity-80 ${mine ? "border-accent-ink/60" : "border-accent/60"}`}>{quote[1]}</blockquote>
+              {quote[2]}
+            </>
+          ) : m.content}
+        </div>
+      </div>
+      <CopyButton text={m.content} mine={mine} />
+      {onReply && <MoreMenu mine={mine} onReply={onReply} />}
+    </div>
+  );
+}
+
 /** "agora", "há 5 min", "14:32", "ontem", "12/11". */
 function when(iso: string | null): string {
   if (!iso) return "";
@@ -140,6 +245,8 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   const picRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [expanded, setExpanded] = useState(false);
+  const [reply, setReply] = useState<Reply | null>(null);
+  const [away, setAway] = useState(false); // subiu a conversa: mostra o botão "ir para as recentes"
 
   // A caixa cresce com o texto (até 40% da altura da tela; 70% quando ampliada) e volta ao tamanho ao enviar.
   useEffect(() => {
@@ -181,6 +288,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
       setMessages(msgs);
       setCurrent(model);
       setExcluded(new Set());
+      setReply(null);
       if (announce) announceActive(conv.id);
     } catch (e) {
       if (wanted.current === id) setError((e as Error).message);
@@ -207,6 +315,22 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
   }, [messages, sending]);
+
+  function onListScroll() {
+    const el = listRef.current;
+    if (el) setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 160);
+  }
+
+  function goToLatest() {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
+  }
+
+  function replyTo(m: ChatMessage, author: string) {
+    const body = plainBody(m.content);
+    if (!body) return;
+    setReply({ text: body.length > MAX_QUOTE ? `${body.slice(0, MAX_QUOTE)}…` : body, author });
+    inputRef.current?.focus();
+  }
 
   const loadRecent = useCallback(() => {
     api<Conversation[]>("agent/conversations?limit=50").then(setRecent).catch((e) => setError((e as Error).message));
@@ -293,11 +417,14 @@ export function Chat({ onClose }: { onClose?: () => void }) {
     e?.preventDefault();
     const sent = attachments;
     const sentPics = pics;
-    const t = text.trim() || (sent.length ? "Segue o anexo." : sentPics.length ? "Segue a imagem." : "");
-    if (!t || sending || uploading > 0 || uploadingPics > 0 || !conversation) return;
+    const typed = text.trim() || (sent.length ? "Segue o anexo." : sentPics.length ? "Segue a imagem." : "");
+    const sentReply = reply && !COMMENT_RE.test(typed) ? reply : null; // comentário não vai ao agente: sem marcação
+    const t = sentReply ? `<mensagem_marcada>\n${sentReply.text}\n</mensagem_marcada>\n${typed}` : typed;
+    if (!typed || sending || uploading > 0 || uploadingPics > 0 || !conversation) return;
     setSending(true);
     setError(null);
     setText("");
+    setReply(null);
     setAttachments([]);
     setPics([]);
     const shown = (sent.length ? `${t}\n${sent.map((a) => `\n📎 ${a.name} · ${a.chars} caracteres`).join("")}` : t)
@@ -323,7 +450,8 @@ export function Chat({ onClose }: { onClose?: () => void }) {
       if (showRecent) loadRecent();
     } catch (err) {
       setError((err as Error).message);
-      setText(text.trim() ? t : "");
+      setText(text.trim() ? typed : "");
+      setReply(reply);
       setAttachments(sent);
       setPics(sentPics);
       setMessages((m) => m.filter((x) => x.id !== optimistic.id));
@@ -462,7 +590,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
           </div>
         )}
 
-        <div ref={listRef} className="thin-scroll h-full space-y-3 overflow-y-auto px-3 py-4">
+        <div ref={listRef} onScroll={onListScroll} className="thin-scroll h-full space-y-3 overflow-y-auto px-3 py-4">
           {!loading && messages.length === 0 && (
             <div className="mx-auto mt-8 max-w-xs text-center text-sm text-faint">
               Pergunte ou peça algo. O que está aberto nos painéis vai junto como contexto.
@@ -490,12 +618,8 @@ export function Chat({ onClose }: { onClose?: () => void }) {
                       {m.role === "comment" ? `💬 comentário de ${author} · o agente não lê` : author}
                     </p>
                   )}
-                  <div className="group/msg relative">
-                    <div title={tip} className={`rounded-2xl px-3 py-2 text-sm ${bubble}`}>
-                      {m.role === "assistant" ? <Markdown source={m.content} /> : m.content}
-                    </div>
-                    <CopyButton text={m.content} mine={mine} />
-                  </div>
+                  <MessageBubble m={m} mine={mine} tip={tip} bubble={bubble}
+                    onReply={m.role === "comment" || m.id < 0 ? null : () => replyTo(m, author)} />
                 </div>
               </div>
             );
@@ -512,6 +636,13 @@ export function Chat({ onClose }: { onClose?: () => void }) {
             </div>
           )}
         </div>
+        {away && !showRecent && (
+          <button type="button" onClick={goToLatest}
+            className="absolute bottom-3 right-4 z-10 flex items-center gap-1 rounded-full border border-line bg-panel px-3 py-1.5 text-xs text-ink shadow-md hover:bg-raised"
+            aria-label="Ir para as mensagens recentes" title="Ir para as mensagens recentes">
+            <Icon name="arrowDown" className="h-3.5 w-3.5" /> Recentes
+          </button>
+        )}
       </div>
 
       <form onSubmit={send} className="border-t border-line p-3">
@@ -533,6 +664,17 @@ export function Chat({ onClose }: { onClose?: () => void }) {
                 </button>
               );
             })}
+          </div>
+        )}
+        {reply && (
+          <div className="mb-2 flex items-start gap-2 rounded-lg border-l-2 border-accent bg-raised px-2 py-1.5 text-xs" aria-label="Mensagem marcada">
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-accent">Respondendo a {reply.author}</p>
+              <p className="line-clamp-2 whitespace-pre-wrap break-words text-muted">{reply.text}</p>
+            </div>
+            <button type="button" onClick={() => setReply(null)} className="shrink-0 text-muted hover:text-ink" aria-label="Tirar a mensagem marcada" title="Tirar a mensagem marcada">
+              <Icon name="close" className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
         {error && <p className="mb-2 text-xs text-danger">{error}</p>}
