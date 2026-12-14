@@ -233,7 +233,11 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
+  /** Conversas aguardando resposta (várias ao mesmo tempo): trocar de conversa não espera nem cancela a outra. */
+  const [pending, setPending] = useState<Record<string, { typed: string }>>({});
+  const sending = conversation != null && pending[conversation] != null;
+  const convRef = useRef<string | null>(null);
+  convRef.current = conversation;
   const [error, setError] = useState<string | null>(null);
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [attachments, setAttachments] = useState<Attached[]>([]);
@@ -308,11 +312,11 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   useEffect(() => {
     function onChange(e: Event) {
       const id = (e as CustomEvent<string>).detail;
-      if (id && id !== conversation && !sending) open(id, false);
+      if (id && id !== conversation) open(id, false);
     }
     window.addEventListener(ACTIVE_EVENT, onChange);
     return () => window.removeEventListener(ACTIVE_EVENT, onChange);
-  }, [conversation, sending, open]);
+  }, [conversation, open]);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
@@ -424,7 +428,8 @@ export function Chat({ onClose }: { onClose?: () => void }) {
     const sentReply = reply && !COMMENT_RE.test(typed) ? reply : null; // comentário não vai ao agente: sem marcação
     const t = sentReply ? `<mensagem_marcada>\n${sentReply.text}\n</mensagem_marcada>\n${typed}` : typed;
     if (!typed || sending || uploading > 0 || uploadingPics > 0 || !conversation) return;
-    setSending(true);
+    const convId = conversation;
+    setPending((p) => ({ ...p, [convId]: { typed } }));
     setError(null);
     setText("");
     setReply(null);
@@ -443,23 +448,46 @@ export function Chat({ onClose }: { onClose?: () => void }) {
         method: "POST",
         body: JSON.stringify({ text: t, context, conversation, attachments: sent.map((a) => a.id), images: sentPics.map((p) => p.id) }),
       });
-      if (!res.comment && res.reply != null) {
-        const reply = res.reply;
-        setMessages((m) => [...m, { id: -Date.now() - 1, role: "assistant", content: reply, provider: null, model: null, createdAt: new Date().toISOString() }]);
-      }
-      setExcluded(new Set());
       sentPics.forEach((p) => URL.revokeObjectURL(p.url));
-      api<CurrentModel>(`agent/conversations/${conversation}/model`).then(setCurrent).catch(() => {});
+      if (convRef.current === convId) {
+        // Ainda nesta conversa: relê do servidor (evita duplicar se ela foi aberta durante a espera)
+        setExcluded(new Set());
+        try {
+          setMessages(await api<ChatMessage[]>(`agent/conversations/${convId}/messages?limit=200`));
+        } catch {
+          if (!res.comment && res.reply != null) {
+            const reply = res.reply;
+            setMessages((m) => [...m, { id: -Date.now() - 1, role: "assistant", content: reply, provider: null, model: null, createdAt: new Date().toISOString() }]);
+          }
+        }
+        api<CurrentModel>(`agent/conversations/${convId}/model`).then((cm) => { if (convRef.current === convId) setCurrent(cm); }).catch(() => {});
+      }
       if (showRecent) loadRecent();
     } catch (err) {
-      setError((err as Error).message);
-      setText(text.trim() ? typed : "");
-      setReply(reply);
-      setAttachments(sent);
-      setPics(sentPics);
-      setMessages((m) => m.filter((x) => x.id !== optimistic.id));
+      // Só mexe na tela se ainda estiver nesta conversa; em outra, a mensagem fica no histórico do servidor
+      if (convRef.current === convId) {
+        setError((err as Error).message);
+        setText((cur) => cur || (text.trim() ? typed : ""));
+        setReply((cur) => cur ?? sentReply);
+        setAttachments(sent);
+        setPics(sentPics);
+        setMessages((m) => m.filter((x) => x.id !== optimistic.id));
+      }
     } finally {
-      setSending(false);
+      setPending((p) => { const n = { ...p }; delete n[convId]; return n; });
+    }
+  }
+
+  /** Botão "Parar": interrompe a resposta desta conversa (a mensagem enviada volta para a caixa, para corrigir). */
+  async function stop() {
+    if (!conversation || !sending) return;
+    const convId = conversation;
+    const typed = pending[convId]?.typed ?? "";
+    try {
+      const r = await api<{ stopped: boolean }>(`agent/conversations/${convId}/stop`, { method: "POST" });
+      if (r.stopped && convRef.current === convId) setText((cur) => cur || typed);
+    } catch (err) {
+      setError((err as Error).message);
     }
   }
 
@@ -485,7 +513,6 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   }
 
   async function newConversation() {
-    if (sending) return;
     try {
       const conv = await api<Conversation>("agent/conversations", { method: "POST" });
       setShowRecent(false);
@@ -539,7 +566,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
         >
           <Icon name="history" />
         </button>
-        <button onClick={newConversation} disabled={sending} className="rounded-md px-1.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink disabled:opacity-40" title="Nova conversa">Nova</button>
+        <button onClick={newConversation} className="rounded-md px-1.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink" title="Nova conversa (a resposta em andamento continua)">Nova</button>
         {onClose && (
           <button onClick={onClose} className="rounded-md p-1 text-muted hover:bg-raised hover:text-ink" aria-label="Fechar chat">
             <Icon name="close" />
@@ -565,9 +592,8 @@ export function Chat({ onClose }: { onClose?: () => void }) {
                 <li key={c.id} className="group flex items-center gap-1">
                   <button
                     onClick={() => pick(c.id)}
-                    disabled={sending}
                     aria-current={c.id === conversation ? "true" : undefined}
-                    className={`flex min-w-0 flex-1 items-baseline gap-2 rounded-lg px-2 py-2 text-left text-sm transition disabled:opacity-50 ${
+                    className={`flex min-w-0 flex-1 items-baseline gap-2 rounded-lg px-2 py-2 text-left text-sm transition ${
                       c.id === conversation ? "bg-accent-soft text-accent" : "text-ink hover:bg-raised"
                     }`}
                   >
@@ -575,6 +601,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
                     <span className="min-w-0 flex-1 truncate">{c.title ?? "Sem título"}</span>
                     {!c.mine && <span className="max-w-24 shrink-0 truncate text-[11px] text-accent" title={`Conversa de ${c.ownerName ?? "outro usuário"}`}>{c.ownerName ?? "outro"}</span>}
                     {c.mine && c.visibility !== "PRIVADO" && <span className="shrink-0 text-[11px] text-faint">{VIS_LABEL[c.visibility].toLowerCase()}</span>}
+                    {pending[c.id] && <span className="shrink-0 text-[11px] text-accent" title="Respondendo…">…</span>}
                     <span className="shrink-0 text-[11px] text-faint">{when(c.lastMessageAt)}</span>
                   </button>
                   {c.mine ? (
@@ -778,9 +805,15 @@ export function Chat({ onClose }: { onClose?: () => void }) {
             title={expanded ? "Reduzir caixa de texto" : "Ampliar caixa de texto"}>
             <Icon name={expanded ? "shrink" : "expand"} />
           </button>
-          <button type="submit" disabled={(!text.trim() && attachments.length === 0 && pics.length === 0) || sending || uploading > 0 || uploadingPics > 0 || !conversation} className="rounded-lg bg-accent p-1.5 text-accent-ink disabled:opacity-40" aria-label="Enviar">
-            <Icon name="send" />
-          </button>
+          {sending ? (
+            <button type="button" onClick={stop} className="rounded-lg bg-danger p-1.5 text-white" aria-label="Parar a resposta" title="Parar a resposta">
+              <Icon name="stop" />
+            </button>
+          ) : (
+            <button type="submit" disabled={(!text.trim() && attachments.length === 0 && pics.length === 0) || uploading > 0 || uploadingPics > 0 || !conversation} className="rounded-lg bg-accent p-1.5 text-accent-ink disabled:opacity-40" aria-label="Enviar">
+              <Icon name="send" />
+            </button>
+          )}
         </div>
         <p className="mt-1 text-[10px] text-faint">Enter envia · Shift+Enter quebra linha · + ou arraste para anexar TXT/PDF · cole ou arraste imagens · ações sensíveis pedem sua aprovação</p>
       </form>

@@ -58,6 +58,14 @@ public class RunRegistry {
         return Optional.of(r);
     }
 
+    /** Execução em andamento desta conversa, de quem mandou (botão "Parar" do chat). */
+    public Optional<Run> byConversation(String actor, String conversationId) {
+        purge();
+        return runs.values().stream()
+                .filter(r -> r.actor().equals(actor) && r.conversationId().equals(conversationId))
+                .findFirst();
+    }
+
     /** Conta uma chamada; false quando passou do limite. */
     public static boolean tryCall(Run run) {
         return run.calls().incrementAndGet() <= MAX_CALLS_PER_RUN;

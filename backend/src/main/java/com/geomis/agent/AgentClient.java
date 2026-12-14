@@ -18,6 +18,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -38,6 +40,8 @@ public class AgentClient {
         boolean limit() { return Boolean.TRUE.equals(limitReached); }
     }
 
+    /** Conversas em que o dono clicou em "Parar" e a execução ainda não terminou. */
+    private final Set<String> parando = ConcurrentHashMap.newKeySet();
     private final RestClient http;
     private final ConversationService conversations;
     private final ToolCatalog tools;
@@ -107,12 +111,15 @@ public class AgentClient {
                   + "\n---\nMensagem de " + nome + ":\n" + fala;
         String prompt = mascara.ocultar(prompt0);
 
+        parando.remove(conversationId);
         ChatResponse res = call(conv, acesso.get(), actor, nome, prompt, history, mascara, true, channel, images);
+        if (parando.remove(conversationId)) return interrompida(conversationId);
 
         // Sessão do Claude perdida (ex.: volume apagado): tenta de novo só com o histórico do Postgres
         if (res.failed() && !res.limit() && "claude".equals(conv.getProvider()) && conv.getClaudeSessionId() != null) {
             log.info("Retomada da sessão do Claude falhou; usando o histórico do Geomis");
             res = call(conv, acesso.get(), actor, nome, prompt, history, mascara, false, channel, images);
+            if (parando.remove(conversationId)) return interrompida(conversationId);
         }
 
         String notice = "";
@@ -124,6 +131,7 @@ public class AgentClient {
                 String from = conv.getModelAlias();
                 AgentConversation switched = conversations.setModel(conversationId, fb.get().alias());
                 res = call(switched, fbAcesso.get(), actor, nome, prompt, history, mascara, false, channel, images);
+                if (parando.remove(conversationId)) return interrompida(conversationId);
                 notice = "⚠️ Limite do " + from + " atingido. Continuei com " + fb.get().alias()
                         + " (a conversa foi junto). Para voltar: /definir-modelo " + from + "\n\n";
             }
@@ -141,6 +149,32 @@ public class AgentClient {
         String reply = cofre.abrir(conversationId).revelar(res.reply());
         conversations.append(conversationId, "assistant", reply, res.provider(), res.model());
         return notice + reply;
+    }
+
+    static final String INTERROMPIDA = "⏹ Interrompido a pedido do usuário.";
+
+    private String interrompida(String conversationId) {
+        conversations.append(conversationId, "assistant", INTERROMPIDA, null, null);
+        return INTERROMPIDA;
+    }
+
+    /**
+     * Botão "Parar" (REGRAS.md 13.2.4): encerra a execução em andamento desta conversa, de quem pede.
+     * Fecha o run (as ferramentas deixam de rodar) e manda o agente abortar a chamada ao modelo.
+     * Devolve false quando não havia execução em andamento.
+     */
+    public boolean parar(String conversationId) {
+        Optional<RunRegistry.Run> run = runs.byConversation(Atual.email(), conversationId);
+        if (run.isEmpty()) return false;
+        parando.add(conversationId);
+        runs.close(run.get().id());
+        try {
+            http.post().uri("/v1/cancel").contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("runId", run.get().id())).retrieve().toBodilessEntity();
+        } catch (Exception e) {
+            log.warn("Não consegui avisar o agente para parar: {}", e.getClass().getSimpleName());
+        }
+        return true;
     }
 
     static String semChave(String provider) {

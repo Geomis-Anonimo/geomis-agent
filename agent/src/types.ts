@@ -84,6 +84,8 @@ export interface ChatRequest {
   userName: string;
   /** Conversa compartilhada: cada mensagem de usuário vem como "[Nome]: texto". */
   shared: boolean;
+  /** Aborta a execução quando o dono clica em parar (POST /v1/cancel). */
+  signal?: AbortSignal;
 }
 
 export interface ChatResult {

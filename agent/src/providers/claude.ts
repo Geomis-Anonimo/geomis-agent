@@ -43,7 +43,10 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
   const useTools = Boolean(req.runId) && req.tools.length > 0 && toolsConfigured();
   const allowed = [...BUILTIN_TOOLS, ...(useTools ? req.tools.map((t) => allowedName(t.name)) : [])];
 
+  const abort = new AbortController();
+  req.signal?.addEventListener("abort", () => abort.abort(), { once: true });
   const options: Options = {
+    abortController: abort,
     systemPrompt: systemPrompt(req),
     tools: BUILTIN_TOOLS,
     allowedTools: allowed,
