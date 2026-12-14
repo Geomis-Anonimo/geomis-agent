@@ -84,6 +84,7 @@ export function EvolucoesView() {
   const fim = useRef<HTMLDivElement>(null);
   /** Só no celular: altura (rem) da lista de pedidos; o resto da tela fica com a conversa. */
   const [alturaLista, setAlturaLista] = useState(9);
+  const arrasto = useRef<{ y: number; h: number } | null>(null);
 
   const carregar = useCallback(async () => setEstado(await api<Estado>("evolucao")), []);
   const abrir = useCallback(async (id: string) => setAtual(await api<Detalhe>(`evolucao/${id}`)), []);
@@ -202,12 +203,20 @@ export function EvolucoesView() {
             )}
         </aside>
 
-        <div className="flex items-center gap-2 text-xs text-muted md:hidden">
-          <label htmlFor="evo-altura" className="shrink-0">Conversa maior</label>
-          <input id="evo-altura" type="range" min={4} max={28} step={1} value={alturaLista}
-            onChange={(e) => setAlturaLista(Number(e.target.value))}
-            aria-label="Ajustar o tamanho do histórico e da conversa" className="h-8 min-w-0 flex-1 accent-accent" />
-          <span className="shrink-0">Histórico maior</span>
+        <div role="separator" aria-orientation="horizontal"
+          aria-label="Arraste para cima ou para baixo para ajustar o tamanho do histórico e da conversa"
+          onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); arrasto.current = { y: e.clientY, h: alturaLista }; }}
+          onPointerMove={(e) => {
+            const a = arrasto.current;
+            if (!a) return;
+            const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+            setAlturaLista(Math.min(28, Math.max(4, a.h + (e.clientY - a.y) / rem)));
+          }}
+          onPointerUp={() => { arrasto.current = null; }}
+          onPointerCancel={() => { arrasto.current = null; }}
+          style={{ touchAction: "none" }}
+          className="flex h-6 shrink-0 cursor-row-resize items-center justify-center md:hidden">
+          <span className="h-1.5 w-16 rounded-full bg-line" />
         </div>
 
         <section className="flex min-h-[28rem] min-w-0 flex-1 flex-col rounded-xl border border-line bg-panel md:min-h-0">
