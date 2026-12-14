@@ -66,7 +66,7 @@ class McpStatelessTest {
                     if (p.get("inputResponses") == null && inputRounds > 0 || p.get("inputResponses") != null && done < inputRounds) {
                         reply(ex, 200, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"resultType\":\"input_required\","
                                 + "\"inputRequests\":{\"k1\":{\"method\":\"elicitation/create\",\"params\":{\"mode\":\"form\","
-                                + "\"message\":\"Excluir?\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{\"confirm\":{\"type\":\"boolean\"}}}}}},"
+                                + "\"message\":\"Excluir?\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{\"confirm\":{\"type\":\"boolean\"}},\"required\":[\"confirm\"]}}}},"
                                 + "\"requestState\":\"estado-opaco\"}}");
                     } else {
                         reply(ex, 200, "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"excluido\"}]}}");
@@ -178,7 +178,19 @@ class McpStatelessTest {
         McpClient.ElicitationDecision d = McpElicitation.fill(Map.of("type", "object",
                 "properties", Map.of("motivo", Map.of("type", "string")), "required", List.of("motivo")));
         assertEquals("cancel", d.action());
-        assertTrue(d.note().startsWith("campos:"));
+        assertTrue(d.note().startsWith("ambíguo:"));
+    }
+
+    @Test
+    void duasRodadasSeguidasResolvem() throws Exception {
+        McpClient c = start();
+        c.setElicitationHandler(McpElicitation.approved(1L));
+        inputRounds = 2;
+        c.initialize();
+        McpClient.CallResult r = c.callTool("delete_event", Map.of());
+        assertFalse(r.isError());
+        assertEquals("excluido", r.text());
+        assertEquals(2, r.log().size());
     }
 
     @Test

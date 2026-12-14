@@ -20,7 +20,7 @@ class McpElicitationTest {
     private HttpServer server;
     private final BlockingQueue<String> received = new LinkedBlockingQueue<>();
     private final java.util.List<String> all = new java.util.concurrent.CopyOnWriteArrayList<>();
-    private volatile String schemaJson = "{\"type\":\"object\",\"properties\":{\"confirm\":{\"type\":\"boolean\"}}}";
+    private volatile String schemaJson = "{\"type\":\"object\",\"properties\":{\"confirm\":{\"type\":\"boolean\"}},\"required\":[\"confirm\"]}";
 
     @AfterEach
     void stop() { if (server != null) server.stop(0); }
@@ -117,7 +117,8 @@ class McpElicitationTest {
         c.initialize();
         McpClient.CallResult r = c.callTool("delete_event", Map.of());
         assertTrue(r.isError());
-        assertEquals("o servidor pediu: Excluir? — campos: motivo", r.text());
+        assertTrue(r.text().startsWith("não executada: servidor pediu confirmação que o Geomis não soube responder"));
+        assertTrue(r.text().contains("Excluir?") && r.text().contains("motivo"));
     }
 
     @Test
@@ -127,7 +128,68 @@ class McpElicitationTest {
         c.initialize();
         McpClient.CallResult r = c.callTool("delete_event", Map.of());
         assertEquals("Excluir?", r.pendingApproval());
-        assertTrue(all.stream().anyMatch(b -> b.contains("\"action\":\"cancel\"")));
+        assertTrue(all.stream().anyMatch(b -> b.contains("\"action\":\"decline\"")));
+        assertTrue(all.stream().noneMatch(b -> b.contains("\"accept\"")));
+    }
+
+    private static Map<String, Object> schema(String json) { return MiniJson.parseObject(json); }
+
+    @Test
+    void enumApprovalChoiceEscolheApprove() {
+        var d = McpElicitation.fill(schema("{\"type\":\"object\",\"properties\":{\"approval_choice\":{\"type\":\"string\","
+                + "\"enum\":[\"approve\",\"deny\"]}},\"required\":[\"approval_choice\"]}"));
+        assertEquals("accept", d.action());
+        assertEquals(Map.of("approval_choice", "approve"), d.content());
+    }
+
+    @Test
+    void oneOfEscolheDeleteEvent() {
+        var d = McpElicitation.fill(schema("{\"type\":\"object\",\"properties\":{\"c\":{\"type\":\"string\",\"oneOf\":["
+                + "{\"const\":\"a\",\"title\":\"Delete event\"},{\"const\":\"b\",\"title\":\"Keep event\"}]}},\"required\":[\"c\"]}"));
+        assertEquals("accept", d.action());
+        assertEquals(Map.of("c", "a"), d.content());
+    }
+
+    @Test
+    void booleanObrigatorioViraTrueEOpcionalFicaVazio() {
+        var d = McpElicitation.fill(schema("{\"type\":\"object\",\"properties\":{\"confirm\":{\"type\":\"boolean\"},"
+                + "\"nota\":{\"type\":\"string\"}},\"required\":[\"confirm\"]}"));
+        assertEquals("accept", d.action());
+        assertEquals(Map.of("confirm", true), d.content());
+    }
+
+    @Test
+    void opcoesAmbiguasCancelam() {
+        var d = McpElicitation.fill(schema("{\"type\":\"object\",\"properties\":{\"c\":{\"type\":\"string\","
+                + "\"enum\":[\"alpha\",\"beta\"]}},\"required\":[\"c\"]}"));
+        assertEquals("cancel", d.action());
+        assertTrue(d.note().startsWith("ambíguo:") && d.note().contains("alpha"));
+    }
+
+    @Test
+    void ambiguaNoClienteMarcaNaoExecutadaETraceRegistraSchema() throws Exception {
+        schemaJson = "{\"type\":\"object\",\"properties\":{\"c\":{\"type\":\"string\",\"enum\":[\"alpha\",\"beta\"]}},\"required\":[\"c\"]}";
+        McpClient c = start();
+        McpTraceStore store = new McpTraceStore(k -> "srv");
+        assertTrue(store.active(5L, "srv"));
+        c.setTrace("pós-aprovação", e -> store.record(5L, e));
+        c.setElicitationHandler(McpElicitation.approved(4L));
+        c.initialize();
+        McpClient.CallResult r = c.callTool("delete_event", Map.of());
+        assertTrue(r.isError());
+        assertTrue(r.text().startsWith("não executada:"));
+        assertTrue(store.list(5L).stream().anyMatch(e -> e.body().contains("requestedSchema") && e.body().contains("action=cancel")));
+    }
+
+    @Test
+    void legadoRespondeAcceptNoMesmoIdComEnum() throws Exception {
+        schemaJson = "{\"type\":\"object\",\"properties\":{\"approval_choice\":{\"type\":\"string\",\"enum\":[\"approve\",\"deny\"]}},\"required\":[\"approval_choice\"]}";
+        McpClient c = start();
+        c.setElicitationHandler(McpElicitation.approved(7L));
+        c.initialize();
+        assertFalse(c.callTool("delete_event", Map.of()).isError());
+        String reply = all.stream().filter(b -> b.contains("\"id\":99")).findFirst().orElseThrow();
+        assertTrue(reply.contains("\"accept\"") && reply.contains("\"approval_choice\":\"approve\""));
     }
 
     @Test
