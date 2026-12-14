@@ -113,7 +113,7 @@ public class McpClient {
             throw new IOException("Não autorizado pelo servidor MCP (" + resp.statusCode() + ")");
         }
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
-            throw new IOException("Servidor MCP respondeu " + resp.statusCode());
+            throw new IOException("Servidor MCP respondeu " + resp.statusCode() + " (" + method + ")" + bodyHint(resp.body()));
         }
         String body = resp.body();
         if (body.length() > MAX_RESPONSE_CHARS) throw new IOException("Resposta do MCP grande demais");
@@ -128,9 +128,20 @@ public class McpClient {
         return r;
     }
 
+    /** Trecho do corpo do erro para a mensagem (sem quebras; o que parece token é cortado). */
+    static String bodyHint(String body) {
+        if (body == null || body.isBlank()) return "";
+        String t = body.replaceAll("\\s+", " ").trim()
+                .replaceAll("(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]+", "$1***")
+                .replaceAll("(?i)(access_token|refresh_token|client_secret|api[_-]?key)(\"?\\s*[:=]\\s*\"?)[^\"&\\s,}]+", "$1$2***");
+        return ": " + (t.length() <= 500 ? t : t.substring(0, 499) + "…");
+    }
+
     private void notify(String method) throws IOException {
         HttpResponse<String> resp = post(MiniJson.stringify(Map.of("jsonrpc", "2.0", "method", method)));
-        if (resp.statusCode() >= 400) throw new IOException("Servidor MCP recusou " + method);
+        if (resp.statusCode() >= 400) {
+            throw new IOException("Servidor MCP recusou " + method + " (" + resp.statusCode() + ")" + bodyHint(resp.body()));
+        }
     }
 
     private HttpResponse<String> post(String json) throws IOException {
