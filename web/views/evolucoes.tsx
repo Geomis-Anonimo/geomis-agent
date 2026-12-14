@@ -16,7 +16,7 @@ type Pedido = {
   criadoEm: string; atualizadoEm: string;
 };
 type Mensagem = { id: number; autor: "admin" | "agente" | "sistema"; texto: string; criadoEm: string };
-type Estado = { configurado: boolean; hml: boolean; pedidos: Pedido[] };
+type Estado = { configurado: boolean; hml: boolean; pedidos: Pedido[]; maisFeitos: boolean };
 type Detalhe = { pedido: Pedido; mensagens: Mensagem[] };
 
 const STATUS: Record<Status, { label: string; tone: "neutral" | "accent" | "warn" | "danger" | "ok" }> = {
@@ -86,7 +86,9 @@ export function EvolucoesView() {
   const [alturaLista, setAlturaLista] = useState(9);
   const arrasto = useRef<{ y: number; h: number } | null>(null);
 
-  const carregar = useCallback(async () => setEstado(await api<Estado>("evolucao")), []);
+  /** Pedidos feitos (aprovados/rejeitados) mostrados: 10, e "Ver mais 10" a cada clique. Os abertos vêm sempre. */
+  const [feitos, setFeitos] = useState(10);
+  const carregar = useCallback(async () => setEstado(await api<Estado>(`evolucao?feitos=${feitos}`)), [feitos]);
   const abrir = useCallback(async (id: string) => setAtual(await api<Detalhe>(`evolucao/${id}`)), []);
 
   useEffect(() => { carregar().catch((e: Error) => setMsg({ kind: "err", text: e.message })); }, [carregar, setMsg]);
@@ -201,6 +203,11 @@ export function EvolucoesView() {
                 ))}
               </ul>
             )}
+          {estado?.maisFeitos && (
+            <Button variant="outline" size="sm" className="mt-2 w-full" onClick={() => setFeitos((n) => n + 10)}>
+              Ver mais 10 feitos
+            </Button>
+          )}
         </aside>
 
         <div role="separator" aria-orientation="horizontal"

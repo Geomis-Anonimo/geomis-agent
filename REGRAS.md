@@ -345,6 +345,8 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 
 ## 11. Modelos e histórico das conversas
 
+- **Recentes paginado**: o painel de conversas recentes mostra 10 e "Ver mais 10" a cada clique (`GET /api/agent/conversations?limit=N`, N até 500); o banco só devolve o que foi pedido.
+
 ### 11.1 Quem guarda a conversa
 - **O Geomis é o dono do histórico**, não o provedor. Toda mensagem do dono e toda resposta do agente
   vão para `conversation_message` no Postgres, com o provedor e o modelo que respondeu.
@@ -686,6 +688,8 @@ testa numa homologação e aprova; o resto (branch, PR, testes, merge, deploy) a
 6. **Um pedido aberto por vez**, como uma esteira: a homologação é uma só.
 7. **Cada pedido é uma conversa.** Ajustes ("ficou bom, mas muda isso") vão no mesmo pedido, em novas rodadas na
    mesma branch. Aprovado ou rejeitado, o pedido fica **só para leitura**, como registro da evolução.
+9. **Paginação da lista**: a lista mostra todos os pedidos abertos e só os 10 últimos feitos (aprovados/rejeitados);
+   "Ver mais 10 feitos" pede mais ao backend (`GET /api/evolucao?feitos=N`, até 500), que não lê o resto do banco.
 8. **Histórico em outra conversa**: com um pedido na tela, o Chat ao lado recebe a conversa dele (as falas mais
    recentes primeiro, até 6 mil caracteres). Em um pedido encerrado, "Novo pedido a partir deste" abre um pedido
    novo já com o que foi pedido e a última resposta do agente; o pedido antigo não muda.
