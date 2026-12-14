@@ -91,7 +91,9 @@ export type McpServer = {
   /** needs_auth = OAuth ainda não autorizado ou refresh recusado (botão Reconectar). */
   status: "ok" | "error" | "needs_auth";
   lastError: string | null; lastUsedAt: string | null; toolCount: number;
+  traceActive: boolean; traceCount: number;
 };
+export type McpTraceEntry = { at: string; path: string; direction: string; method: string | null; id: string | null; status: number | null; protocolVersion: string | null; sessionId: string | null; body: string };
 export type Permission = "allow" | "ask" | "deny";
 export type Tool = { key: string; serverId: number | null; description: string | null; permission: Permission; destructive: boolean };
 export type ToolEvent = { id: number; conversationId: string; toolKey: string; args: string | null; result: string | null; status: string; provider: string | null; model: string | null; createdAt: string };

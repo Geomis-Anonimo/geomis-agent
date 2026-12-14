@@ -477,10 +477,11 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - Se o dono bloquear a ferramenta depois do pedido, o bloqueio vence: aprovar não executa.
 - O resultado entra no histórico da conversa e no registro: o próximo modelo (Claude ou OpenAI) sabe o que aconteceu.
 
-- **Elicitation (confirmação do servidor MCP)**: o cliente declara `elicitation.form` no `initialize` e responde `elicitation/create` lendo o stream SSE do `tools/call`.
+- **Elicitation (confirmação do servidor MCP)**: o cliente declara `elicitation.form` no `initialize` (protocolVersion `2025-11-25`; a versão devolvida pelo servidor vai no cabeçalho `MCP-Protocol-Version` das requisições seguintes). Há **uma só fábrica de cliente** (`McpServerService.client(s, caminho)`): chat, pós-aprovação e reconexão passam por ela. O cliente responde `elicitation/create` lendo o stream SSE do `tools/call`.
   - Ação **aprovada pelo dono**: responde `accept` sozinho (a aprovação vale como confirmação), com os `default` do formulário e `true` nos booleanos de confirmação. Se faltar campo obrigatório sem default, responde `cancel` e devolve "o servidor pediu: <mensagem> — campos: <lista>".
   - Ação **sem aprovação** (Liberada) que receba elicitation: nunca aceita sozinha; responde `cancel` e vira um pedido de aprovação (mostra a mensagem do servidor).
   - O resultado da ação guarda no histórico: mensagem recebida, resposta (accept/decline/cancel), quem confirmou (aprovação #N) e quando. Erro do servidor MCP mostra `code` + `message` do JSON-RPC.
+  - **Diagnóstico temporário** (`McpTraceStore`): **desligado por padrão**. Liga por servidor (botão "Diagnóstico por 1 h" na tela MCPs, ou `MCP_TRACE_SERVER=<prefixo>`, que liga uma vez por processo) e desliga sozinho em 1 h ou 50 trocas. Só em memória, buffer circular de 50 por servidor, apagado 24 h depois da última troca; nada vai para o log da aplicação. Guarda hora, caminho (chat | pós-aprovação | reconexão), método, id, HTTP, `MCP-Protocol-Version`, `Mcp-Session-Id` e corpo cortado em 8 KB. `Authorization`, tokens, `client_secret`, `refresh_token` e `code` são sempre mascarados. A tela tem "ver diagnóstico" e "limpar". Nenhum trace fica ativo em produção.
 
 ### 12.6 Segurança dos MCPs
 - **Só HTTPS**. Sem `stdio` pela tela (seria rodar programa na VPS).

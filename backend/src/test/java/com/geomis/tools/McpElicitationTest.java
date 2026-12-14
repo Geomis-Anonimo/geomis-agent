@@ -135,4 +135,50 @@ class McpElicitationTest {
         String d = McpClient.errorDetail("{\"error\":{\"code\":-32021,\"message\":\"requer confirmação\"},\"id\":2,\"jsonrpc\":\"2.0\"}");
         assertTrue(d.contains("-32021") && d.contains("requer confirmação"));
     }
+
+    @Test
+    void initializeUsaVersaoRecenteEEnviaNegociadaNosSeguintes() throws Exception {
+        McpClient c = start();
+        c.initialize();
+        Map<String, Object> init = MiniJson.parseObject(bodyOf("initialize"));
+        assertEquals("2025-11-25", ((Map<?, ?>) init.get("params")).get("protocolVersion"));
+        assertTrue(McpClient.PROTOCOL_VERSION.compareTo("2025-06-18") >= 0);
+        assertEquals("2025-11-25", c.protocolVersion());
+    }
+
+    @Test
+    void traceGuardaTrocasMascaradasEDesligaEm50() {
+        McpTraceStore store = new McpTraceStore(k -> null);
+        assertFalse(store.active(1L, "x"));
+        store.enable(1L);
+        assertTrue(store.active(1L, "x"));
+        String body = "{\"method\":\"x\",\"access_token\":\"abc\",\"client_secret\":\"s3\",\"code\":\"c1\",\"h\":\"Bearer zzz\"}";
+        store.record(1L, new McpTraceStore.Entry(java.time.OffsetDateTime.now(), "chat", "enviado", "x", "1", null, "2025-11-25", "s", McpTraceStore.sanitize(body)));
+        String saved = store.list(1L).get(0).body();
+        assertFalse(saved.contains("abc") || saved.contains("s3") || saved.contains("c1") || saved.contains("zzz"));
+        for (int i = 0; i < 60; i++) {
+            store.record(1L, new McpTraceStore.Entry(java.time.OffsetDateTime.now(), "chat", "enviado", "x", "1", null, "v", null, "b"));
+        }
+        assertFalse(store.active(1L, "x"));
+        assertTrue(store.list(1L).size() <= 50);
+        assertTrue(McpTraceStore.sanitize("a".repeat(20000)).length() < 8300);
+        store.clear(1L);
+        assertTrue(store.list(1L).isEmpty());
+    }
+
+    @Test
+    void traceDoClienteRegistraInitializeEElicitation() throws Exception {
+        McpClient c = start();
+        McpTraceStore store = new McpTraceStore(k -> "srv");
+        assertTrue(store.active(5L, "srv")); // flag de ambiente liga
+        c.setTrace("pós-aprovação", e -> store.record(5L, e));
+        c.setElicitationHandler(McpElicitation.approved(7L));
+        c.initialize();
+        c.callTool("delete_event", Map.of("id", "x"));
+        var list = store.list(5L);
+        assertTrue(list.stream().anyMatch(e -> "initialize".equals(e.method()) && "enviado".equals(e.direction())
+                && e.body().contains("elicitation") && "pós-aprovação".equals(e.path())));
+        assertTrue(list.stream().anyMatch(e -> e.body().contains("elicitation/create")));
+        assertTrue(list.stream().anyMatch(e -> e.body().contains("\"action\":\"accept\"")));
+    }
 }
