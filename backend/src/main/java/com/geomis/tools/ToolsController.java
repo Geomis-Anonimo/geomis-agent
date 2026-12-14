@@ -45,7 +45,10 @@ public class ToolsController {
     public record ServerDto(Long id, String slug, String name, String url, String authType, String authHeader,
                             String credentialHint, List<String> headerNames, String oauthScopes,
                             String oauthAuthorizeUrl, String oauthTokenUrl, boolean oauthConnected, boolean enabledWeb, boolean enabledWhatsapp,
-                            String status, String lastError, OffsetDateTime lastUsedAt, long toolCount) {}
+                            String status, String lastError, OffsetDateTime lastUsedAt, long toolCount,
+                            boolean traceActive, int traceCount) {}
+
+    public record TraceStatusDto(boolean active, int count, OffsetDateTime expiresAt) {}
 
     public record ToolDto(String key, Long serverId, String description, String permission, boolean destructive,
                           Map<String, Object> inputSchema) {}
@@ -73,7 +76,7 @@ public class ToolsController {
     @GetMapping("/mcp/servers")
     public List<ServerDto> servers() {
         List<ToolPermission> tools = catalog.all();
-        return servers.list().stream().map(s -> dto(s, tools)).toList();
+        return servers.list().stream().map(s -> dto(s, tools, servers.traceStatus(s.getId()))).toList();
     }
 
     @PostMapping("/mcp/servers")
@@ -96,6 +99,25 @@ public class ToolsController {
     @PostMapping("/mcp/servers/{id}/oauth/start")
     public OAuthStartDto oauthStart(@PathVariable long id, @Valid @RequestBody OAuthStartRequest r) {
         return new OAuthStartDto(servers.oauthStart(id, r.redirectUri()));
+    }
+
+    // ---- diagnóstico temporário (desligado por padrão; some sozinho) ----
+
+    @PostMapping("/mcp/servers/{id}/trace")
+    public TraceStatusDto traceEnable(@PathVariable long id) {
+        McpTraceStore.Status st = servers.traceEnable(id);
+        return new TraceStatusDto(st.active(), st.count(), st.expiresAt());
+    }
+
+    @GetMapping("/mcp/servers/{id}/trace")
+    public List<McpTraceStore.Entry> trace(@PathVariable long id) {
+        return servers.traceList(id);
+    }
+
+    @DeleteMapping("/mcp/servers/{id}/trace")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void traceClear(@PathVariable long id) {
+        servers.traceClear(id);
     }
 
     @PutMapping("/mcp/servers/{id}/scope")
@@ -160,12 +182,17 @@ public class ToolsController {
         return new DecisionDto(approvals.deny(id));
     }
 
-    private static ServerDto dto(McpServer s, List<ToolPermission> tools) {
+    private ServerDto dto(McpServer s, List<ToolPermission> tools) {
+        return dto(s, tools, servers.traceStatus(s.getId()));
+    }
+
+    private static ServerDto dto(McpServer s, List<ToolPermission> tools, McpTraceStore.Status trace) {
         long count = tools.stream().filter(t -> t.getServer() != null && t.getServer().getId().equals(s.getId())).count();
         return new ServerDto(s.getId(), s.getSlug(), s.getName(), s.getUrl(), s.getAuthType(), s.getAuthHeader(),
                 s.getCredentialHint() == null ? null : "••••" + s.getCredentialHint(),
                 s.getHeaderNames() == null || s.getHeaderNames().isBlank() ? List.of() : List.of(s.getHeaderNames().split(",")),
                 s.getOauthScopes(), s.getOauthAuthorizeUrl(), s.getOauthTokenUrl(), s.isOauthConnected(),
-                s.isEnabledWeb(), s.isEnabledWhatsapp(), s.getStatus(), s.getLastError(), s.getLastUsedAt(), count);
+                s.isEnabledWeb(), s.isEnabledWhatsapp(), s.getStatus(), s.getLastError(), s.getLastUsedAt(), count,
+                trace.active(), trace.count());
     }
 }

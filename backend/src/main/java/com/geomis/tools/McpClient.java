@@ -23,7 +23,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * Não segue redirecionamento (evita SSRF por redirect) e limita o tamanho da resposta.
  */
 public class McpClient {
-    public static final String PROTOCOL_VERSION = "2025-06-18";
+    /** Revisão mais recente suportada: é a que define elicitation { form: {} }. O servidor pode negociar uma anterior. */
+    public static final String PROTOCOL_VERSION = "2025-11-25";
     static final int MAX_RESPONSE_CHARS = 2_000_000;
 
     public record RemoteTool(String name, String description, Map<String, Object> inputSchema,
@@ -51,10 +52,14 @@ public class McpClient {
     private final Duration timeout;
     private final AtomicLong ids = new AtomicLong(1);
     private String sessionId;
+    private String protocolVersion = PROTOCOL_VERSION; // vira a versão negociada depois do initialize
+    private String tracePath;
+    private java.util.function.Consumer<McpTraceStore.Entry> trace;
     private ElicitationHandler elicitationHandler;
     private final List<String> elicitationLog = new ArrayList<>();
     private String unresolved; // erro claro quando a elicitation foi cancelada por falta de dado/aprovação
     private String pendingApproval;
+    private int traceStatus;
 
     public McpClient(URI uri, Map<String, String> headers, Duration timeout) {
         this.uri = uri;
@@ -68,12 +73,37 @@ public class McpClient {
 
     public void setElicitationHandler(ElicitationHandler h) { this.elicitationHandler = h; }
 
+    /** Liga o diagnóstico temporário (REGRAS.md 12.5). path: chat | pós-aprovação | reconexão. */
+    public void setTrace(String path, java.util.function.Consumer<McpTraceStore.Entry> sink) {
+        this.tracePath = path;
+        this.trace = sink;
+    }
+
+    public String protocolVersion() { return protocolVersion; }
+
+    private void traceMessage(String direction, String json, Integer status, String sessionHeader) {
+        if (trace == null) return;
+        String method = null;
+        String id = null;
+        try {
+            Map<String, Object> m = MiniJson.parseObject(json.trim());
+            method = m.get("method") instanceof String s ? s : null;
+            id = m.get("id") == null ? null : String.valueOf(m.get("id"));
+        } catch (RuntimeException ignored) {
+            // corpo que não é JSON-RPC: guarda assim mesmo
+        }
+        trace.accept(new McpTraceStore.Entry(OffsetDateTime.now(), tracePath, direction, method, id, status,
+                protocolVersion, sessionHeader != null ? sessionHeader : sessionId, McpTraceStore.sanitize(json)));
+    }
+
     public void initialize() throws IOException {
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("protocolVersion", PROTOCOL_VERSION);
         params.put("capabilities", Map.of("elicitation", Map.of("form", Map.of())));
         params.put("clientInfo", Map.of("name", "geomis-agent", "version", "0.1"));
-        request("initialize", params);
+        Map<String, Object> result = request("initialize", params);
+        // Versão negociada: vai no cabeçalho MCP-Protocol-Version de todas as requisições seguintes.
+        if (result.get("protocolVersion") instanceof String v && !v.isBlank() && v.length() <= 20) protocolVersion = v;
         notify("notifications/initialized");
     }
 
@@ -141,17 +171,22 @@ public class McpClient {
         msg.put("id", id);
         msg.put("method", method);
         msg.put("params", params);
-        HttpResponse<InputStream> resp = postStream(MiniJson.stringify(msg));
+        String sent = MiniJson.stringify(msg);
+        traceMessage("enviado", sent, null, null);
+        HttpResponse<InputStream> resp = postStream(sent);
 
         String sid = resp.headers().firstValue("Mcp-Session-Id").orElse(null);
         if (sid != null) sessionId = sid;
+        traceStatus = resp.statusCode();
 
         if (resp.statusCode() == 401 || resp.statusCode() == 403) {
             closeQuietly(resp.body());
+            traceMessage("recebido", "", resp.statusCode(), sid);
             throw new IOException("Não autorizado pelo servidor MCP (" + resp.statusCode() + ")");
         }
         if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
             String errBody = readLimited(resp.body());
+            traceMessage("recebido", errBody, resp.statusCode(), sid);
             throw new IOException("Servidor MCP respondeu " + resp.statusCode() + " (" + method + ")" + errorDetail(errBody));
         }
 
@@ -160,7 +195,9 @@ public class McpClient {
         if (type.contains("text/event-stream")) {
             rpc = readSse(resp.body(), id);
         } else {
-            rpc = MiniJson.parseObject(readLimited(resp.body()));
+            String raw = readLimited(resp.body());
+            traceMessage("recebido", raw, resp.statusCode(), sid);
+            rpc = MiniJson.parseObject(raw);
         }
         if (rpc.get("error") instanceof Map<?, ?> err) {
             throw new IOException(rpcError(err));
@@ -239,6 +276,7 @@ public class McpClient {
 
     /** Devolve a mensagem se for a resposta esperada; trata pedidos do servidor; ignora o resto. */
     private Map<String, Object> dispatch(String json, long id) throws IOException {
+        traceMessage("recebido", json, traceStatus, null);
         Map<String, Object> m;
         try {
             m = MiniJson.parseObject(json.trim());
@@ -282,7 +320,10 @@ public class McpClient {
         } else {
             reply.put("error", Map.of("code", -32601, "message", "Método não suportado pelo cliente: " + method));
         }
-        HttpResponse<String> resp = post(MiniJson.stringify(reply));
+        String replyJson = MiniJson.stringify(reply);
+        traceMessage("enviado", replyJson, null, null);
+        HttpResponse<String> resp = post(replyJson);
+        traceMessage("recebido", resp.body(), resp.statusCode(), null);
         if (resp.statusCode() >= 400) {
             throw new IOException("Servidor MCP recusou a resposta a " + method + " (" + resp.statusCode() + ")" + errorDetail(resp.body()));
         }
@@ -298,7 +339,10 @@ public class McpClient {
     }
 
     private void notify(String method) throws IOException {
-        HttpResponse<String> resp = post(MiniJson.stringify(Map.of("jsonrpc", "2.0", "method", method)));
+        String sent = MiniJson.stringify(Map.of("jsonrpc", "2.0", "method", method));
+        traceMessage("enviado", sent, null, null);
+        HttpResponse<String> resp = post(sent);
+        traceMessage("recebido", resp.body(), resp.statusCode(), null);
         if (resp.statusCode() >= 400) {
             throw new IOException("Servidor MCP recusou " + method + " (" + resp.statusCode() + ")" + bodyHint(resp.body()));
         }
@@ -317,7 +361,7 @@ public class McpClient {
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json, text/event-stream")
-                .header("MCP-Protocol-Version", PROTOCOL_VERSION)
+                .header("MCP-Protocol-Version", protocolVersion)
                 .POST(HttpRequest.BodyPublishers.ofString(json));
         if (sessionId != null) b.header("Mcp-Session-Id", sessionId);
         headers.forEach(b::header);

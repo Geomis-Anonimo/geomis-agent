@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, fmt, type Approval, type McpServer, type Permission, type Tool, type ToolEvent } from "@/lib/api";
+import { api, fmt, type Approval, type McpServer, type McpTraceEntry, type Permission, type Tool, type ToolEvent } from "@/lib/api";
 import { useShareContext } from "@/lib/workspace";
 import { Badge, Button, Card, Empty, Field, Modal, Notice, Toggle, ViewHeader, inputCls, useAction } from "@/components/ui";
 import { Icon } from "@/components/icons";
@@ -35,6 +35,7 @@ export function McpsView() {
   const [tab, setTab] = useState<"servidores" | "ferramentas" | "aprovacoes" | "registro">("servidores");
   const [adding, setAdding] = useState(false);
   const [filter, setFilter] = useState("");
+  const [trace, setTrace] = useState<{ server: McpServer; entries: McpTraceEntry[] } | null>(null);
   const { busy, msg, setMsg, run } = useAction();
 
   const load = useCallback(async () => {
@@ -144,6 +145,18 @@ export function McpsView() {
                   <dt className="text-faint">Último uso</dt><dd>{fmt(s.lastUsedAt)}</dd>
                 </dl>
                 {s.lastError && <p className={`mt-2 text-xs ${s.status === "needs_auth" ? "text-warn" : "text-danger"}`}>{s.lastError}</p>}
+                <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3 text-xs">
+                  <span className="text-faint">Diagnóstico:</span>
+                  <button className="text-accent hover:underline" disabled={busy}
+                    onClick={() => confirm("Ligar o diagnóstico deste MCP por 1 h (ou 50 trocas)? Tokens e segredos são mascarados; tudo some em 24 h.") && run(async () => { await api(`mcp/servers/${s.id}/trace`, { method: "POST" }); await load(); }, "Diagnóstico ligado por 1 h.")}>
+                    {s.traceActive ? "religar por 1 h" : "Diagnóstico por 1 h"}
+                  </button>
+                  {s.traceActive && <Badge tone="warn">ligado</Badge>}
+                  {(s.traceActive || s.traceCount > 0) && <>
+                    <button className="text-accent hover:underline" onClick={() => run(async () => { setTrace({ server: s, entries: await api<McpTraceEntry[]>(`mcp/servers/${s.id}/trace`) }); })}>ver diagnóstico ({s.traceCount})</button>
+                    <button className="text-accent hover:underline" disabled={busy} onClick={() => run(async () => { await api(`mcp/servers/${s.id}/trace`, { method: "DELETE" }); await load(); }, "Diagnóstico limpo.")}>limpar</button>
+                  </>}
+                </div>
                 <div className="mt-3 flex flex-wrap gap-4 border-t border-line pt-3 text-xs">
                   <span className="text-faint">Ativo em:</span>
                   {([["enabledWeb", "Chat do painel"], ["enabledWhatsapp", "WhatsApp"]] as const).map(([k, label]) => (
@@ -236,6 +249,27 @@ export function McpsView() {
         )
       )}
 
+      {trace && (
+        <Modal title={`Diagnóstico · ${trace.server.name}`} wide onClose={() => setTrace(null)}>
+          <p className="mb-2 text-xs text-faint">Últimas trocas (máx. 50). Segredos mascarados, corpo cortado em 8 KB. Some sozinho em 24 h.</p>
+          {trace.entries.length === 0 ? <Empty>Nenhuma troca registrada ainda.</Empty> : (
+            <ol className="space-y-2">
+              {trace.entries.map((e, i) => (
+                <li key={i} className="rounded-lg border border-line p-2 text-xs">
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-faint">
+                    <span>{fmt(e.at)}</span><span>{e.path}</span><span>{e.direction}</span>
+                    <span className="font-mono">{e.method ?? "resposta"}{e.id ? ` #${e.id}` : ""}</span>
+                    {e.status != null && <span>HTTP {e.status}</span>}
+                    <span className="font-mono">MCP-Protocol-Version: {e.protocolVersion ?? "—"}</span>
+                    <span className="font-mono">Mcp-Session-Id: {e.sessionId ?? "—"}</span>
+                  </div>
+                  <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono">{e.body}</pre>
+                </li>
+              ))}
+            </ol>
+          )}
+        </Modal>
+      )}
       {adding && <AddServer onClose={() => setAdding(false)} onAdded={async (name, oauthError) => { setAdding(false); if (oauthError) setMsg({ kind: "err", text: `${name} salvo, mas não consegui abrir a autorização: ${oauthError}. Use Autorizar no cartão.` }); else { setMsg({ kind: "ok", text: `${name} conectado. Confira as permissões em Ferramentas.` }); setTab("ferramentas"); } await load(); }} />}
     </div>
   );

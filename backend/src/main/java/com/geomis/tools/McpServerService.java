@@ -53,15 +53,18 @@ public class McpServerService {
     private final UrlGuard.Resolver resolver;
     private final McpOAuth oauth;
     private final TransactionTemplate tx;
+    private final McpTraceStore trace;
 
     @org.springframework.beans.factory.annotation.Autowired
     public McpServerService(McpServerRepository servers, ToolPermissionRepository permissions, CredentialCipher cipher,
-                            McpOAuth oauth, PlatformTransactionManager txManager) {
-        this(servers, permissions, cipher, UrlGuard.DNS, oauth, new TransactionTemplate(txManager));
+                            McpOAuth oauth, PlatformTransactionManager txManager, McpTraceStore trace) {
+        this(servers, permissions, cipher, UrlGuard.DNS, oauth, new TransactionTemplate(txManager), trace);
     }
 
     McpServerService(McpServerRepository servers, ToolPermissionRepository permissions,
-                     CredentialCipher cipher, UrlGuard.Resolver resolver, McpOAuth oauth, TransactionTemplate tx) {
+                     CredentialCipher cipher, UrlGuard.Resolver resolver, McpOAuth oauth, TransactionTemplate tx,
+                     McpTraceStore trace) {
+        this.trace = trace;
         this.servers = servers;
         this.permissions = permissions;
         this.cipher = cipher;
@@ -190,7 +193,7 @@ public class McpServerService {
     public McpClient.CallResult call(long serverId, String remoteName, Map<String, Object> args, boolean approved,
                                      Long approvalId) throws IOException {
         McpServer s = get(serverId);
-        McpClient c = client(s);
+        McpClient c = client(s, approved ? "pós-aprovação" : "chat");
         c.setElicitationHandler(approved ? McpElicitation.approved(approvalId) : McpElicitation.unapproved());
         c.initialize();
         McpClient.CallResult r = c.callTool(remoteName, args);
@@ -280,7 +283,7 @@ public class McpServerService {
     }
 
     private List<McpClient.RemoteTool> fetchTools(McpServer s) throws IOException {
-        McpClient c = client(s);
+        McpClient c = client(s, "reconexão");
         c.initialize();
         List<McpClient.RemoteTool> tools = c.listTools();
         if (tools.size() > MAX_TOOLS_PER_SERVER) tools = tools.subList(0, MAX_TOOLS_PER_SERVER);
@@ -304,6 +307,36 @@ public class McpServerService {
             permissions.save(p);
         }
         permissions.deleteAll(existing.values());
+    }
+
+    // ---------- diagnóstico temporário (REGRAS.md 12.5) ----------
+
+    public McpTraceStore.Status traceStatus(long id) {
+        return trace.status(get(id).getId());
+    }
+
+    public McpTraceStore.Status traceEnable(long id) {
+        long sid = get(id).getId();
+        trace.enable(sid);
+        return trace.status(sid);
+    }
+
+    public List<McpTraceStore.Entry> traceList(long id) {
+        return trace.list(get(id).getId());
+    }
+
+    public void traceClear(long id) {
+        trace.clear(get(id).getId());
+    }
+
+    /** Cliente único de MCP: TODO caminho (chat, pós-aprovação, reconexão) passa por aqui e declara elicitation.form. */
+    McpClient client(McpServer s, String path) {
+        McpClient c = client(s);
+        if (trace.active(s.getId(), s.getSlug())) {
+            long sid = s.getId();
+            c.setTrace(path, e -> trace.record(sid, e));
+        }
+        return c;
     }
 
     McpClient client(McpServer s) {
