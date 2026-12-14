@@ -497,7 +497,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - Módulos na barra lateral: Documentos, Lembretes, Tarefas, Sites, WhatsApp, MCPs, Sugestões, Configurações
   (mais Evoluções e Usuários para o admin).
   Cada módulo também tem página própria, com o chat ao lado (botão "Chat", igual à Mesa).
-- No celular: abas (um módulo por vez) e barra inferior. PWA instalável. O botão "Módulos" ao lado das abas deixa escolher
+- No celular: abas (um módulo por vez) e barra inferior com atalhos (Mesa, Lembretes, Tarefas, Documentos) e um botão "+" central que abre uma folha com todos os módulos em grade (mais Tema e Sair). PWA instalável. O botão "Módulos" ao lado das abas deixa escolher
   quais módulos ficam nas abas e a ordem deles (salvo no navegador, separado do layout do desktop; sem escolha, usa os módulos do layout).
 - Tema claro, escuro ou do sistema (Configurações › Aparência, ou o ícone na barra lateral).
 - **Evoluções** e **Usuários** aparecem só para o admin (`visibleModules(admin)`); o backend também bloqueia (seção 19.1).
