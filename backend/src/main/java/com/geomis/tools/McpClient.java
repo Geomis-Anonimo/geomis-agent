@@ -30,12 +30,27 @@ public class McpClient {
     static final int MAX_RESPONSE_CHARS = 2_000_000;
     static final int MAX_INPUT_ROUNDS = 3;
     static final String META_PREFIX = "io.modelcontextprotocol/";
+    /** Versões que este cliente sabe falar, da mais nova para a mais antiga. */
+    static final List<String> IMPLEMENTED_VERSIONS = List.of(STATELESS_PROTOCOL_VERSION, "2025-11-25", "2025-06-18",
+            "2025-03-26", "2024-11-05");
+    /** Servidores já identificados como stateless (por URL), para pular o initialize nas próximas conexões. */
+    private static final java.util.Set<String> STATELESS_SERVERS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    static void forgetStatelessServers() { STATELESS_SERVERS.clear(); }
 
     /** Erro JSON-RPC do servidor, com o código (ex.: -32021 confirmação exigida, -32020 cabeçalho divergente). */
     public static class McpRpcException extends IOException {
         private final Long code;
-        McpRpcException(Long code, String message) { super(message); this.code = code; }
+        private final List<String> supported;
+        McpRpcException(Long code, String message) { this(code, message, List.of()); }
+        McpRpcException(Long code, String message, List<String> supported) {
+            super(message);
+            this.code = code;
+            this.supported = supported == null ? List.of() : supported;
+        }
         public Long code() { return code; }
+        /** Versões do protocolo que o servidor aceita (data.supported do -32022); vazio se não veio. */
+        public List<String> supported() { return supported; }
     }
 
     public record RemoteTool(String name, String description, Map<String, Object> inputSchema,
@@ -63,6 +78,8 @@ public class McpClient {
     private final Duration timeout;
     private final AtomicLong ids = new AtomicLong(1);
     private String sessionId;
+    /** Modo 2026-07-28: sem initialize/sessão; _meta e cabeçalhos em toda requisição. Falso = modo legado. */
+    private boolean stateless;
     private String protocolVersion = PROTOCOL_VERSION; // vira a versão negociada depois do initialize
     private String tracePath;
     private java.util.function.Consumer<McpTraceStore.Entry> trace;
@@ -92,6 +109,23 @@ public class McpClient {
 
     public String protocolVersion() { return protocolVersion; }
 
+    public boolean isStateless() { return stateless; }
+
+    private void useStateless(String reason) {
+        stateless = true;
+        protocolVersion = STATELESS_PROTOCOL_VERSION;
+        sessionId = null;
+        STATELESS_SERVERS.add(uri.toString());
+        traceNote("versão escolhida: " + STATELESS_PROTOCOL_VERSION + " (stateless) — motivo: " + reason);
+    }
+
+    private void useLegacy(String version, String reason) {
+        stateless = false;
+        protocolVersion = version;
+        STATELESS_SERVERS.remove(uri.toString());
+        traceNote("versão escolhida: " + version + " (legado) — motivo: " + reason);
+    }
+
     private void traceMessage(String direction, String json, Integer status, String sessionHeader) {
         if (trace == null) return;
         String method = null;
@@ -108,13 +142,30 @@ public class McpClient {
     }
 
     public void initialize() throws IOException {
+        if (STATELESS_SERVERS.contains(uri.toString())) {
+            useStateless("servidor já identificado como stateless (sem initialize)");
+            return;
+        }
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("protocolVersion", PROTOCOL_VERSION);
         params.put("capabilities", Map.of("elicitation", Map.of("form", Map.of())));
         params.put("clientInfo", Map.of("name", "geomis-agent", "version", "0.1"));
-        Map<String, Object> result = request("initialize", params);
+        Map<String, Object> result;
+        try {
+            result = request("initialize", params);
+        } catch (McpRpcException e) {
+            if (e.code() != null && e.code() == -32022 && e.supported().contains(STATELESS_PROTOCOL_VERSION)) {
+                useStateless("-32022 no initialize com supported=" + e.supported());
+                return;
+            }
+            throw e;
+        }
         // Versão negociada: vai no cabeçalho MCP-Protocol-Version de todas as requisições seguintes.
         if (result.get("protocolVersion") instanceof String v && !v.isBlank() && v.length() <= 20) protocolVersion = v;
+        if (result.get("serverInfo") instanceof Map<?, ?> si && "StatelessServer".equals(si.get("name"))) {
+            useStateless("serverInfo.name = StatelessServer");
+            return;
+        }
         notify("notifications/initialized");
     }
 
@@ -152,8 +203,7 @@ public class McpClient {
             if (e.code() != null && e.code() == -32021 && !STATELESS_PROTOCOL_VERSION.equals(protocolVersion)) {
                 // Fallback: servidor ainda exige confirmação mesmo com _meta; tenta a revisão stateless sem initialize.
                 traceNote("fallback -32021: tentando protocolVersion " + STATELESS_PROTOCOL_VERSION + " sem initialize");
-                protocolVersion = STATELESS_PROTOCOL_VERSION;
-                sessionId = null;
+                useStateless("-32021 (confirmação exigida) em " + protocolVersion);
                 try {
                     res = callWithInputRounds(name, args);
                     traceNote("fallback funcionou com protocolVersion " + STATELESS_PROTOCOL_VERSION);
@@ -277,7 +327,21 @@ public class McpClient {
 
     // ---------- transporte ----------
 
+    /** Envia a requisição; em -32022 com data.supported repete UMA vez na versão mais nova que o cliente implementa. */
     private Map<String, Object> request(String method, Map<String, Object> params) throws IOException {
+        try {
+            return requestOnce(method, params);
+        } catch (McpRpcException e) {
+            if (e.code() == null || e.code() != -32022 || "initialize".equals(method)) throw e;
+            String pick = IMPLEMENTED_VERSIONS.stream().filter(e.supported()::contains).findFirst().orElse(null);
+            if (pick == null || pick.equals(protocolVersion)) throw e;
+            String reason = "-32022 (versão " + protocolVersion + " recusada) supported=" + e.supported();
+            if (STATELESS_PROTOCOL_VERSION.equals(pick)) useStateless(reason); else useLegacy(pick, reason);
+            return requestOnce(method, params);
+        }
+    }
+
+    private Map<String, Object> requestOnce(String method, Map<String, Object> params) throws IOException {
         long id = ids.getAndIncrement();
         Map<String, Object> msg = new LinkedHashMap<>();
         msg.put("jsonrpc", "2.0");
@@ -295,7 +359,7 @@ public class McpClient {
         HttpResponse<InputStream> resp = send(sent, HttpResponse.BodyHandlers.ofInputStream(), method, mcpName);
 
         String sid = resp.headers().firstValue("Mcp-Session-Id").orElse(null);
-        if (sid != null) sessionId = sid;
+        if (sid != null && !stateless) sessionId = sid;
         traceStatus = resp.statusCode();
 
         if (resp.statusCode() == 401 || resp.statusCode() == 403) {
@@ -312,7 +376,7 @@ public class McpClient {
                         + (mcpName != null ? " Mcp-Name=" + mcpName : "") + " MCP-Protocol-Version=" + protocolVersion);
             }
             String msgText = "Servidor MCP respondeu " + resp.statusCode() + " (" + method + ")" + errorDetail(errBody);
-            if (code != null) throw new McpRpcException(code, msgText);
+            if (code != null) throw new McpRpcException(code, msgText, supportedVersions(errBody));
             throw new IOException(msgText);
         }
 
@@ -327,7 +391,7 @@ public class McpClient {
         }
         if (rpc.get("error") instanceof Map<?, ?> err) {
             Long code = err.get("code") instanceof Number n ? n.longValue() : null;
-            throw new McpRpcException(code, rpcError(err));
+            throw new McpRpcException(code, rpcError(err), supportedFrom(err));
         }
         if (!(rpc.get("result") instanceof Map<?, ?> result)) throw new IOException("Resposta do MCP sem resultado");
         @SuppressWarnings("unchecked") Map<String, Object> r = (Map<String, Object>) result;
@@ -347,9 +411,29 @@ public class McpClient {
         return null;
     }
 
-    /** Mescla o _meta de toda requisição (stateless); chaves já existentes de outros autores são preservadas. */
+    /** data.supported de um corpo de erro HTTP JSON-RPC (lista vazia se não houver). */
+    static List<String> supportedVersions(String body) {
+        if (body == null || !body.trim().startsWith("{")) return List.of();
+        try {
+            if (MiniJson.parseObject(body.trim()).get("error") instanceof Map<?, ?> err) return supportedFrom(err);
+        } catch (RuntimeException ignored) {
+            // não é JSON-RPC
+        }
+        return List.of();
+    }
+
+    private static List<String> supportedFrom(Map<?, ?> err) {
+        List<String> out = new ArrayList<>();
+        if (err.get("data") instanceof Map<?, ?> d && d.get("supported") instanceof List<?> l) {
+            for (Object o : l) if (o instanceof String v && v.length() <= 20) out.add(v);
+        }
+        return out;
+    }
+
+    /** Modo stateless: mescla o _meta de toda requisição; chaves de outros autores são preservadas. Modo legado: não mexe. */
     @SuppressWarnings("unchecked")
     private Map<String, Object> withMeta(Map<String, Object> params) {
+        if (!stateless) return params;
         Map<String, Object> out = new LinkedHashMap<>(params);
         Map<String, Object> meta = out.get("_meta") instanceof Map<?, ?> m
                 ? new LinkedHashMap<>((Map<String, Object>) m) : new LinkedHashMap<>();
@@ -504,7 +588,7 @@ public class McpClient {
                 .header("Accept", "application/json, text/event-stream")
                 .header("MCP-Protocol-Version", protocolVersion)
                 .POST(HttpRequest.BodyPublishers.ofString(json));
-        if (sessionId != null) b.header("Mcp-Session-Id", sessionId);
+        if (sessionId != null && !stateless) b.header("Mcp-Session-Id", sessionId);
         if (mcpMethod != null && !"initialize".equals(mcpMethod)) b.header("Mcp-Method", mcpMethod);
         if (mcpName != null && !mcpName.isBlank()) b.header("Mcp-Name", mcpName);
         headers.forEach(b::header);
