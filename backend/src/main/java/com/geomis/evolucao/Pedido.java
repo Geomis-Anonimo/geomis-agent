@@ -27,6 +27,8 @@ public class Pedido {
     @Column(nullable = false, unique = true) private String branch;
     @Column(nullable = false) private String status;
     @Column(nullable = false) private int rodada;
+    /** Módulo da documentação do agente afetado (subpasta de projects/); opcional (REGRAS.md 15.3). */
+    @Column(name = "modulo") private String modulo;
     @Column(name = "run_id") private Long runId;
     @Column(name = "run_url") private String runUrl;
     @Column(name = "pr_numero") private Integer prNumero;
@@ -48,6 +50,8 @@ public class Pedido {
         this.criadoEm = OffsetDateTime.now();
         this.atualizadoEm = criadoEm;
     }
+
+    void modulo(String m) { this.modulo = m; }
 
     public boolean aberto() { return !FECHADOS.contains(status); }
 
@@ -72,6 +76,7 @@ public class Pedido {
     public String getOwner() { return owner; }
     public String getTitulo() { return titulo; }
     public String getBranch() { return branch; }
+    public String getModulo() { return modulo; }
     public String getStatus() { return status; }
     public int getRodada() { return rodada; }
     public Long getRunId() { return runId; }

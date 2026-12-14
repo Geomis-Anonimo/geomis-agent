@@ -1,6 +1,7 @@
 package com.geomis.agent;
 
 import com.geomis.config.GeomisProperties;
+import com.geomis.docagente.DocAgenteService;
 import com.geomis.segredos.CofreDeSegredos;
 import com.geomis.tools.RunRegistry;
 import com.geomis.tools.ToolCatalog;
@@ -49,10 +50,13 @@ public class AgentClient {
     private final CredencialService credenciais;
     private final UsuarioService usuarios;
     private final CofreDeSegredos cofre;
+    private final DocAgenteService docAgente;
 
     public AgentClient(GeomisProperties props, ConversationService conversations, ToolCatalog tools, RunRegistry runs,
-                       CredencialService credenciais, UsuarioService usuarios, CofreDeSegredos cofre) {
+                       CredencialService credenciais, UsuarioService usuarios, CofreDeSegredos cofre,
+                       DocAgenteService docAgente) {
         this.cofre = cofre;
+        this.docAgente = docAgente;
         this.conversations = conversations;
         this.tools = tools;
         this.runs = runs;
@@ -223,6 +227,12 @@ public class AgentClient {
                 specs.stream().map(ToolCatalog.ToolSpec::name).collect(Collectors.toSet()));
         body.put("runId", run.id());
         body.put("tools", specs);
+        // Regra de manter a documentação do agente em dia (REGRAS.md 15.3): só com a pasta configurada (do dono atual) e existente
+        try {
+            docAgente.regraDoPrompt().ifPresent(r -> body.put("regrasExtras", r));
+        } catch (RuntimeException e) {
+            log.warn("Não consegui montar a regra da documentação do agente: {}", e.getClass().getSimpleName());
+        }
         String workState = tools.workState(conv.getConversationId(), conv.getContextSince());
         if (!workState.isEmpty()) body.put("workState", mascara.ocultar(workState));
 

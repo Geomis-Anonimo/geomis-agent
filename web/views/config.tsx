@@ -9,13 +9,14 @@ import { Badge, Button, Card, Field, Notice, Toggle, ViewHeader, inputCls, useAc
 import { ChavesIA, MeuNome } from "./conta";
 import { ModelControls, EFFORT_LABEL, adjustNote, effortsOf, nearestEffort } from "@/components/model-picker";
 import { Cores } from "./aparencia";
+import { DocAgente } from "./doc-agente";
 import { TrocarSenhaForm } from "@/components/trocar-senha";
 
 const EVENTS: { id: NotifyRule["event"]; label: string; desc: string }[] = [
   { id: "LEMBRETE", label: "Lembretes", desc: "Na hora do aviso de cada lembrete" },
   { id: "ALERTA", label: "Monitoramentos", desc: "Palavra-chave ou menção num grupo monitorado" },
   { id: "APROVACAO", label: "Aprovações", desc: "O agente pediu para executar algo sensível" },
-  { id: "EVOLUCAO", label: "Evoluções", desc: "O agente terminou uma rodada de um pedido de evolução" },
+  { id: "EVOLUCAO", label: "Evoluções", desc: "Fim de cada rodada de um pedido de evolução e a atualização da documentação do agente" },
 ];
 const CHANNELS: { id: NotifyRule["channel"]; label: string }[] = [
   { id: "WHATSAPP", label: "WhatsApp" },
@@ -166,6 +167,10 @@ export function ConfigView() {
             ))}
           </div>
           <Cores theme={theme} />
+        </Card>
+
+        <Card title="Documentação do agente">
+          <DocAgente />
         </Card>
 
         <Card title="Sessões abertas" actions={

@@ -11,12 +11,12 @@ import { Icon } from "@/components/icons";
 
 type Status = "TRABALHANDO" | "PRONTO" | "RESPONDIDO" | "FALHOU" | "APROVADO" | "REJEITADO";
 type Pedido = {
-  id: string; titulo: string; branch: string; status: Status; rodada: number; runUrl: string | null;
+  id: string; titulo: string; branch: string; status: Status; rodada: number; runUrl: string | null; modulo: string | null;
   prNumero: number | null; prUrl: string | null; testadoSha: string | null; mergeSha: string | null;
   criadoEm: string; atualizadoEm: string;
 };
 type Mensagem = { id: number; autor: "admin" | "agente" | "sistema"; texto: string; criadoEm: string };
-type Estado = { configurado: boolean; hml: boolean; pedidos: Pedido[]; maisFeitos: boolean };
+type Estado = { configurado: boolean; hml: boolean; pedidos: Pedido[]; maisFeitos: boolean; docPasta: string | null; modulos: string[] };
 type Detalhe = { pedido: Pedido; mensagens: Mensagem[] };
 
 const STATUS: Record<Status, { label: string; tone: "neutral" | "accent" | "warn" | "danger" | "ok" }> = {
@@ -31,7 +31,12 @@ const STATUS: Record<Status, { label: string; tone: "neutral" | "accent" | "warn
 const quando = (iso: string) =>
   new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
-type Rascunho = { titulo: string; texto: string };
+type Rascunho = { titulo: string; texto: string; modulo?: string };
+
+/** Modelo de pedido novo: com a documentação do agente ativa, a Entrega já pede o README do módulo (REGRAS.md 15.3). */
+const caminhoReadme = (pasta: string, modulo: string) => `${pasta}/projects/${modulo || "<módulo>"}/`;
+const modeloDePedido = (pasta: string | null, modulo: string) =>
+  pasta ? `O que mudar:\n\n\nEntrega:\n- Atualizar o README do módulo em \`${caminhoReadme(pasta, modulo)}\`\n` : "";
 
 const corta = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
 
@@ -168,7 +173,7 @@ export function EvolucoesView() {
         title="Evoluções"
         subtitle="Peça mudanças no código do Geomis. O agente trabalha numa branch, você testa na homologação e aprova."
         actions={
-          <Button className="w-full md:w-auto" onClick={() => setNovo({ titulo: "", texto: "" })} disabled={!estado?.configurado || temAberto}
+          <Button className="w-full md:w-auto" onClick={() => setNovo({ titulo: "", texto: modeloDePedido(estado?.docPasta ?? null, "") })} disabled={!estado?.configurado || temAberto}
             title={temAberto ? "Aprove ou rejeite o pedido aberto antes" : undefined}>
             <Icon name="plus" /> Novo pedido
           </Button>
@@ -224,6 +229,7 @@ export function EvolucoesView() {
                   <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
                     <Badge tone={STATUS[p.status].tone}>{STATUS[p.status].label}</Badge>
                     <span>rodada {p.rodada}</span>
+                    {p.modulo && <span>módulo {p.modulo}</span>}
                     <code className="truncate">{p.branch}</code>
                     {p.prUrl && <a className="text-accent hover:underline" href={p.prUrl} target="_blank" rel="noreferrer">PR #{p.prNumero}</a>}
                     {p.runUrl && <a className="text-accent hover:underline" href={p.runUrl} target="_blank" rel="noreferrer">execução</a>}
@@ -297,6 +303,8 @@ export function EvolucoesView() {
       {novo && (
         <NovoPedido
           inicial={novo}
+          docPasta={estado?.docPasta ?? null}
+          modulos={estado?.modulos ?? []}
           onClose={() => setNovo(null)}
           onCriado={async (d) => { setNovo(null); setAtual(d); setTela("conversa"); await carregar(); }}
         />
@@ -305,13 +313,22 @@ export function EvolucoesView() {
   );
 }
 
-function NovoPedido({ inicial, onClose, onCriado }: { inicial: Rascunho; onClose: () => void; onCriado: (d: Detalhe) => void }) {
+function NovoPedido({ inicial, docPasta, modulos, onClose, onCriado }: {
+  inicial: Rascunho; docPasta: string | null; modulos: string[]; onClose: () => void; onCriado: (d: Detalhe) => void;
+}) {
   const [titulo, setTitulo] = useState(inicial.titulo);
   const [texto, setTexto] = useState(inicial.texto);
+  const [modulo, setModulo] = useState(inicial.modulo ?? "");
   const { busy, msg, setMsg, run } = useAction();
 
+  /** Trocar o módulo acompanha o caminho do README na linha da Entrega, se ela ainda estiver no texto. */
+  function escolherModulo(novo: string) {
+    if (docPasta) setTexto((t) => t.split(caminhoReadme(docPasta, modulo)).join(caminhoReadme(docPasta, novo)));
+    setModulo(novo);
+  }
+
   async function criar() {
-    const d = await run(() => api<Detalhe>("evolucao", { method: "POST", body: JSON.stringify({ titulo, texto }) }));
+    const d = await run(() => api<Detalhe>("evolucao", { method: "POST", body: JSON.stringify({ titulo, texto, modulo: modulo || null }) }));
     if (d) onCriado(d);
   }
 
@@ -322,6 +339,14 @@ function NovoPedido({ inicial, onClose, onCriado }: { inicial: Rascunho; onClose
           <input className={inputCls} value={titulo} maxLength={120} onChange={(e) => setTitulo(e.target.value)}
             placeholder="Ex.: Coluna Revisão no kanban" autoFocus />
         </Field>
+        {docPasta && (
+          <Field label="Módulo (opcional)" hint="Ao aprovar, o Geomis atualiza o README deste módulo na documentação do agente. Sem módulo, vira uma tarefa no board.">
+            <select className={inputCls} value={modulo} onChange={(e) => escolherModulo(e.target.value)}>
+              <option value="">Nenhum</option>
+              {modulos.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </Field>
+        )}
         <Field label="O que mudar" hint="Descreva como você quer. O agente pergunta se ficar ambíguo.">
           <textarea className={`${inputCls} min-h-[160px]`} value={texto} maxLength={20_000} onChange={(e) => setTexto(e.target.value)}
             placeholder="Ex.: Quero uma coluna Revisão entre Fazendo e Feito, com a mesma cor de Bloqueado…" />

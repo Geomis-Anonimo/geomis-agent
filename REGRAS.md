@@ -705,9 +705,34 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   (inclusive `/api/*`) não existem; no painel, a rota interna dos sites responde 404.
 - Redirecionamentos de volta (`volta=`) só aceitam caminho local (`/…`), nunca outro domínio.
 
+### 15.3 Documentação do próprio agente (sempre em dia)
+- **Configuração por dono**: Configurações → "Documentação do agente" (`GET/PUT /api/doc-agente`, chave `doc_agente_pasta` no
+  `app_setting`, separada por dono como o resto). Ex.: `geomis-techonologies/agente`. Nenhum caminho fixo no código.
+  Padrão da pasta: `<pasta>/README.md` (índice e limites gerais) e `<pasta>/projects/<modulo>/README.md` por módulo, com as seções
+  O que faz hoje, Regras, Limitações conhecidas, Backlog / ideias, Estado atual e Histórico.
+- **Sem a configuração, ou se a pasta não existir em Documentos, nada disto é ativado** (sem erro, sem regra no prompt).
+- **Módulos** = subpastas diretas de `<pasta>/projects/` (lidas na hora, nunca uma lista fixa).
+- **Regra no prompt** (`DocAgenteService.regra`, enviada pelo `AgentClient` como `regrasExtras`; o agente só a junta ao prompt com
+  ferramentas): mudou o comportamento de um módulo (evolução entregue, ferramenta, comando ou MCP novo, removido ou bloqueado,
+  limitação descoberta, decisão do dono) → atualizar `Estado atual` e uma linha em `Histórico` (data + o que mudou) do README do
+  módulo e as outras seções quando for o caso; lista de módulos ou limites gerais → também `<pasta>/README.md`. Ler o arquivo antes e
+  editar as seções (preservar o que o dono escreveu); módulo sem README: criar pelo modelo de seções e avisar o dono.
+- **Evoluções** (seção 18): o pedido tem o campo opcional **Módulo** (coluna `evolucao_pedido.modulo`, opções = módulos acima; só
+  aparece com a documentação ativa) e o modelo de pedido novo traz na Entrega "Atualizar o README do módulo em `<pasta>/projects/<modulo>/`".
+  O agente de código **não** grava em Documentos (só no repositório).
+- **Ao aprovar (merge)** o backend, depois do commit e em segundo plano (`DocAgenteAtualizacao`), como o dono do pedido:
+  1. com módulo: manda o resumo final (última resposta do agente de código) ao Geomis como tarefa interna (conversa
+     `web:evolucao-<id>`) para atualizar o README (Estado atual, Limitações, Histórico com data, título e branch). Só conta como feito
+     se o README mudou de fato;
+  2. sem módulo, ou se a atualização falhar (sem chave de IA, erro, README não mudou): cria a tarefa **"Atualizar README do módulo
+     após evolução: <título>"** no projeto da pasta do módulo (ou no time da pasta da documentação, o mais próximo), com `link` para o
+     README e o resumo na descrição. Sem time no board para a pasta, só avisa;
+  3. avisa o dono pelo evento **Evoluções** (seção 16) e registra uma fala do sistema no pedido dizendo o que foi feito.
+  Nada disso atrapalha o merge. Não atualiza a cada rodada, só na aprovação; Rejeitar e pedido só respondido não disparam.
+
 ## 16. Notificações
 
-- Eventos: **Lembretes**, **Monitoramentos** (alertas), **Aprovações**, **Evoluções** (fim de cada rodada do agente de código: pronto, respondeu ou falhou; padrão só push). Canais: **WhatsApp**, **Discord**, **Push (PWA)**.
+- Eventos: **Lembretes**, **Monitoramentos** (alertas), **Aprovações**, **Evoluções** (fim de cada rodada do agente de código: pronto, respondeu ou falhou; e, ao aprovar, o resultado da atualização da documentação do agente, seção 15.3; padrão só push). Canais: **WhatsApp**, **Discord**, **Push (PWA)**.
   O dono liga/desliga cada combinação em Configurações.
 - Cada usuário tem as próprias regras, o próprio webhook do Discord e os próprios aparelhos de push (seção 19.2).
 - Discord: só `https://discord.com/api/webhooks/...`; URL criptografada no banco (mesma chave dos MCPs);
@@ -739,7 +764,8 @@ testa numa homologação e aprova; o resto (branch, PR, testes, merge, deploy) a
    **fora do Evoluções, nenhum agente do Geomis altera código** (nem o core, nem o resto).
 2. **Nunca commit do agente na `main`.** Cada pedido vira uma branch `agente/<assunto>-<6 hex>` e um Pull Request.
 3. **Testes + homologação**: cada rodada roda o `ci.yml` no commit novo e sobe esse commit em `geomis-agent-hml.geomistechnologies.tech`.
-4. **Aprovar** (painel) faz o squash merge; o deploy segue o fluxo normal da `main`. **Rejeitar** fecha o PR.
+4. **Aprovar** (painel) faz o squash merge; o deploy segue o fluxo normal da `main`. Com a documentação do agente ativa, a aprovação
+   também atualiza o README do módulo do pedido (ou cria tarefa), em segundo plano (15.3). **Rejeitar** fecha o PR.
    Nos dois casos a branch é apagada e a homologação desliga. Problema em produção: **Voltar versão** (18.5).
 5. **O admin pode pedir mudança em qualquer parte, inclusive no core** (18.3). O que toca o core aparece na conversa
    e a aprovação pede uma confirmação a mais. Só migração existente continua bloqueada.

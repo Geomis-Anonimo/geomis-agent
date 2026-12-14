@@ -162,10 +162,12 @@ export function nowLine(date = new Date()): string {
 
 /** Monta o prompt de sistema desta execução: identidade + canal + hora + comandos + ferramentas + estado. */
 export function systemPrompt(
-  req: Pick<ChatRequest, "tools" | "workState" | "channel" | "userName" | "shared">,
+  req: Pick<ChatRequest, "tools" | "workState" | "regrasExtras" | "channel" | "userName" | "shared">,
 ): string {
   const parts = [identity(req), CHANNEL_PROMPT[req.channel], nowLine(), COMMANDS_PROMPT, SECRETS_PROMPT];
   if (req.tools.length > 0) parts.push(TOOLS_PROMPT, KNOWLEDGE_PROMPT);
+  // Só com ferramentas (precisa ler e gravar Documentos); o backend só manda quando o dono configurou a pasta
+  if (req.tools.length > 0 && req.regrasExtras && req.regrasExtras.trim()) parts.push(req.regrasExtras.trim());
   if (req.workState && req.workState.trim()) {
     parts.push(
       "Estado de trabalho (registro do Geomis do que já foi feito com ferramentas nesta conversa, " +
