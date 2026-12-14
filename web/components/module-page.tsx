@@ -31,7 +31,7 @@ export function ModulePage({ id }: { id: ModuleId }) {
         )}
       </div>
       {chat ? (
-        <div className="fixed inset-0 z-50 lg:static lg:inset-auto lg:z-auto lg:w-[380px] lg:shrink-0 lg:border-l lg:border-line">
+        <div className="fixed inset-0 z-[70] lg:static lg:inset-auto lg:z-auto lg:w-[380px] lg:shrink-0 lg:border-l lg:border-line">
           <Chat onClose={() => toggle(false)} />
         </div>
       ) : (

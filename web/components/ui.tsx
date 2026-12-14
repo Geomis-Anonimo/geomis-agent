@@ -114,13 +114,13 @@ export function useAction() {
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-6" onClick={onClose}>
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-6" onClick={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
-        className={`max-h-[92vh] w-full overflow-auto rounded-t-2xl border border-line bg-panel shadow-xl sm:rounded-2xl ${wide ? "sm:max-w-3xl" : "sm:max-w-lg"}`}
+        className={`max-h-[92dvh] w-full overflow-auto rounded-t-2xl border border-line bg-panel shadow-xl sm:rounded-2xl ${wide ? "sm:max-w-3xl" : "sm:max-w-lg"}`}
       >
         <header className="sticky top-0 flex items-center justify-between border-b border-line bg-panel px-5 py-3">
           <h2 className="text-base font-semibold">{title}</h2>
