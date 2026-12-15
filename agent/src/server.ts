@@ -68,6 +68,7 @@ const SESSION_ID = /^[A-Za-z0-9-]{8,128}$/;
 const MODEL = /^[a-z0-9][a-z0-9.\-]{1,62}$/;
 const RUN_ID = /^[a-f0-9]{48}$/;
 const MAX_WORK_STATE = 8_000;
+const MAX_REGRAS_EXTRAS = 4_000;
 /** Ids do OpenRouter e afins têm barra e maiúsculas (openai/gpt-4o-mini, meta-llama/Llama-3...). */
 const COMPAT_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:\/\-]{0,119}$/;
 const API_KEY = /^[\x21-\x7e]{20,400}$/;
@@ -144,6 +145,8 @@ function parseChatRequest(raw: unknown): ChatRequest {
   const tools = runId ? parseTools(body.tools) : [];
   const images = parseImages(body.images);
   const workState = typeof body.workState === "string" ? body.workState.slice(0, MAX_WORK_STATE) : undefined;
+  const regrasExtras =
+    typeof body.regrasExtras === "string" && body.regrasExtras.trim() ? body.regrasExtras.slice(0, MAX_REGRAS_EXTRAS) : undefined;
   return {
     text: body.text,
     provider,
@@ -156,6 +159,7 @@ function parseChatRequest(raw: unknown): ChatRequest {
     tools,
     images,
     workState,
+    regrasExtras,
     auth,
     apiKey: auth === "apikey" ? apiKey : undefined,
     baseUrl,

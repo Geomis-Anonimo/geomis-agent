@@ -21,12 +21,24 @@ public class DocService {
     public record ImportResult(int created, int updated, List<String> skipped) {}
     public record SearchHit(String path, String snippet) {}
 
+    public static final int MAX_VERSOES = 50;
+    static final String TRAVADA = "Esta área é mantida pelo agente (Documentos › geomis): não dá para editar, criar, renomear, mover nem apagar por aqui.";
+
+    public record Versao(Long id, java.time.OffsetDateTime criadaEm, int bytes) {}
+
     private final DocNodeRepository repo;
     private final org.springframework.context.ApplicationEventPublisher events;
+    private final DocVersaoRepository versoes;
 
-    public DocService(DocNodeRepository repo, org.springframework.context.ApplicationEventPublisher events) {
+    public DocService(DocNodeRepository repo, org.springframework.context.ApplicationEventPublisher events, DocVersaoRepository versoes) {
         this.repo = repo;
         this.events = events;
+        this.versoes = versoes;
+    }
+
+    /** O nome "geomis" é reservado na raiz: tudo nele é travado para o dono (tela, API, importação e skills de mover/apagar). */
+    private static void exigirLivre(String path) {
+        if (AreaAgente.reservado(path)) throw new BusinessException(HttpStatus.FORBIDDEN, TRAVADA);
     }
 
     public List<DocEntry> tree() {
@@ -46,9 +58,29 @@ public class DocService {
         return n;
     }
 
+    /** Gravação do dono (tela e API): a área do agente é recusada. */
     @Transactional
     public DocNode write(String rawPath, String content) {
         String path = path(rawPath);
+        exigirLivre(path);
+        return gravar(path, content);
+    }
+
+    /**
+     * Gravação do agente (skill salvar_doc, rodada do sistema). Fora da área reservada é igual à do dono. Dentro dela só
+     * entra o README.md do índice ou de um módulo; o conteúdo anterior vira uma versão (restaurável).
+     */
+    @Transactional
+    public DocNode writeAgente(String rawPath, String content) {
+        String path = path(rawPath);
+        if (AreaAgente.reservado(path) && !AreaAgente.readmeGravavel(path)) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "Na área mantida pelo agente só se grava " + AreaAgente.INDICE
+                    + " ou " + AreaAgente.PROJETOS + "/<modulo>/README.md (módulo: minúsculas, números e hífen).");
+        }
+        return gravar(path, content);
+    }
+
+    private DocNode gravar(String path, String content) {
         if (!DocPaths.isTextFile(path)) throw new BusinessException("Só arquivos de texto (.md, .txt, .json, .yaml…).");
         String c = content == null ? "" : content;
         if (c.getBytes(StandardCharsets.UTF_8).length > DocPaths.MAX_FILE_BYTES) throw new BusinessException("Arquivo maior que 1 MB.");
@@ -60,13 +92,47 @@ public class DocService {
             events.publishEvent(new DocsChanged(Atual.email())); // arquivo novo (ex.: README de projeto)
             n = new DocNode(path, false);
         }
+        if (AreaAgente.naArea(path) && n.getId() != null && !c.equals(n.getContent() == null ? "" : n.getContent())) guardarVersao(n);
         n.setContent(c);
         return repo.save(n);
+    }
+
+    private void guardarVersao(DocNode n) {
+        versoes.save(new DocVersao(n.getPath(), n.getContent() == null ? "" : n.getContent()));
+        List<DocVersao> todas = versoes.findByPathOrderByIdDesc(n.getPath());
+        if (todas.size() > MAX_VERSOES) versoes.deleteAll(todas.subList(MAX_VERSOES, todas.size()));
+    }
+
+    /** Versões anteriores de um arquivo da área do agente, da mais nova para a mais antiga. */
+    public List<Versao> versoes(String rawPath) {
+        String path = path(rawPath);
+        return versoes.findByPathOrderByIdDesc(path).stream()
+                .map(v -> new Versao(v.getId(), v.getCreatedAt(), v.getSizeBytes())).toList();
+    }
+
+    /** Restaura uma versão anterior (o conteúdo atual vira mais uma versão). Só o agente chama, a pedido do dono. */
+    @Transactional
+    public DocNode restaurar(String rawPath, Long versaoId) {
+        String path = path(rawPath);
+        DocVersao v = versoes.findByIdAndPath(versaoId == null ? -1L : versaoId, path)
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Versão não encontrada para " + path + "."));
+        return writeAgente(path, v.getContent());
     }
 
     @Transactional
     public DocNode mkdir(String rawPath) {
         String path = path(rawPath);
+        exigirLivre(path);
+        return criarPasta(path);
+    }
+
+    /** Pasta criada pelo core (área do agente). */
+    @Transactional
+    public DocNode criarPastaDoSistema(String rawPath) {
+        return criarPasta(path(rawPath));
+    }
+
+    private DocNode criarPasta(String path) {
         if (repo.existsByPath(path)) throw new BusinessException(HttpStatus.CONFLICT, "Já existe: " + path);
         ensureFolders(path + "/x");
         events.publishEvent(new DocsChanged(Atual.email()));
@@ -76,6 +142,7 @@ public class DocService {
     @Transactional
     public int delete(String rawPath) {
         String path = path(rawPath);
+        exigirLivre(path);
         List<DocNode> nodes = repo.subtree(path);
         if (nodes.isEmpty()) throw new BusinessException(HttpStatus.NOT_FOUND, "Não encontrado: " + path);
         repo.deleteAll(nodes);
@@ -88,12 +155,27 @@ public class DocService {
     public void move(String rawFrom, String rawTo) {
         String from = path(rawFrom);
         String to = path(rawTo);
+        exigirLivre(from);
+        exigirLivre(to);
+        mover(from, to);
+    }
+
+    /** Mesmo fluxo da tela, sem a trava: só o core usa (migração da pasta da rodada 1 para a área do agente). */
+    @Transactional
+    public void moverDoSistema(String rawFrom, String rawTo) {
+        mover(path(rawFrom), path(rawTo));
+    }
+
+    private void mover(String from, String to) {
         if (to.equals(from) || to.startsWith(from + "/")) throw new BusinessException("Destino inválido.");
         if (repo.existsByPath(to)) throw new BusinessException(HttpStatus.CONFLICT, "Já existe: " + to);
         List<DocNode> nodes = repo.subtree(from);
         if (nodes.isEmpty()) throw new BusinessException(HttpStatus.NOT_FOUND, "Não encontrado: " + from);
         ensureFolders(to);
         for (DocNode n : nodes) n.setPath(to + n.getPath().substring(from.length()));
+        for (DocVersao v : versoes.findByPathStartingWith(from)) { // o histórico de versões acompanha o arquivo
+            if (v.getPath().equals(from) || v.getPath().startsWith(from + "/")) v.setPath(to + v.getPath().substring(from.length()));
+        }
         // síncrono, na mesma transação: vínculos do board (time, projeto, tarefa, lembrete) acompanham o caminho novo
         events.publishEvent(new DocsMoved(Atual.email(), from, to));
         events.publishEvent(new DocsChanged(Atual.email()));
@@ -118,6 +200,7 @@ public class DocService {
         for (ImportFile f : files) {
             try {
                 String p = DocPaths.normalize(base + (f.path() == null ? "" : f.path()));
+                exigirLivre(p);
                 if (!DocPaths.isTextFile(p)) { skipped.add(f.path() + " (não é texto)"); continue; }
                 boolean exists = repo.existsByPath(p);
                 write(p, f.content());

@@ -23,7 +23,7 @@ class DocServiceCriarTest {
         when(repo.existsByPath(anyString())).thenAnswer(i -> nos.containsKey(i.getArgument(0)));
         when(repo.findByPath(anyString())).thenAnswer(i -> Optional.ofNullable(nos.get(i.<String>getArgument(0))));
         when(repo.save(any())).thenAnswer(i -> { DocNode n = i.getArgument(0); nos.put(n.getPath(), n); return n; });
-        docs = new DocService(repo, mock(ApplicationEventPublisher.class));
+        docs = new DocService(repo, mock(ApplicationEventPublisher.class), mock(DocVersaoRepository.class));
     }
 
     @Test

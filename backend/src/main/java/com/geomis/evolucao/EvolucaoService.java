@@ -2,12 +2,16 @@ package com.geomis.evolucao;
 
 import org.springframework.data.domain.PageRequest;
 import com.geomis.common.BusinessException;
+import com.geomis.docagente.DocAgenteAtualizacao;
+import com.geomis.docagente.DocAgenteService;
 import com.geomis.notify.NotificationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.IOException;
 import java.net.URLEncoder;
@@ -34,16 +38,18 @@ public class EvolucaoService {
     private static final Pattern SHA = Pattern.compile("^[0-9a-f]{40}$");
 
     public record PedidoDto(UUID id, String titulo, String branch, String status, int rodada, String runUrl,
-                            Integer prNumero, String prUrl, String testadoSha, String mergeSha,
+                            String modulo, Integer prNumero, String prUrl, String testadoSha, String mergeSha,
                             OffsetDateTime criadoEm, OffsetDateTime atualizadoEm) {
         static PedidoDto of(Pedido p) {
             return new PedidoDto(p.getId(), p.getTitulo(), p.getBranch(), p.getStatus(), p.getRodada(), p.getRunUrl(),
-                    p.getPrNumero(), p.getPrUrl(), p.getTestadoSha(), p.getMergeSha(), p.getCriadoEm(), p.getAtualizadoEm());
+                    p.getModulo(), p.getPrNumero(), p.getPrUrl(), p.getTestadoSha(), p.getMergeSha(), p.getCriadoEm(), p.getAtualizadoEm());
         }
     }
     public record MensagemDto(long id, String autor, String texto, OffsetDateTime criadoEm) {}
     /** pedidos: os abertos (todos) e os feitos (só `feitos`); maisFeitos: há mais pedidos feitos no banco. */
-    public record Estado(boolean configurado, boolean hml, List<PedidoDto> pedidos, boolean maisFeitos) {}
+    /** docPasta/modulos: documentação do agente do admin (REGRAS.md 15.3); vazios quando não está ativa. */
+    public record Estado(boolean configurado, boolean hml, List<PedidoDto> pedidos, boolean maisFeitos,
+                         String docPasta, List<String> modulos) {}
     public record Detalhe(PedidoDto pedido, List<MensagemDto> mensagens) {}
 
     private final PedidoRepository pedidos;
@@ -51,13 +57,17 @@ public class EvolucaoService {
     private final EvolucaoProperties props;
     private final NotificationService notifications;
     private final GitHubEvolucao github;
+    private final DocAgenteService docAgente;
+    private final DocAgenteAtualizacao docAtualizacao;
     private final CorePaths core = CorePaths.load();
     private final SecureRandom rnd = new SecureRandom();
     private final Clock clock = Clock.systemUTC();
 
     public EvolucaoService(PedidoRepository pedidos, PedidoMensagemRepository mensagens, EvolucaoProperties props,
-                          NotificationService notifications) {
+                          NotificationService notifications, DocAgenteService docAgente, DocAgenteAtualizacao docAtualizacao) {
         this.notifications = notifications;
+        this.docAgente = docAgente;
+        this.docAtualizacao = docAtualizacao;
         this.pedidos = pedidos;
         this.mensagens = mensagens;
         this.props = props;
@@ -76,19 +86,26 @@ public class EvolucaoService {
         List<Pedido> encerrados = pedidos.findByStatusInOrderByCriadoEmDesc(Pedido.FECHADOS, PageRequest.of(0, n + 1));
         List<PedidoDto> lista = new java.util.ArrayList<>(abertos.stream().map(PedidoDto::of).toList());
         encerrados.stream().limit(n).map(PedidoDto::of).forEach(lista::add);
-        return new Estado(props.configured(), hmlEntrada(), lista, encerrados.size() > n);
+        return new Estado(props.configured(), hmlEntrada(), lista, encerrados.size() > n,
+                docAgente.pasta().orElse(null), docAgente.modulos());
     }
 
     @Transactional
-    public Detalhe criar(String owner, String titulo, String texto) {
+    public Detalhe criar(String owner, String titulo, String texto, String modulo) {
         requireConfigured();
         String t = titulo == null ? "" : titulo.strip();
         if (t.length() < 3 || t.length() > 120) throw new BusinessException("Título entre 3 e 120 caracteres.");
         String msg = texto(texto);
+        String mod = modulo == null || modulo.isBlank() ? null : modulo.strip();
+        if (mod != null && !docAgente.modulos().contains(mod)) {
+            throw new BusinessException("Módulo inválido. Escolha uma das subpastas da pasta de documentação do agente.");
+        }
         if (pedidos.existsByStatusNotIn(Pedido.FECHADOS)) {
             throw new BusinessException(HttpStatus.CONFLICT, "Já existe um pedido aberto. Aprove ou rejeite antes de começar outro (a homologação é uma só).");
         }
-        Pedido p = pedidos.save(new Pedido(owner, t, EvolucaoTexto.branch(t, rnd)));
+        Pedido p = new Pedido(owner, t, EvolucaoTexto.branch(t, rnd));
+        p.modulo(mod);
+        p = pedidos.save(p);
         mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.ADMIN, msg));
         despachar(p);
         return detalhe(p);
@@ -153,7 +170,32 @@ public class EvolucaoService {
             throw new BusinessException(HttpStatus.BAD_GATEWAY, e.getMessage());
         }
         encerrarHml(p);
+        atualizarDocumentacao(p);
         return detalhe(p);
+    }
+
+    /**
+     * Pedido mesclado: o resumo final (última resposta do agente de código) vai ao Geomis para atualizar o README do
+     * módulo; se falhar ou não houver módulo, vira tarefa no board (REGRAS.md 15.3). Só depois do commit, em segundo plano.
+     */
+    private void atualizarDocumentacao(Pedido p) {
+        String resumo = mensagens.findByPedidoIdOrderByIdAsc(p.getId()).stream()
+                .filter(m -> PedidoMensagem.AGENTE.equals(m.getAutor())).reduce((a, b) -> b).map(PedidoMensagem::getTexto).orElse("");
+        var ev = new DocAgenteAtualizacao.Evolucao(p.getOwner(), p.getId(), p.getTitulo(), p.getBranch(), p.getModulo(), resumo);
+        Runnable go = () -> {
+            try {
+                docAtualizacao.aposConcluir(ev);
+            } catch (RuntimeException e) {
+                log.warn("Evolução {}: não consegui iniciar a atualização da documentação: {}", p.getId(), e.getClass().getSimpleName());
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() { go.run(); }
+            });
+        } else {
+            go.run();
+        }
     }
 
     @Transactional

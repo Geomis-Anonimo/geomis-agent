@@ -76,6 +76,8 @@ export interface ChatRequest {
   images: ImageInput[];
   /** Resumo do que já foi feito com ferramentas nesta conversa (registro do Geomis). */
   workState?: string;
+  /** Regras extras do dono montadas pelo backend (ex.: manter a documentação do agente em dia, REGRAS.md 15.3). */
+  regrasExtras?: string;
   auth: Auth;
   apiKey?: string;
   /** Só compat: endereço https da API compatível com OpenAI (OpenRouter e afins). */

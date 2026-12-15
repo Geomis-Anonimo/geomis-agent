@@ -15,7 +15,7 @@ const EVENTS: { id: NotifyRule["event"]; label: string; desc: string }[] = [
   { id: "LEMBRETE", label: "Lembretes", desc: "Na hora do aviso de cada lembrete" },
   { id: "ALERTA", label: "Monitoramentos", desc: "Palavra-chave ou menção num grupo monitorado" },
   { id: "APROVACAO", label: "Aprovações", desc: "O agente pediu para executar algo sensível" },
-  { id: "EVOLUCAO", label: "Evoluções", desc: "O agente terminou uma rodada de um pedido de evolução" },
+  { id: "EVOLUCAO", label: "Evoluções", desc: "Fim de cada rodada de um pedido de evolução e a atualização da documentação do agente" },
 ];
 const CHANNELS: { id: NotifyRule["channel"]; label: string }[] = [
   { id: "WHATSAPP", label: "WhatsApp" },

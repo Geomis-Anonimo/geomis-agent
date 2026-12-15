@@ -8,7 +8,7 @@ import { CodeBlock, langOf, prettyIfJson } from "@/lib/highlight";
 import { loadLocal, OPEN_DOC_EVENT, saveLocal, useShareContext, type OpenDocDetail } from "@/lib/workspace";
 import { Button, Notice, inputCls, useAction, type Msg } from "@/components/ui";
 import { Icon } from "@/components/icons";
-import { DocTree, TEXT_EXT } from "@/components/doc-tree";
+import { DocTree, TEXT_EXT, travado } from "@/components/doc-tree";
 
 /** Nenhum arquivo aberto: o chat recebe a lista de caminhos (o agente lê o conteúdo com ler_doc). */
 function docList(entries: DocEntry[]): string {
@@ -300,7 +300,7 @@ function DocReader({ doc, editing, draft, busy, msg, onMsgClose, onDraft, onEdit
         <header className="no-print flex items-center gap-2 border-b border-line px-4 py-2.5">
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold">{name}</p>
-            <p className="truncate font-mono text-[11px] text-faint" title={doc.path}>{doc.path} · {fmt(doc.updatedAt)}</p>
+            <p className="truncate font-mono text-[11px] text-faint" title={doc.path}>{doc.path} · {fmt(doc.updatedAt)}{travado(doc.path) ? " · 🔒 Mantida pelo agente" : ""}</p>
           </div>
           {editing ? (
             <>
@@ -309,7 +309,7 @@ function DocReader({ doc, editing, draft, busy, msg, onMsgClose, onDraft, onEdit
             </>
           ) : (
             <>
-              <Button size="sm" variant="outline" onClick={onEdit}><Icon name="edit" className="h-3.5 w-3.5" /> Editar</Button>
+              {!travado(doc.path) && <Button size="sm" variant="outline" onClick={onEdit}><Icon name="edit" className="h-3.5 w-3.5" /> Editar</Button>}
               <Button size="sm" variant="ghost" onClick={printPdf} title="Salvar como PDF (pela impressão do navegador)">PDF</Button>
             </>
           )}

@@ -209,7 +209,7 @@ class BoardRelinkTest {
         });
         when(repo.save(any())).thenAnswer(i -> { DocNode n = i.getArgument(0); nos.put(n.getPath(), n); return n; });
         ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
-        DocService docs = new DocService(repo, events);
+        DocService docs = new DocService(repo, events, mock(com.geomis.docs.DocVersaoRepository.class));
 
         Atual.como("dono@teste.com", () -> docs.move("GAC/guardian", "GAC/guardiao"));
 

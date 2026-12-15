@@ -651,7 +651,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   pelo nome da linguagem, como no Discord. JSON válido aparece indentado só na leitura (o arquivo não muda).
   Acima de 300 mil caracteres mostra sem cor.
 - Caminhos validados: sem `..`, sem caracteres de controle, até 12 níveis.
-- Skills: listar, ler, buscar, salvar (liberadas), mover/renomear e apagar (perguntar antes). `mover_doc` tem o mesmo efeito
+- Skills: listar, ler, buscar, salvar (liberadas), mover/renomear e apagar (perguntar antes). A área `geomis/` é travada (15.3): só `salvar_doc` de README nela. `mover_doc` tem o mesmo efeito
   da tela nos vínculos do board (14.2); não use salvar + apagar para renomear.
 - **Explorador** (`web/components/doc-tree.tsx`, estilo VS Code):
   - Clique seleciona (pasta destacada); arquivo selecionado → a pasta de destino é a pasta dele; sem seleção → raiz.
@@ -705,9 +705,48 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   (inclusive `/api/*`) não existem; no painel, a rota interna dos sites responde 404.
 - Redirecionamentos de volta (`volta=`) só aceitam caminho local (`/…`), nunca outro domínio.
 
+### 15.3 Documentação do próprio agente (área fixa, travada, mantida só pelo agente)
+- **Área fixa por dono**: `Sistema/Módulos/` em Documentos (`README.md` = índice e limites gerais; `projects/<modulo>/README.md` = um
+  README por módulo, com as seções O que faz hoje, Regras, Limitações conhecidas, Backlog / ideias, Estado atual e Histórico).
+  Segue o padrão Empresa/time/projects (14.2): o board cria a empresa "Sistema", o time "Módulos" e um projeto por módulo.
+  O core cria a área para cada dono se faltar (`AreaAgenteService.garantir`: ao subir, ao abrir Documentos, o estado de Evoluções e o
+  prompt do chat), com o índice e **um README no modelo de seções para cada módulo que já existe no produto** (`AreaAgenteService.MODULOS_INICIAIS`: chat-agente, comandos, documentos, evolucao-codigo, monitoramento, notificacoes, sites, skills-mcp, sugestoes, tarefas-lembretes, usuarios, whatsapp, cada um com resumo de uma linha). Ao subir, `completarModulos` cria só os READMEs que faltam (nunca sobrescreve); **módulo novo no produto entra nessa lista na mesma evolução**. Não existe mais configuração
+  de pasta (a tela "Documentação do agente" e `/api/doc-agente` foram removidas). **Módulos** = subpastas diretas de
+  `Sistema/Módulos/projects/`, lidas na hora (nunca lista fixa).
+- **Travada para sempre** (tela e API): o nome **"Sistema" é reservado na raiz** (qualquer caixa). O dono não edita, cria, renomeia,
+  move nem apaga nada ali, nem cria/renomeia/move algo para uma pasta "Sistema" (`DocService`: `write`, `mkdir`, `delete`, `move` e a
+  importação recusam com 403; a importação pula o arquivo). Na tela: selo "Mantida pelo agente", sem Editar, sem menu de criar/renomear/apagar
+  e sem arrastar. O mesmo vale para pastas "Sistema" que já existiam: ficam somente leitura.
+- **Só o agente escreve, só com `salvar_doc`** (`DocService.writeAgente`): na área só `Sistema/Módulos/README.md` e
+  `Sistema/Módulos/projects/<modulo>/README.md` (módulo: minúsculas, números e hífen; assim nasce um módulo novo). Qualquer outro
+  arquivo da área é recusado. `mover_doc` e `apagar_doc` são recusados na área também para o agente.
+- **Histórico de versões** (tabela `doc_versao`, por dono): cada gravação do agente que muda um arquivo da área guarda a versão anterior
+  (até 50 por arquivo). Skills `versoes_doc` (lista) e `restaurar_doc` (pergunta antes; só a pedido do dono; o conteúdo atual vira mais
+  uma versão). Não há restauração pela tela.
+- **Contexto no chat** (`DocAgenteService.regra`, enviada pelo `AgentClient` como `regrasExtras`; o agente só a junta ao prompt com
+  ferramentas): o prompt recebe **só o índice** (módulo, resumo de uma linha tirado de "O que faz hoje", caminho). A regra manda **ler o
+  README do módulo com `ler_doc` antes de responder ou agir sobre ele** e, ao saber de mudança de comportamento (evolução entregue,
+  ferramenta, comando ou MCP novo, removido ou bloqueado, limitação, decisão do dono), atualizar `Estado atual` e uma linha em
+  `Histórico` (data + o que mudou), mais as outras seções quando for o caso; lista de módulos ou limites gerais → também
+  `Sistema/Módulos/README.md`. Ler antes e editar as seções (preservar o que o dono escreveu); módulo sem README: criar pelo modelo e avisar.
+- **Migração única**: a área da rodada 2 (`geomis/agente/`) é movida para `Sistema/Módulos/` pelo mesmo fluxo de mover (board, tarefas, lembretes e o histórico de versões acompanham; a pasta `geomis` vazia que sobra é apagada). Além disso, dono que configurou uma pasta na rodada 1 (`app_setting` `doc_agente_pasta`) tem o conteúdo movido para
+  `Sistema/Módulos/` pelo mesmo fluxo de `DocService.move` (`moverDoSistema`; time, projetos, tarefas e lembretes acompanham) quando a
+  área ainda não existe; a chave é zerada. Sem pasta válida, a chave só é limpa.
+- **Evoluções** (seção 18): o pedido tem o campo opcional **Módulo** (coluna `evolucao_pedido.modulo`, opções = módulos acima) e o modelo de pedido novo traz na Entrega "Atualizar o README do módulo em `Sistema/Módulos/projects/<modulo>/`".
+  O agente de código **não** grava em Documentos (só no repositório).
+- **Ao aprovar (merge)** o backend, depois do commit e em segundo plano (`DocAgenteAtualizacao`), como o dono do pedido:
+  1. com módulo: manda o resumo final (última resposta do agente de código) ao Geomis como tarefa interna (conversa
+     `web:evolucao-<id>`) para atualizar o README (Estado atual, Limitações, Histórico com data, título e branch). Só conta como feito
+     se o README mudou de fato;
+  2. sem módulo, ou se a atualização falhar (sem chave de IA, erro, README não mudou): cria a tarefa **"Atualizar README do módulo
+     após evolução: <título>"** no projeto da pasta do módulo (ou no time da pasta da documentação, o mais próximo), com `link` para o
+     README e o resumo na descrição. Sem time no board para a pasta, só avisa;
+  3. avisa o dono pelo evento **Evoluções** (seção 16) e registra uma fala do sistema no pedido dizendo o que foi feito.
+  Nada disso atrapalha o merge. Não atualiza a cada rodada, só na aprovação; Rejeitar e pedido só respondido não disparam.
+
 ## 16. Notificações
 
-- Eventos: **Lembretes**, **Monitoramentos** (alertas), **Aprovações**, **Evoluções** (fim de cada rodada do agente de código: pronto, respondeu ou falhou; padrão só push). Canais: **WhatsApp**, **Discord**, **Push (PWA)**.
+- Eventos: **Lembretes**, **Monitoramentos** (alertas), **Aprovações**, **Evoluções** (fim de cada rodada do agente de código: pronto, respondeu ou falhou; e, ao aprovar, o resultado da atualização da documentação do agente, seção 15.3; padrão só push). Canais: **WhatsApp**, **Discord**, **Push (PWA)**.
   O dono liga/desliga cada combinação em Configurações.
 - Cada usuário tem as próprias regras, o próprio webhook do Discord e os próprios aparelhos de push (seção 19.2).
 - Discord: só `https://discord.com/api/webhooks/...`; URL criptografada no banco (mesma chave dos MCPs);
@@ -739,7 +778,8 @@ testa numa homologação e aprova; o resto (branch, PR, testes, merge, deploy) a
    **fora do Evoluções, nenhum agente do Geomis altera código** (nem o core, nem o resto).
 2. **Nunca commit do agente na `main`.** Cada pedido vira uma branch `agente/<assunto>-<6 hex>` e um Pull Request.
 3. **Testes + homologação**: cada rodada roda o `ci.yml` no commit novo e sobe esse commit em `geomis-agent-hml.geomistechnologies.tech`.
-4. **Aprovar** (painel) faz o squash merge; o deploy segue o fluxo normal da `main`. **Rejeitar** fecha o PR.
+4. **Aprovar** (painel) faz o squash merge; o deploy segue o fluxo normal da `main`. Com a documentação do agente ativa, a aprovação
+   também atualiza o README do módulo do pedido (ou cria tarefa), em segundo plano (15.3). **Rejeitar** fecha o PR.
    Nos dois casos a branch é apagada e a homologação desliga. Problema em produção: **Voltar versão** (18.5).
 5. **O admin pode pedir mudança em qualquer parte, inclusive no core** (18.3). O que toca o core aparece na conversa
    e a aprovação pede uma confirmação a mais. Só migração existente continua bloqueada.

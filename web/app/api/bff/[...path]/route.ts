@@ -17,6 +17,7 @@ const ALLOWED: Array<[Method, RegExp]> = [
   // cores do painel (Configurações › Aparência)
   ["GET", /^aparencia$/],
   ["PUT", /^aparencia$/],
+  // pasta da documentação do agente (Configurações, REGRAS.md 15.3)
   ["GET", /^pessoas$/],
   ["GET", /^sessions$/],
   ["POST", /^sessions\/revoke-all$/],

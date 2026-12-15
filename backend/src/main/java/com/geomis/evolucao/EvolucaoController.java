@@ -14,23 +14,27 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/evolucao")
 public class EvolucaoController {
-    public record NovoPedido(@NotBlank @Size(max = 120) String titulo, @NotBlank @Size(max = 20_000) String texto) {}
+    public record NovoPedido(@NotBlank @Size(max = 120) String titulo, @NotBlank @Size(max = 20_000) String texto,
+                            @Size(max = 120) String modulo) {}
     public record NovaMensagem(@NotBlank @Size(max = 20_000) String texto) {}
 
     private final EvolucaoService service;
+    private final com.geomis.docagente.DocAgenteService docAgente;
 
-    public EvolucaoController(EvolucaoService service) {
+    public EvolucaoController(EvolucaoService service, com.geomis.docagente.DocAgenteService docAgente) {
         this.service = service;
+        this.docAgente = docAgente;
     }
 
     @GetMapping
     public EvolucaoService.Estado estado(@RequestParam(defaultValue = "10") int feitos) {
+        docAgente.garantir(); // a área Sistema/Módulos (módulos do campo "Módulo") existe para o dono (REGRAS.md 15.3)
         return service.estado(feitos);
     }
 
     @PostMapping
     public EvolucaoService.Detalhe criar(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody NovoPedido req) {
-        return service.criar(jwt.getSubject(), req.titulo(), req.texto());
+        return service.criar(jwt.getSubject(), req.titulo(), req.texto(), req.modulo());
     }
 
     @GetMapping("/{id}")
