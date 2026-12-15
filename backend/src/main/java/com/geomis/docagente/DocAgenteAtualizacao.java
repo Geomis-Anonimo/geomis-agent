@@ -1,6 +1,7 @@
 package com.geomis.docagente;
 
 import com.geomis.agent.AgentClient;
+import com.geomis.docs.AreaAgenteService;
 import com.geomis.docs.DocNode;
 import com.geomis.docs.DocService;
 import com.geomis.evolucao.PedidoMensagem;
@@ -19,6 +20,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -35,7 +37,13 @@ public class DocAgenteAtualizacao {
     static final int MAX_RESUMO = 6_000;
 
     /** O que o pedido concluído informa. modulo pode ser nulo. */
-    public record Evolucao(String owner, UUID pedidoId, String titulo, String branch, String modulo, String resumo) {}
+    public record Evolucao(String owner, UUID pedidoId, String titulo, String branch, String modulo, String resumo,
+                           Map<String, String> notas) {
+        /** Sem notas do PR: vale o fluxo antigo (chat do Geomis). */
+        public Evolucao(String owner, UUID pedidoId, String titulo, String branch, String modulo, String resumo) {
+            this(owner, pedidoId, titulo, branch, modulo, resumo, Map.of());
+        }
+    }
 
     public enum Tipo { DESATIVADO, README_ATUALIZADO, TAREFA_CRIADA, SEM_DESTINO }
 
@@ -79,6 +87,8 @@ public class DocAgenteAtualizacao {
         Optional<String> pasta = config.pasta();
         if (pasta.isEmpty()) return new Resultado(Tipo.DESATIVADO, "");
         String raiz = pasta.get();
+        Resultado direto = gravarNotas(raiz, ev);
+        if (direto != null) return direto;
         String modulo = ev.modulo() == null || ev.modulo().isBlank() ? null : ev.modulo().strip();
         if (modulo != null && !config.modulos(raiz).contains(modulo)) modulo = null; // pasta do módulo sumiu: trata como sem módulo
 
@@ -92,6 +102,34 @@ public class DocAgenteAtualizacao {
         }
         String motivo = modulo == null ? "o pedido não tem módulo" : "a atualização automática falhou (" + falha + ")";
         return criarTarefa(raiz, modulo, ev, motivo);
+    }
+
+    /**
+     * Notas deixadas pelo agente de código no PR (docs-sistema/&lt;modulo&gt;.md): grava direto no README do módulo,
+     * sem chat e sem IA. Devolve null se não há nota aproveitável (aí vale o fluxo antigo).
+     */
+    private Resultado gravarNotas(String raiz, Evolucao ev) {
+        if (ev.notas() == null || ev.notas().isEmpty()) return null;
+        String data = LocalDate.now(clock).toString();
+        List<String> feitos = new java.util.ArrayList<>();
+        List<String> falhas = new java.util.ArrayList<>();
+        for (Map.Entry<String, String> e : ev.notas().entrySet()) {
+            String modulo = e.getKey();
+            try {
+                String caminho = DocAgenteService.readmeDoModulo(raiz, modulo);
+                String antes = conteudo(caminho);
+                if (antes == null || antes.isBlank()) antes = AreaAgenteService.modeloModulo(modulo);
+                String depois = DocNotaMesclar.mesclar(antes, e.getValue(), data, ev.titulo());
+                docs.writeAgente(caminho, depois);
+                feitos.add(modulo);
+            } catch (RuntimeException ex) {
+                falhas.add(modulo);
+            }
+        }
+        if (feitos.isEmpty()) return null;
+        return new Resultado(Tipo.README_ATUALIZADO, "Documentação atualizada pelo agente de código: "
+                + String.join(", ", feitos) + " (README em " + raiz + "/projects/<módulo>/README.md; a versão anterior ficou salva)."
+                + (falhas.isEmpty() ? "" : " Não consegui gravar: " + String.join(", ", falhas) + "."));
     }
 
     /** Devolve null quando o README mudou; senão o motivo da falha. */

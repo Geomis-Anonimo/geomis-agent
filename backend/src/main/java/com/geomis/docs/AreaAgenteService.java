@@ -161,7 +161,7 @@ public class AreaAgenteService {
         return AreaAgente.PROJETOS + "/" + modulo + "/README.md";
     }
 
-    static String modeloModulo(String modulo) {
+    public static String modeloModulo(String modulo) {
         return modeloModulo(modulo, null);
     }
 
