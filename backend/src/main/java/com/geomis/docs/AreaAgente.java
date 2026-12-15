@@ -4,25 +4,27 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
- * Área reservada de Documentos com a documentação do próprio agente (REGRAS.md 15.3): {@code geomis/agente/}.
- * O nome "geomis" é reservado na raiz. Tudo dentro dele é travado para o dono (tela e API) e só o agente escreve,
+ * Área reservada de Documentos com a documentação do próprio agente (REGRAS.md 15.3): {@code Sistema/Módulos/}.
+ * O nome "Sistema" é reservado na raiz. Tudo dentro dele é travado para o dono (tela e API) e só o agente escreve,
  * e só com {@code salvar_doc} em README.md (índice ou de um módulo).
  */
 public final class AreaAgente {
     private AreaAgente() {}
 
-    public static final String RAIZ = "geomis";
-    public static final String AREA = RAIZ + "/agente";
+    public static final String RAIZ = "Sistema";
+    public static final String AREA = RAIZ + "/Módulos";
     public static final String PROJETOS = AREA + "/projects";
+    /** Caminho da área na rodada 2 (migrada para {@link #AREA} quando existir). */
+    public static final String AREA_ANTIGA = "geomis/agente";
     public static final String INDICE = AREA + "/README.md";
     private static final Pattern MODULO = Pattern.compile("^[a-z0-9]+(-[a-z0-9]+)*$");
 
-    /** Está na raiz reservada "geomis" (a própria pasta ou qualquer coisa dentro dela, em qualquer caixa). */
+    /** Está na raiz reservada "Sistema" (a própria pasta ou qualquer coisa dentro dela, em qualquer caixa). */
     public static boolean reservado(String path) {
         if (path == null) return false;
         String p = path.replace('\\', '/').replaceAll("^/+", "");
         String primeiro = p.contains("/") ? p.substring(0, p.indexOf('/')) : p;
-        return primeiro.trim().toLowerCase(Locale.ROOT).equals(RAIZ);
+        return primeiro.trim().toLowerCase(Locale.ROOT).equals(RAIZ.toLowerCase(Locale.ROOT));
     }
 
     /** Nome de módulo aceito para pasta nova: minúsculas, números e hífen. */

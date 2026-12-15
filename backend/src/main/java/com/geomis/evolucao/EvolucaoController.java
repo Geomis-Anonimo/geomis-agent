@@ -28,7 +28,7 @@ public class EvolucaoController {
 
     @GetMapping
     public EvolucaoService.Estado estado(@RequestParam(defaultValue = "10") int feitos) {
-        docAgente.garantir(); // a área geomis/agente (módulos do campo "Módulo") existe para o dono (REGRAS.md 15.3)
+        docAgente.garantir(); // a área Sistema/Módulos (módulos do campo "Módulo") existe para o dono (REGRAS.md 15.3)
         return service.estado(feitos);
     }
 

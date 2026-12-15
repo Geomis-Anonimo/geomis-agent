@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** Área geomis/agente (REGRAS.md 15.3): criada por dono, travada para o dono, só o agente grava README, versões e restauração. */
+/** Área Sistema/Módulos (REGRAS.md 15.3): criada por dono, travada para o dono, só o agente grava README, versões e restauração. */
 class DocServiceAreaTest {
     static final String ANA = "ana@x.com";
     static final String BETO = "beto@x.com";
@@ -67,6 +67,8 @@ class DocServiceAreaTest {
                 .filter(v -> v.getPath().equals(i.getArgument(0))).sorted(Comparator.comparing(DocVersao::getId).reversed()).toList());
         when(vr.findByIdAndPath(anyLong(), anyString())).thenAnswer(i -> versoes.getOrDefault(Atual.tenant(), List.of()).stream()
                 .filter(v -> v.getId().equals(i.getArgument(0)) && v.getPath().equals(i.getArgument(1))).findFirst());
+        when(vr.findByPathStartingWith(anyString())).thenAnswer(i -> versoes.getOrDefault(Atual.tenant(), List.of()).stream()
+                .filter(v -> v.getPath().startsWith(i.<String>getArgument(0))).toList());
         ApplicationEventPublisher ev = eventos::add;
         docs = new DocService(repo, ev, vr);
         SettingsService settings = mock(SettingsService.class);
@@ -112,9 +114,9 @@ class DocServiceAreaTest {
             assertThrows(BusinessException.class, () -> docs.move(README, "outro/README.md"));
             assertThrows(BusinessException.class, () -> docs.move(AreaAgente.AREA, "agente"));
             docs.write("meu/arquivo.md", "oi");
-            assertThrows(BusinessException.class, () -> docs.move("meu", "geomis/meu"));
+            assertThrows(BusinessException.class, () -> docs.move("meu", "Sistema/meu"));
             assertThrows(BusinessException.class, () -> docs.move("meu/arquivo.md", AreaAgente.AREA + "/projects/x/README.md"));
-            var r = docs.importBatch(List.of(new DocService.ImportFile("geomis/agente/README.md", "x")), null);
+            var r = docs.importBatch(List.of(new DocService.ImportFile(AreaAgente.INDICE, "x")), null);
             assertEquals(0, r.created() + r.updated());
             assertEquals(1, r.skipped().size());
         });
@@ -122,15 +124,15 @@ class DocServiceAreaTest {
     }
 
     @Test
-    void nomeGeomisEReservadoNaRaiz() {
+    void nomeSistemaEReservadoNaRaiz() {
         Atual.como(BETO, () -> {
-            assertThrows(BusinessException.class, () -> docs.mkdir("geomis"));
-            assertThrows(BusinessException.class, () -> docs.mkdir("Geomis"));
-            assertThrows(BusinessException.class, () -> docs.write("geomis/nota.md", "x"));
+            assertThrows(BusinessException.class, () -> docs.mkdir("Sistema"));
+            assertThrows(BusinessException.class, () -> docs.mkdir("sistema"));
+            assertThrows(BusinessException.class, () -> docs.write("Sistema/nota.md", "x"));
             docs.write("outro/a.md", "x");
-            assertThrows(BusinessException.class, () -> docs.move("outro", "geomis"));
-            assertThrows(BusinessException.class, () -> docs.move("outro/a.md", "GEOMIS/a.md"));
-            docs.write("empresa-geomis/a.md", "x"); // só a raiz com esse nome exato é reservada
+            assertThrows(BusinessException.class, () -> docs.move("outro", "Sistema"));
+            assertThrows(BusinessException.class, () -> docs.move("outro/a.md", "SISTEMA/a.md"));
+            docs.write("empresa-sistema/a.md", "x"); // só a raiz com esse nome exato é reservada
         });
     }
 
@@ -144,7 +146,7 @@ class DocServiceAreaTest {
             assertThrows(BusinessException.class, () -> docs.writeAgente(AreaAgente.AREA + "/outro.md", "x"));
             assertThrows(BusinessException.class, () -> docs.writeAgente(AreaAgente.PROJETOS + "/Mod Ruim/README.md", "x"));
             assertThrows(BusinessException.class, () -> docs.writeAgente(AreaAgente.PROJETOS + "/tarefas/anexo.md", "x"));
-            assertThrows(BusinessException.class, () -> docs.writeAgente("Geomis/agente/README.md", "x"));
+            assertThrows(BusinessException.class, () -> docs.writeAgente("SISTEMA/Módulos/README.md", "x"));
             assertThrows(BusinessException.class, () -> docs.move(README, AreaAgente.PROJETOS + "/x/README.md"));
             assertThrows(BusinessException.class, () -> docs.delete(README));
             docs.writeAgente("empresa/ata.md", "fora da área segue igual"); // fora da reserva o agente grava como sempre
@@ -187,9 +189,53 @@ class DocServiceAreaTest {
         assertEquals("# índice do dono", d.get(AreaAgente.INDICE).getContent());
         assertEquals("# chat do dono", d.get(README).getContent());
         assertFalse(d.containsKey("empresa/agente/README.md"));
-        assertFalse(d.containsKey(AreaAgente.PROJETOS + "/evolucao-codigo/README.md"), "migração não semeia módulos extras");
+        assertTrue(d.containsKey(AreaAgente.PROJETOS + "/evolucao-codigo/README.md"), "os módulos que faltam são completados, sem tocar nos do dono");
         assertEquals("", config.get(ANA + ":" + AreaAgenteService.CHAVE_ANTIGA));
         assertTrue(eventos.stream().anyMatch(e -> e instanceof DocsMoved m && m.from().equals("empresa/agente") && m.to().equals(AreaAgente.AREA)),
                 "time, projetos, tarefas e lembretes acompanham pelo mesmo fluxo do mover");
+    }
+
+    @Test
+    void areaNasceComTodosOsModulosQueJaExistem() {
+        Atual.como(ANA, () -> area.garantir());
+        for (String m : AreaAgenteService.MODULOS_INICIAIS.keySet()) {
+            assertTrue(idx(ANA).containsKey(AreaAgente.PROJETOS + "/" + m + "/README.md"), "falta o módulo " + m);
+        }
+        assertTrue(AreaAgenteService.MODULOS_INICIAIS.size() >= 12);
+        assertTrue(idx(ANA).get(AreaAgente.INDICE).getContent().contains("- whatsapp: "), "o índice lista todos");
+        assertTrue(idx(ANA).get(AreaAgente.PROJETOS + "/whatsapp/README.md").getContent().contains("## Histórico"));
+    }
+
+    @Test
+    void completarModulosNaSubidaAcrescentaOQueFaltaSemSobrescrever() {
+        Atual.como(ANA, () -> {
+            area.garantir();
+            docs.writeAgente(README, "# editado pelo agente");
+            docs.writeAgente(AreaAgente.PROJETOS + "/novo-modulo/README.md", "# novo");
+        });
+        nos.get(ANA).removeIf(n -> n.getPath().equals(AreaAgente.PROJETOS + "/whatsapp/README.md")); // como numa área antiga
+        area.aoSubir();
+        var d = idx(ANA);
+        assertTrue(d.containsKey(AreaAgente.PROJETOS + "/whatsapp/README.md"));
+        assertEquals("# editado pelo agente", d.get(README).getContent());
+        assertTrue(d.containsKey(AreaAgente.PROJETOS + "/novo-modulo/README.md"));
+    }
+
+    @Test
+    void migraAAreaDaRodada2ParaSistemaModulos() {
+        Atual.como(ANA, () -> {
+            docs.criarPastaDoSistema("geomis/agente/projects/chat-agente");
+            docs.write("geomis/agente/README.md", "# índice antigo");
+            docs.write("geomis/agente/projects/chat-agente/README.md", "# chat antigo");
+            versoes.computeIfAbsent(ANA, k -> new ArrayList<>()).add(new DocVersao("geomis/agente/projects/chat-agente/README.md", "v0"));
+            area.garantir();
+        });
+        var d = idx(ANA);
+        assertEquals("# índice antigo", d.get(AreaAgente.INDICE).getContent());
+        assertEquals("# chat antigo", d.get(README).getContent());
+        assertFalse(d.containsKey("geomis/agente/README.md"));
+        assertTrue(d.containsKey(AreaAgente.PROJETOS + "/whatsapp/README.md"), "completa os módulos que faltavam");
+        assertTrue(eventos.stream().anyMatch(e -> e instanceof DocsMoved m && m.from().equals("geomis/agente") && m.to().equals(AreaAgente.AREA)));
+        Atual.como(ANA, () -> assertEquals(1, docs.versoes(README).size(), "o histórico acompanha o arquivo"));
     }
 }

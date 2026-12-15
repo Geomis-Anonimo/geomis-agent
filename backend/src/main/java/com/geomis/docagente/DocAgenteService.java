@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Documentação do próprio agente na área fixa {@code geomis/agente/} de Documentos (REGRAS.md 15.3). Um README por módulo em
+ * Documentação do próprio agente na área fixa {@code Sistema/Módulos/} de Documentos (REGRAS.md 15.3). Um README por módulo em
  * {@code projects/<modulo>/README.md} e o índice em {@code README.md}. A área é criada pelo core, travada para o dono e só o
  * agente escreve. Tudo age no espaço do usuário atual (doc_node é separado por dono, REGRAS.md 19).
  */
@@ -52,7 +52,7 @@ public class DocAgenteService {
         return new Estado(AreaAgente.AREA, ativa.isPresent(), ativa.map(this::modulos).orElse(List.of()));
     }
 
-    /** Módulos = subpastas diretas de {@code geomis/agente/projects/}, em ordem alfabética (nunca uma lista fixa). */
+    /** Módulos = subpastas diretas de {@code Sistema/Módulos/projects/}, em ordem alfabética (nunca uma lista fixa). */
     public List<String> modulos() {
         return pasta().map(this::modulos).orElse(List.of());
     }

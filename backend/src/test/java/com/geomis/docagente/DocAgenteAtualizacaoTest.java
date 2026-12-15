@@ -8,6 +8,7 @@ import com.geomis.docs.DocNodeRepository;
 import com.geomis.docs.DocService;
 import com.geomis.evolucao.PedidoMensagemRepository;
 import com.geomis.notify.NotificationService;
+import com.geomis.docs.AreaAgente;
 import com.geomis.docs.AreaAgenteService;
 import com.geomis.tarefas.Projeto;
 import com.geomis.tarefas.Squad;
@@ -31,7 +32,7 @@ import static org.mockito.Mockito.*;
 
 /** Conclusão de uma evolução (REGRAS.md 15.3): README atualizado, ou tarefa no squad/projeto certo. */
 class DocAgenteAtualizacaoTest {
-    static final String PASTA = "geomis/agente";
+    static final String PASTA = AreaAgente.AREA;
     static final String README = PASTA + "/projects/chat-agente/README.md";
     static final String ANA = "ana@x.com";
 
@@ -46,7 +47,7 @@ class DocAgenteAtualizacaoTest {
 
     @BeforeEach
     void preparar() {
-        pastasDocs = new ArrayList<>(List.of("geomis", PASTA, PASTA + "/projects", PASTA + "/projects/chat-agente",
+        pastasDocs = new ArrayList<>(List.of(AreaAgente.RAIZ, PASTA, PASTA + "/projects", PASTA + "/projects/chat-agente",
                 PASTA + "/projects/evolucao-codigo"));
         pastasPorDono.put(ANA, pastasDocs);
         readmes.put(README, "# Chat\n## Estado atual\nantigo\n");
@@ -169,11 +170,11 @@ class DocAgenteAtualizacaoTest {
     @Test
     void squadMaisProximoDaPastaVence() {
         Squad geral = mock(Squad.class);
-        when(geral.getPasta()).thenReturn("geomis");
+        when(geral.getPasta()).thenReturn(AreaAgente.RAIZ);
         squads.add(0, geral);
         assertEquals(PASTA, atualizacao.squadDaPasta(PASTA).orElseThrow().getPasta());
         squads.remove(1);
-        assertEquals("geomis", atualizacao.squadDaPasta(PASTA).orElseThrow().getPasta());
+        assertEquals(AreaAgente.RAIZ, atualizacao.squadDaPasta(PASTA).orElseThrow().getPasta());
     }
 
     @Test
@@ -192,7 +193,7 @@ class DocAgenteAtualizacaoTest {
         verify(agent, never()).chat(anyString(), anyString(), any(), anyString());
         verify(tarefas, never()).criar(any());
         // com a própria área, o Beto também não enxerga o módulo da Ana: vira tarefa
-        pastasPorDono.put("beto@x.com", new ArrayList<>(List.of("geomis", PASTA, PASTA + "/projects")));
+        pastasPorDono.put("beto@x.com", new ArrayList<>(List.of(AreaAgente.RAIZ, PASTA, PASTA + "/projects")));
         assertEquals(DocAgenteAtualizacao.Tipo.TAREFA_CRIADA, rodar(doBeto).tipo());
         verify(agent, never()).chat(anyString(), anyString(), any(), anyString());
     }

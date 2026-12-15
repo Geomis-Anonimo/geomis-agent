@@ -11,10 +11,10 @@ import { Icon } from "@/components/icons";
  * (F2, Delete, setas) e arrastar para mover. Quem fala com o backend é a tela (views/docs.tsx).
  */
 
-/** Área reservada "geomis" (documentação do agente, REGRAS.md 15.3): travada na tela e na API; só o agente escreve. */
-export const AREA_TRAVADA = "geomis";
+/** Área reservada "Sistema" (documentação do agente, REGRAS.md 15.3): travada na tela e na API; só o agente escreve. */
+export const AREA_TRAVADA = "Sistema";
 export function travado(path: string | null | undefined): boolean {
-  return !!path && path.split("/")[0].trim().toLowerCase() === AREA_TRAVADA;
+  return !!path && path.split("/")[0].trim().toLowerCase() === AREA_TRAVADA.toLowerCase();
 }
 const MSG_TRAVADA = "Esta área é mantida pelo agente: peça a ele no chat para mudar a documentação.";
 
@@ -192,7 +192,7 @@ export function DocTree({ entries, open, setOpen, activePath, busy, onOpenFile, 
       if (!TEXT_EXT.test(segs[segs.length - 1])) return { error: "Só arquivos de texto (.md, .txt, .json, .yaml…)." };
     }
     const final = join(parent, segs.join("/"));
-    if (travado(final)) return { error: "O nome “geomis” é reservado: a área é mantida pelo agente." };
+    if (travado(final)) return { error: "O nome “Sistema” é reservado: a área é mantida pelo agente." };
     if (final.split("/").length > MAX_DEPTH) return { error: `Pasta profunda demais (até ${MAX_DEPTH} níveis).` };
     if (renomeando) {
       if (final === e.path) return { same: true };
@@ -354,7 +354,7 @@ export function DocTree({ entries, open, setOpen, activePath, busy, onOpenFile, 
                   {n.folder ? <Icon name="chevron" className={`h-3 w-3 shrink-0 text-faint transition ${isOpen ? "rotate-90" : ""}`} /> : <span className="w-3 shrink-0" />}
                   <Icon name={n.folder ? "folder" : "file"} className={`h-3.5 w-3.5 shrink-0 ${n.folder ? "text-accent" : "text-faint"}`} />
                   <span className="truncate">{n.name}</span>
-                  {(n.path === AREA_TRAVADA || n.path === `${AREA_TRAVADA}/agente`) && (
+                  {(n.path === AREA_TRAVADA || n.path === `${AREA_TRAVADA}/Módulos`) && (
                     <span className="ml-1 shrink-0 rounded border border-line px-1 text-[10px] text-faint" title={MSG_TRAVADA}>🔒 Mantida pelo agente</span>
                   )}
                   <button

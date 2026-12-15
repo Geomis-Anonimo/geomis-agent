@@ -33,7 +33,7 @@ public class DocController {
 
     @GetMapping("/tree")
     public List<EntryDto> tree() {
-        area.garantir(); // a área geomis/agente (mantida pelo agente) nasce para cada dono (REGRAS.md 15.3)
+        area.garantir(); // a área Sistema/Módulos (mantida pelo agente) nasce para cada dono (REGRAS.md 15.3)
         return service.tree().stream().map(e -> new EntryDto(e.path(), e.folder(), e.sizeBytes(), e.updatedAt())).toList();
     }
 

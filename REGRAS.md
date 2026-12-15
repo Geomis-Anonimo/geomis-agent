@@ -706,19 +706,19 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - Redirecionamentos de volta (`volta=`) só aceitam caminho local (`/…`), nunca outro domínio.
 
 ### 15.3 Documentação do próprio agente (área fixa, travada, mantida só pelo agente)
-- **Área fixa por dono**: `geomis/agente/` em Documentos (`README.md` = índice e limites gerais; `projects/<modulo>/README.md` = um
+- **Área fixa por dono**: `Sistema/Módulos/` em Documentos (`README.md` = índice e limites gerais; `projects/<modulo>/README.md` = um
   README por módulo, com as seções O que faz hoje, Regras, Limitações conhecidas, Backlog / ideias, Estado atual e Histórico).
-  Segue o padrão Empresa/time/projects (14.2): o board cria a empresa "geomis", o time "agente" e um projeto por módulo.
+  Segue o padrão Empresa/time/projects (14.2): o board cria a empresa "Sistema", o time "Módulos" e um projeto por módulo.
   O core cria a área para cada dono se faltar (`AreaAgenteService.garantir`: ao subir, ao abrir Documentos, o estado de Evoluções e o
-  prompt do chat), com o índice e os módulos `chat-agente` e `evolucao-codigo` no modelo de seções. Não existe mais configuração
+  prompt do chat), com o índice e **um README no modelo de seções para cada módulo que já existe no produto** (`AreaAgenteService.MODULOS_INICIAIS`: chat-agente, comandos, documentos, evolucao-codigo, monitoramento, notificacoes, sites, skills-mcp, sugestoes, tarefas-lembretes, usuarios, whatsapp, cada um com resumo de uma linha). Ao subir, `completarModulos` cria só os READMEs que faltam (nunca sobrescreve); **módulo novo no produto entra nessa lista na mesma evolução**. Não existe mais configuração
   de pasta (a tela "Documentação do agente" e `/api/doc-agente` foram removidas). **Módulos** = subpastas diretas de
-  `geomis/agente/projects/`, lidas na hora (nunca lista fixa).
-- **Travada para sempre** (tela e API): o nome **"geomis" é reservado na raiz** (qualquer caixa). O dono não edita, cria, renomeia,
-  move nem apaga nada ali, nem cria/renomeia/move algo para uma pasta "geomis" (`DocService`: `write`, `mkdir`, `delete`, `move` e a
+  `Sistema/Módulos/projects/`, lidas na hora (nunca lista fixa).
+- **Travada para sempre** (tela e API): o nome **"Sistema" é reservado na raiz** (qualquer caixa). O dono não edita, cria, renomeia,
+  move nem apaga nada ali, nem cria/renomeia/move algo para uma pasta "Sistema" (`DocService`: `write`, `mkdir`, `delete`, `move` e a
   importação recusam com 403; a importação pula o arquivo). Na tela: selo "Mantida pelo agente", sem Editar, sem menu de criar/renomear/apagar
-  e sem arrastar. O mesmo vale para pastas "geomis" que já existiam: ficam somente leitura.
-- **Só o agente escreve, só com `salvar_doc`** (`DocService.writeAgente`): na área só `geomis/agente/README.md` e
-  `geomis/agente/projects/<modulo>/README.md` (módulo: minúsculas, números e hífen; assim nasce um módulo novo). Qualquer outro
+  e sem arrastar. O mesmo vale para pastas "Sistema" que já existiam: ficam somente leitura.
+- **Só o agente escreve, só com `salvar_doc`** (`DocService.writeAgente`): na área só `Sistema/Módulos/README.md` e
+  `Sistema/Módulos/projects/<modulo>/README.md` (módulo: minúsculas, números e hífen; assim nasce um módulo novo). Qualquer outro
   arquivo da área é recusado. `mover_doc` e `apagar_doc` são recusados na área também para o agente.
 - **Histórico de versões** (tabela `doc_versao`, por dono): cada gravação do agente que muda um arquivo da área guarda a versão anterior
   (até 50 por arquivo). Skills `versoes_doc` (lista) e `restaurar_doc` (pergunta antes; só a pedido do dono; o conteúdo atual vira mais
@@ -728,11 +728,11 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   README do módulo com `ler_doc` antes de responder ou agir sobre ele** e, ao saber de mudança de comportamento (evolução entregue,
   ferramenta, comando ou MCP novo, removido ou bloqueado, limitação, decisão do dono), atualizar `Estado atual` e uma linha em
   `Histórico` (data + o que mudou), mais as outras seções quando for o caso; lista de módulos ou limites gerais → também
-  `geomis/agente/README.md`. Ler antes e editar as seções (preservar o que o dono escreveu); módulo sem README: criar pelo modelo e avisar.
-- **Migração única**: dono que configurou uma pasta na rodada 1 (`app_setting` `doc_agente_pasta`) tem o conteúdo movido para
-  `geomis/agente/` pelo mesmo fluxo de `DocService.move` (`moverDoSistema`; time, projetos, tarefas e lembretes acompanham) quando a
+  `Sistema/Módulos/README.md`. Ler antes e editar as seções (preservar o que o dono escreveu); módulo sem README: criar pelo modelo e avisar.
+- **Migração única**: a área da rodada 2 (`geomis/agente/`) é movida para `Sistema/Módulos/` pelo mesmo fluxo de mover (board, tarefas, lembretes e o histórico de versões acompanham; a pasta `geomis` vazia que sobra é apagada). Além disso, dono que configurou uma pasta na rodada 1 (`app_setting` `doc_agente_pasta`) tem o conteúdo movido para
+  `Sistema/Módulos/` pelo mesmo fluxo de `DocService.move` (`moverDoSistema`; time, projetos, tarefas e lembretes acompanham) quando a
   área ainda não existe; a chave é zerada. Sem pasta válida, a chave só é limpa.
-- **Evoluções** (seção 18): o pedido tem o campo opcional **Módulo** (coluna `evolucao_pedido.modulo`, opções = módulos acima) e o modelo de pedido novo traz na Entrega "Atualizar o README do módulo em `geomis/agente/projects/<modulo>/`".
+- **Evoluções** (seção 18): o pedido tem o campo opcional **Módulo** (coluna `evolucao_pedido.modulo`, opções = módulos acima) e o modelo de pedido novo traz na Entrega "Atualizar o README do módulo em `Sistema/Módulos/projects/<modulo>/`".
   O agente de código **não** grava em Documentos (só no repositório).
 - **Ao aprovar (merge)** o backend, depois do commit e em segundo plano (`DocAgenteAtualizacao`), como o dono do pedido:
   1. com módulo: manda o resumo final (última resposta do agente de código) ao Geomis como tarefa interna (conversa

@@ -1,6 +1,7 @@
 package com.geomis.docagente;
 
 import com.geomis.common.BusinessException;
+import com.geomis.docs.AreaAgente;
 import com.geomis.docs.AreaAgenteService;
 import com.geomis.docs.DocEntry;
 import com.geomis.docs.DocNode;
@@ -21,7 +22,7 @@ import static org.mockito.Mockito.*;
 
 /** Documentação do agente (REGRAS.md 15.3): índice e regra no prompt, módulos das subpastas, isolamento por dono. */
 class DocAgenteServiceTest {
-    static final String PASTA = "geomis/agente";
+    static final String PASTA = AreaAgente.AREA;
 
     final Map<String, List<String>> pastas = new HashMap<>();
     final Map<String, String> conteudos = new HashMap<>();
@@ -59,7 +60,7 @@ class DocAgenteServiceTest {
 
     @Test
     void comAAreaARegraELevaOIndiceNoPrompt() {
-        pastas.put("ana@x.com", List.of("geomis", PASTA, PASTA + "/projects", PASTA + "/projects/chat-agente", PASTA + "/projects/tarefas"));
+        pastas.put("ana@x.com", List.of(AreaAgente.RAIZ, PASTA, PASTA + "/projects", PASTA + "/projects/chat-agente", PASTA + "/projects/tarefas"));
         conteudos.put("ana@x.com:" + PASTA + "/projects/chat-agente/README.md",
                 "# Chat\n\n## O que faz hoje\n\nConversa com o **Geomis** e usa ferramentas.\n\n## Regras\n- x\n");
         Atual.como("ana@x.com", () -> {

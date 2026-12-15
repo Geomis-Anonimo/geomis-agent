@@ -30,6 +30,7 @@ public class DocVersao {
 
     public Long getId() { return id; }
     public String getPath() { return path; }
+    public void setPath(String path) { this.path = path; }
     public String getContent() { return content; }
     public int getSizeBytes() { return sizeBytes; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
