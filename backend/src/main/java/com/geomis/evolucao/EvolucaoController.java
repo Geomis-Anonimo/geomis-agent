@@ -19,13 +19,16 @@ public class EvolucaoController {
     public record NovaMensagem(@NotBlank @Size(max = 20_000) String texto) {}
 
     private final EvolucaoService service;
+    private final com.geomis.docagente.DocAgenteService docAgente;
 
-    public EvolucaoController(EvolucaoService service) {
+    public EvolucaoController(EvolucaoService service, com.geomis.docagente.DocAgenteService docAgente) {
         this.service = service;
+        this.docAgente = docAgente;
     }
 
     @GetMapping
     public EvolucaoService.Estado estado(@RequestParam(defaultValue = "10") int feitos) {
+        docAgente.garantir(); // a área geomis/agente (módulos do campo "Módulo") existe para o dono (REGRAS.md 15.3)
         return service.estado(feitos);
     }
 

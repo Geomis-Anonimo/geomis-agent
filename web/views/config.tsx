@@ -9,7 +9,6 @@ import { Badge, Button, Card, Field, Notice, Toggle, ViewHeader, inputCls, useAc
 import { ChavesIA, MeuNome } from "./conta";
 import { ModelControls, EFFORT_LABEL, adjustNote, effortsOf, nearestEffort } from "@/components/model-picker";
 import { Cores } from "./aparencia";
-import { DocAgente } from "./doc-agente";
 import { TrocarSenhaForm } from "@/components/trocar-senha";
 
 const EVENTS: { id: NotifyRule["event"]; label: string; desc: string }[] = [
@@ -167,10 +166,6 @@ export function ConfigView() {
             ))}
           </div>
           <Cores theme={theme} />
-        </Card>
-
-        <Card title="Documentação do agente">
-          <DocAgente />
         </Card>
 
         <Card title="Sessões abertas" actions={

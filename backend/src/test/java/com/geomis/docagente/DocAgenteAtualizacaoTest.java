@@ -8,7 +8,7 @@ import com.geomis.docs.DocNodeRepository;
 import com.geomis.docs.DocService;
 import com.geomis.evolucao.PedidoMensagemRepository;
 import com.geomis.notify.NotificationService;
-import com.geomis.settings.SettingsService;
+import com.geomis.docs.AreaAgenteService;
 import com.geomis.tarefas.Projeto;
 import com.geomis.tarefas.Squad;
 import com.geomis.tarefas.Tarefa;
@@ -31,11 +31,11 @@ import static org.mockito.Mockito.*;
 
 /** Conclusão de uma evolução (REGRAS.md 15.3): README atualizado, ou tarefa no squad/projeto certo. */
 class DocAgenteAtualizacaoTest {
-    static final String PASTA = "empresa/agente";
+    static final String PASTA = "geomis/agente";
     static final String README = PASTA + "/projects/chat-agente/README.md";
     static final String ANA = "ana@x.com";
 
-    final Map<String, String> pastaDoDono = new HashMap<>();
+    final Map<String, List<String>> pastasPorDono = new HashMap<>();
     final Map<String, String> readmes = new HashMap<>();
     List<String> pastasDocs;
     List<Squad> squads = new ArrayList<>();
@@ -46,18 +46,17 @@ class DocAgenteAtualizacaoTest {
 
     @BeforeEach
     void preparar() {
-        pastaDoDono.put(ANA, PASTA);
-        pastasDocs = new ArrayList<>(List.of("empresa", PASTA, PASTA + "/projects", PASTA + "/projects/chat-agente",
+        pastasDocs = new ArrayList<>(List.of("geomis", PASTA, PASTA + "/projects", PASTA + "/projects/chat-agente",
                 PASTA + "/projects/evolucao-codigo"));
+        pastasPorDono.put(ANA, pastasDocs);
         readmes.put(README, "# Chat\n## Estado atual\nantigo\n");
 
-        SettingsService settings = mock(SettingsService.class);
-        when(settings.get(anyString())).thenAnswer(i -> Optional.ofNullable(pastaDoDono.get(Atual.tenant())));
+        AreaAgenteService area = mock(AreaAgenteService.class);
         DocNodeRepository nodes = mock(DocNodeRepository.class);
-        when(nodes.findByPath(anyString())).thenAnswer(i -> pastasDocs.contains(i.<String>getArgument(0))
+        when(nodes.findByPath(anyString())).thenAnswer(i -> pastasPorDono.getOrDefault(Atual.tenant(), List.of()).contains(i.<String>getArgument(0))
                 ? Optional.of(new DocNode(i.getArgument(0), true)) : Optional.empty());
         DocService docs = mock(DocService.class);
-        when(docs.tree()).thenAnswer(i -> pastasDocs.stream().map(p -> new DocEntry(p, true, 0, null)).toList());
+        when(docs.tree()).thenAnswer(i -> pastasPorDono.getOrDefault(Atual.tenant(), List.of()).stream().map(p -> new DocEntry(p, true, 0, null)).toList());
         when(docs.read(anyString())).thenAnswer(i -> {
             String c = readmes.get(i.<String>getArgument(0));
             if (c == null) throw new BusinessException("não existe");
@@ -72,7 +71,7 @@ class DocAgenteAtualizacaoTest {
         Tarefa t = mock(Tarefa.class);
         when(t.getId()).thenReturn(7L);
         when(tarefas.criar(any())).thenReturn(t);
-        atualizacao = new DocAgenteAtualizacao(new DocAgenteService(settings, nodes, docs), docs, agent, tarefas,
+        atualizacao = new DocAgenteAtualizacao(new DocAgenteService(nodes, docs, area), docs, agent, tarefas,
                 mock(NotificationService.class), mock(PedidoMensagemRepository.class));
 
         Squad sq = mock(Squad.class);
@@ -170,36 +169,31 @@ class DocAgenteAtualizacaoTest {
     @Test
     void squadMaisProximoDaPastaVence() {
         Squad geral = mock(Squad.class);
-        when(geral.getPasta()).thenReturn("empresa");
+        when(geral.getPasta()).thenReturn("geomis");
         squads.add(0, geral);
         assertEquals(PASTA, atualizacao.squadDaPasta(PASTA).orElseThrow().getPasta());
         squads.remove(1);
-        assertEquals("empresa", atualizacao.squadDaPasta(PASTA).orElseThrow().getPasta());
+        assertEquals("geomis", atualizacao.squadDaPasta(PASTA).orElseThrow().getPasta());
     }
 
     @Test
-    void semConfiguracaoNadaAcontece() {
-        pastaDoDono.clear();
+    void semAAreaNadaAcontece() {
+        pastasDocs.clear();
         assertEquals(DocAgenteAtualizacao.Tipo.DESATIVADO, rodar(evolucao("chat-agente")).tipo());
         verify(agent, never()).chat(anyString(), anyString(), any(), anyString());
         verify(tarefas, never()).criar(any());
     }
 
     @Test
-    void pastaInexistenteNadaAcontece() {
-        pastasDocs.clear();
-        assertEquals(DocAgenteAtualizacao.Tipo.DESATIVADO, rodar(evolucao(null)).tipo());
+    void usaAAreaDoDonoDoPedidoENaoDeOutro() {
+        // o Beto não tem a área (a do Ana não vaza para ele): nada acontece nem cria tarefa
+        var doBeto = new DocAgenteAtualizacao.Evolucao("beto@x.com", UUID.randomUUID(), "X", "agente/x-123456", "chat-agente", "r");
+        assertEquals(DocAgenteAtualizacao.Tipo.DESATIVADO, rodar(doBeto).tipo());
+        verify(agent, never()).chat(anyString(), anyString(), any(), anyString());
         verify(tarefas, never()).criar(any());
-    }
-
-    @Test
-    void usaAConfiguracaoDoDonoDoPedidoENaoDeOutro() {
-        pastaDoDono.remove(ANA);
-        pastaDoDono.put("beto@x.com", PASTA); // só o Beto configurou
-        var doAna = new DocAgenteAtualizacao.Evolucao(ANA, UUID.randomUUID(), "X", "agente/x-123456", null, "r");
-        assertEquals(DocAgenteAtualizacao.Tipo.DESATIVADO, rodar(doAna).tipo());
-        verify(tarefas, never()).criar(any());
-        var doBeto = new DocAgenteAtualizacao.Evolucao("beto@x.com", UUID.randomUUID(), "X", "agente/x-123456", null, "r");
+        // com a própria área, o Beto também não enxerga o módulo da Ana: vira tarefa
+        pastasPorDono.put("beto@x.com", new ArrayList<>(List.of("geomis", PASTA, PASTA + "/projects")));
         assertEquals(DocAgenteAtualizacao.Tipo.TAREFA_CRIADA, rodar(doBeto).tipo());
+        verify(agent, never()).chat(anyString(), anyString(), any(), anyString());
     }
 }

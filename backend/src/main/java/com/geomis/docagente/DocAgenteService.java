@@ -1,68 +1,58 @@
 package com.geomis.docagente;
 
-import com.geomis.common.BusinessException;
+import com.geomis.docs.AreaAgente;
+import com.geomis.docs.AreaAgenteService;
 import com.geomis.docs.DocEntry;
 import com.geomis.docs.DocNodeRepository;
-import com.geomis.docs.DocPaths;
 import com.geomis.docs.DocService;
-import com.geomis.settings.SettingsService;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Optional;
 
 /**
- * Documentação do próprio agente em Documentos (REGRAS.md 15.3). Cada dono aponta uma pasta (ex.: "empresa/agente") com um
- * README por módulo em {@code <pasta>/projects/<modulo>/README.md}. Sem a configuração, ou com a pasta inexistente,
- * nada disto é ativado. Tudo age no espaço do usuário atual (app_setting e doc_node são separados por dono, REGRAS.md 19).
+ * Documentação do próprio agente na área fixa {@code geomis/agente/} de Documentos (REGRAS.md 15.3). Um README por módulo em
+ * {@code projects/<modulo>/README.md} e o índice em {@code README.md}. A área é criada pelo core, travada para o dono e só o
+ * agente escreve. Tudo age no espaço do usuário atual (doc_node é separado por dono, REGRAS.md 19).
  */
 @Service
 public class DocAgenteService {
-    public static final String CHAVE = "doc_agente_pasta";
     /** Seções do README de cada módulo (modelo para módulo novo). */
-    public static final List<String> SECOES = List.of("O que faz hoje", "Regras", "Limitações conhecidas",
-            "Backlog / ideias", "Estado atual", "Histórico");
+    public static final List<String> SECOES = AreaAgenteService.SECOES;
+    static final int MAX_RESUMO_LINHA = 160;
 
-    /** pasta: o que o dono configurou; ativo: a pasta existe em Documentos; modulos: subpastas de projects/. */
+    /** pasta: a área; ativo: ela existe em Documentos; modulos: subpastas de projects/. */
     public record Estado(String pasta, boolean ativo, List<String> modulos) {}
 
-    private final SettingsService settings;
+    /** Uma linha do índice que vai no prompt. */
+    public record ModuloIndice(String modulo, String resumo, String caminho) {}
+
     private final DocNodeRepository nodes;
     private final DocService docs;
+    private final AreaAgenteService area;
 
-    public DocAgenteService(SettingsService settings, DocNodeRepository nodes, DocService docs) {
-        this.settings = settings;
+    public DocAgenteService(DocNodeRepository nodes, DocService docs, AreaAgenteService area) {
         this.nodes = nodes;
         this.docs = docs;
+        this.area = area;
     }
 
-    /** Pasta configurada e existente em Documentos; vazio quando não há configuração ou a pasta não existe. */
+    /** Cria a área do dono atual se faltar (não lança). Chamar fora de transação somente-leitura. */
+    public void garantir() {
+        area.garantir();
+    }
+
+    /** A área existe para o dono atual? */
     public Optional<String> pasta() {
-        return settings.get(CHAVE).flatMap(p -> nodes.findByPath(p).filter(n -> n.isFolder()).map(n -> p));
+        return nodes.findByPath(AreaAgente.AREA).filter(n -> n.isFolder()).map(n -> AreaAgente.AREA);
     }
 
     public Estado estado() {
-        String conf = settings.get(CHAVE).orElse("");
         Optional<String> ativa = pasta();
-        return new Estado(conf, ativa.isPresent(), ativa.map(this::modulos).orElse(List.of()));
+        return new Estado(AreaAgente.AREA, ativa.isPresent(), ativa.map(this::modulos).orElse(List.of()));
     }
 
-    @org.springframework.transaction.annotation.Transactional
-    public Estado salvar(String raw) {
-        String v = raw == null ? "" : raw.strip();
-        if (v.isEmpty()) {
-            settings.set(CHAVE, "");
-            return estado();
-        }
-        try {
-            settings.set(CHAVE, DocPaths.normalize(v));
-        } catch (IllegalArgumentException e) {
-            throw new BusinessException(e.getMessage());
-        }
-        return estado();
-    }
-
-    /** Módulos = subpastas diretas de {@code <pasta>/projects/}, em ordem alfabética (nunca uma lista fixa). */
+    /** Módulos = subpastas diretas de {@code geomis/agente/projects/}, em ordem alfabética (nunca uma lista fixa). */
     public List<String> modulos() {
         return pasta().map(this::modulos).orElse(List.of());
     }
@@ -85,24 +75,72 @@ public class DocAgenteService {
         return pasta + "/projects/" + modulo;
     }
 
-    /** Regra fixa do prompt do Geomis. Só existe com a pasta configurada e existente. */
-    public Optional<String> regraDoPrompt() {
-        return pasta().map(DocAgenteService::regra);
+    /** Índice para o prompt: módulo, resumo de uma linha e caminho. Só isso; o README inteiro o Geomis lê com ler_doc. */
+    public List<ModuloIndice> indice() {
+        return modulos().stream().map(m -> {
+            String caminho = readmeDoModulo(AreaAgente.AREA, m);
+            String resumo = "";
+            try {
+                resumo = resumo(docs.read(caminho).getContent());
+            } catch (RuntimeException e) {
+                resumo = "(sem README ainda)";
+            }
+            return new ModuloIndice(m, resumo, caminho);
+        }).toList();
     }
 
-    static String regra(String pasta) {
-        return "Documentação do próprio agente (pasta \"" + pasta + "\" em Documentos):\n"
-                + "- Cada módulo do Geomis tem um README em " + pasta + "/projects/<modulo>/README.md; o índice geral é "
-                + pasta + "/README.md. Os módulos são as subpastas de " + pasta + "/projects/ (veja com geomis__listar_docs; "
-                + "não use lista fixa).\n"
-                + "- Sempre que você souber de uma mudança de comportamento de um módulo (evolução entregue, ferramenta, comando ou MCP "
-                + "novo, removido ou bloqueado, limitação descoberta, decisão do dono sobre o comportamento), atualize "
-                + pasta + "/projects/<modulo>/README.md: \"Estado atual\" e uma linha em \"Histórico\" (AAAA-MM-DD + o que mudou), "
-                + "e as outras seções quando for o caso. Se mudar a lista de módulos ou os limites gerais, atualize também "
-                + pasta + "/README.md.\n"
-                + "- Antes de gravar, leia o arquivo (geomis__ler_doc) e preserve o que o dono escreveu: edite as seções, não "
-                + "reescreva do zero.\n"
-                + "- Módulo sem README: crie a partir das seções " + String.join(", ", SECOES.stream().map(s -> "\"" + s + "\"").toList())
-                + " e avise o dono.";
+    /** Primeira linha de texto da seção "O que faz hoje" (ou do arquivo, na falta dela), sem marcação. */
+    static String resumo(String markdown) {
+        if (markdown == null) return "";
+        String[] linhas = markdown.split("\\R");
+        String achada = null;
+        boolean naSecao = false;
+        boolean temSecao = false;
+        for (String l : linhas) {
+            String t = l.strip();
+            if (t.startsWith("#")) {
+                naSecao = t.replaceAll("^#+\\s*", "").equalsIgnoreCase("O que faz hoje");
+                temSecao |= naSecao;
+                continue;
+            }
+            if (t.isEmpty() || t.equals("-") || t.startsWith("(a descrever")) continue;
+            if (naSecao) { achada = t; break; }
+            if (achada == null && !temSecao) achada = t;
+        }
+        if (achada == null) return "";
+        String limpo = achada.replaceAll("^[-*>\\s]+", "").replaceAll("[`*_]", "").strip();
+        return limpo.length() > MAX_RESUMO_LINHA ? limpo.substring(0, MAX_RESUMO_LINHA - 1) + "…" : limpo;
+    }
+
+    /** Regra fixa do prompt do Geomis (com o índice dos módulos). Vazio só se a área não pôde ser criada. */
+    public Optional<String> regraDoPrompt() {
+        area.garantir();
+        return pasta().map(p -> regra(indice()));
+    }
+
+    static String regra(List<ModuloIndice> indice) {
+        String pasta = AreaAgente.AREA;
+        StringBuilder sb = new StringBuilder("Documentação do próprio agente (área " + pasta + "/ em Documentos, travada para o dono):\n");
+        sb.append("- Índice dos módulos do Geomis (módulo — resumo — caminho do README):\n");
+        if (indice.isEmpty()) sb.append("  (nenhum módulo ainda)\n");
+        for (ModuloIndice m : indice) {
+            sb.append("  - ").append(m.modulo()).append(" — ").append(m.resumo().isBlank() ? "(sem resumo)" : m.resumo())
+                    .append(" — ").append(m.caminho()).append('\n');
+        }
+        sb.append("- Antes de responder ou agir sobre um desses módulos, leia o README dele com geomis__ler_doc. Os módulos são as subpastas de ")
+                .append(pasta).append("/projects/ (veja com geomis__listar_docs; não use lista fixa). Índice geral: ").append(pasta).append("/README.md.\n");
+        sb.append("- Sempre que você souber de uma mudança de comportamento de um módulo (evolução entregue, ferramenta, comando ou MCP "
+                + "novo, removido ou bloqueado, limitação descoberta, decisão do dono sobre o comportamento), atualize ")
+                .append(pasta).append("/projects/<modulo>/README.md: \"Estado atual\" e uma linha em \"Histórico\" (AAAA-MM-DD + o que mudou), "
+                        + "e as outras seções quando for o caso. Se mudar a lista de módulos ou os limites gerais, atualize também ")
+                .append(pasta).append("/README.md.\n");
+        sb.append("- Antes de gravar, leia o arquivo (geomis__ler_doc) e preserve o que o dono escreveu: edite as seções, não reescreva do zero.\n");
+        sb.append("- Só você escreve nessa área, e só com geomis__salvar_doc em README.md (módulo novo: ").append(pasta)
+                .append("/projects/<modulo>/README.md, com as seções ")
+                .append(String.join(", ", SECOES.stream().map(s -> "\"" + s + "\"").toList()))
+                .append(", e avise o dono). mover_doc e apagar_doc são recusados nela. A tela não deixa o dono editar.\n");
+        sb.append("- Cada gravação guarda a versão anterior. Se o dono pedir para voltar um README, use geomis__versoes_doc para listar e "
+                + "geomis__restaurar_doc para restaurar.");
+        return sb.toString();
     }
 }

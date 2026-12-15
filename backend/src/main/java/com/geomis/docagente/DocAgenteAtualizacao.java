@@ -75,6 +75,7 @@ public class DocAgenteAtualizacao {
 
     /** Roda como o dono (o chamador define o usuário). Visível para teste. */
     Resultado processar(Evolucao ev) {
+        config.garantir();
         Optional<String> pasta = config.pasta();
         if (pasta.isEmpty()) return new Resultado(Tipo.DESATIVADO, "");
         String raiz = pasta.get();

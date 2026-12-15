@@ -359,7 +359,9 @@ public class ModuleSkills {
         return skill("salvar_doc", "Cria ou substitui um documento de texto (ex.: ata, daily, README). Substituir apaga o conteúdo anterior. "
                         + "Caminho novo segue o padrão Empresa/<time>/dailies/AAAA-MM-DD-daily.md ou "
                         + "Empresa/<time>/projects/<projeto>/(README.md | reunioes/AAAA-MM-DD-<assunto>.md); fora dele, a ferramenta "
-                        + "avisa e não salva: corrija o caminho, ou repita com fora_do_padrao=true se o dono pediu esse caminho.",
+                        + "avisa e não salva: corrija o caminho, ou repita com fora_do_padrao=true se o dono pediu esse caminho. "
+                        + "A área geomis/agente (documentação do agente) só aceita README.md (índice ou geomis/agente/projects/<modulo>/README.md); "
+                        + "a versão anterior fica guardada.",
                 obj(props("caminho", str("Caminho, ex. GAC/guardian/dailies/2026-12-11-daily.md", 500), "conteudo", str("Conteúdo completo", 1_000_000),
                         "fora_do_padrao", Map.of("type", "boolean", "description", "Só se o dono pediu um caminho fora do padrão")),
                         "caminho", "conteudo"), ToolPolicy.ALLOW, false, (a, c) -> {
@@ -369,8 +371,31 @@ public class ModuleSkills {
                                 + String.join("\n- ", avisos)
                                 + "\nCorrija o caminho, ou repita com fora_do_padrao=true se o dono pediu exatamente esse caminho.";
                     }
-                    var n = svc.write(s(a, "caminho"), s(a, "conteudo"));
+                    var n = svc.writeAgente(s(a, "caminho"), s(a, "conteudo"));
                     return "Salvo: " + n.getPath() + " (" + n.getSizeBytes() + " bytes)";
+                });
+    }
+
+    @Bean
+    InternalSkill versoesDocSkill(DocService svc) {
+        return skill("versoes_doc", "Lista as versões anteriores de um README da área geomis/agente (documentação do agente), da mais nova para a mais antiga.",
+                obj(props("caminho", str("Caminho do README", 500)), "caminho"), ToolPolicy.ALLOW, false, (a, c) -> {
+                    var lista = svc.versoes(s(a, "caminho"));
+                    if (lista.isEmpty()) return "Sem versões anteriores.";
+                    StringBuilder sb = new StringBuilder();
+                    for (var v : lista) sb.append("versão ").append(v.id()).append(" | ").append(v.criadaEm()).append(" | ").append(v.bytes()).append(" bytes\n");
+                    return sb.toString().trim();
+                });
+    }
+
+    @Bean
+    InternalSkill restaurarDocSkill(DocService svc) {
+        return skill("restaurar_doc", "Restaura uma versão anterior de um README da área geomis/agente (use versoes_doc para ver os ids). "
+                        + "Só a pedido do dono; o conteúdo atual vira mais uma versão.",
+                obj(props("caminho", str("Caminho do README", 500), "versao", integer("Id da versão")), "caminho", "versao"),
+                ToolPolicy.ASK, false, (a, c) -> {
+                    var n = svc.restaurar(s(a, "caminho"), l(a, "versao"));
+                    return "Restaurado: " + n.getPath() + " (" + n.getSizeBytes() + " bytes)";
                 });
     }
 

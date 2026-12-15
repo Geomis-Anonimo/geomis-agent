@@ -11,6 +11,13 @@ import { Icon } from "@/components/icons";
  * (F2, Delete, setas) e arrastar para mover. Quem fala com o backend é a tela (views/docs.tsx).
  */
 
+/** Área reservada "geomis" (documentação do agente, REGRAS.md 15.3): travada na tela e na API; só o agente escreve. */
+export const AREA_TRAVADA = "geomis";
+export function travado(path: string | null | undefined): boolean {
+  return !!path && path.split("/")[0].trim().toLowerCase() === AREA_TRAVADA;
+}
+const MSG_TRAVADA = "Esta área é mantida pelo agente: peça a ele no chat para mudar a documentação.";
+
 export type DocNode = { name: string; path: string; folder: boolean; children: DocNode[] };
 
 export function buildTree(entries: DocEntry[]): DocNode[] {
@@ -130,6 +137,7 @@ export function DocTree({ entries, open, setOpen, activePath, busy, onOpenFile, 
   function startCreate(kind: "file" | "folder", base: string | null = selected) {
     const parent = targetFolder(base);
     setMenu(null);
+    if (travado(parent)) { onError(MSG_TRAVADA); return; }
     setOpen((o) => { const n = new Set(o); if (parent) { n.add(parent); ancestorsOf(parent).forEach((a) => n.add(a)); } return n; });
     setEdit({ kind, parent });
   }
@@ -138,6 +146,7 @@ export function DocTree({ entries, open, setOpen, activePath, busy, onOpenFile, 
     const e = path ? byPath.get(path) : null;
     setMenu(null);
     if (!e) return;
+    if (travado(e.path)) { onError(MSG_TRAVADA); return; }
     setEdit({ kind: "rename", path: e.path, folder: e.folder });
   }
 
@@ -145,6 +154,7 @@ export function DocTree({ entries, open, setOpen, activePath, busy, onOpenFile, 
     const e = path ? byPath.get(path) : null;
     setMenu(null);
     if (!e) return;
+    if (travado(e.path)) { onError(MSG_TRAVADA); return; }
     const dentro = entries.filter((x) => x.path.startsWith(e.path + "/")).length;
     const texto = e.folder
       ? `Apagar a pasta ${e.path}${dentro ? ` e os ${dentro} ${dentro === 1 ? "item" : "itens"} dentro dela` : " (vazia)"}?`
@@ -182,6 +192,7 @@ export function DocTree({ entries, open, setOpen, activePath, busy, onOpenFile, 
       if (!TEXT_EXT.test(segs[segs.length - 1])) return { error: "Só arquivos de texto (.md, .txt, .json, .yaml…)." };
     }
     const final = join(parent, segs.join("/"));
+    if (travado(final)) return { error: "O nome “geomis” é reservado: a área é mantida pelo agente." };
     if (final.split("/").length > MAX_DEPTH) return { error: `Pasta profunda demais (até ${MAX_DEPTH} níveis).` };
     if (renomeando) {
       if (final === e.path) return { same: true };
@@ -222,6 +233,7 @@ export function DocTree({ entries, open, setOpen, activePath, busy, onOpenFile, 
   async function move(from: string, destino: string) {
     const e = byPath.get(from);
     if (!e) return;
+    if (travado(from) || travado(destino)) { onError(MSG_TRAVADA); return; }
     const to = join(destino, from.split("/").pop()!);
     if (to === from || parentOf(from) === destino) return;
     if (to.startsWith(from + "/")) { onError("Não dá para mover uma pasta para dentro dela mesma."); return; }
@@ -288,8 +300,8 @@ export function DocTree({ entries, open, setOpen, activePath, busy, onOpenFile, 
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center gap-0.5 border-b border-line px-2 py-1" role="toolbar" aria-label="Ações da árvore">
         <span className="mr-auto min-w-0 truncate text-[11px] text-faint" title={`Destino de novo item: ${alvo || "raiz"}`}>{alvo || "raiz"}</span>
-        <button disabled={busy} onClick={() => startCreate("file")} className={tb} title="Novo arquivo" aria-label="Novo arquivo"><Icon name="file" className="h-3.5 w-3.5" />+</button>
-        <button disabled={busy} onClick={() => startCreate("folder")} className={tb} title="Nova pasta" aria-label="Nova pasta"><Icon name="folder" className="h-3.5 w-3.5" />+</button>
+        <button disabled={busy || travado(alvo)} onClick={() => startCreate("file")} className={tb} title="Novo arquivo" aria-label="Novo arquivo"><Icon name="file" className="h-3.5 w-3.5" />+</button>
+        <button disabled={busy || travado(alvo)} onClick={() => startCreate("folder")} className={tb} title="Nova pasta" aria-label="Nova pasta"><Icon name="folder" className="h-3.5 w-3.5" />+</button>
         <button onClick={collapseAll} className={tb} title="Recolher tudo" aria-label="Recolher tudo"><Icon name="shrink" className="h-3.5 w-3.5" /></button>
         <button disabled={busy} onClick={onRefresh} className={tb} title="Atualizar" aria-label="Atualizar"><Icon name="refresh" className="h-3.5 w-3.5" /></button>
       </div>
@@ -320,7 +332,7 @@ export function DocTree({ entries, open, setOpen, activePath, busy, onOpenFile, 
                   aria-selected={sel}
                   aria-expanded={n.folder ? isOpen : undefined}
                   data-path={n.path}
-                  draggable={!edit}
+                  draggable={!edit && !travado(n.path)}
                   onDragStart={(e) => { dragging.current = n.path; e.dataTransfer.setData("text/plain", n.path); e.dataTransfer.effectAllowed = "move"; }}
                   onDragEnd={() => { dragging.current = null; setDragOver(null); }}
                   onDragOver={(e) => { if (dragging.current && n.folder) { e.preventDefault(); e.stopPropagation(); setDragOver(n.path); } }}
@@ -342,6 +354,9 @@ export function DocTree({ entries, open, setOpen, activePath, busy, onOpenFile, 
                   {n.folder ? <Icon name="chevron" className={`h-3 w-3 shrink-0 text-faint transition ${isOpen ? "rotate-90" : ""}`} /> : <span className="w-3 shrink-0" />}
                   <Icon name={n.folder ? "folder" : "file"} className={`h-3.5 w-3.5 shrink-0 ${n.folder ? "text-accent" : "text-faint"}`} />
                   <span className="truncate">{n.name}</span>
+                  {(n.path === AREA_TRAVADA || n.path === `${AREA_TRAVADA}/agente`) && (
+                    <span className="ml-1 shrink-0 rounded border border-line px-1 text-[10px] text-faint" title={MSG_TRAVADA}>🔒 Mantida pelo agente</span>
+                  )}
                   <button
                     onClick={(e) => { e.stopPropagation(); openMenu(e, n.path); }}
                     className="ml-auto hidden shrink-0 rounded p-0.5 text-faint hover:text-ink group-hover:block"
@@ -364,13 +379,22 @@ export function DocTree({ entries, open, setOpen, activePath, busy, onOpenFile, 
           onClick={(e) => e.stopPropagation()}
           onContextMenu={(e) => e.preventDefault()}
         >
-          <MenuItem onClick={() => startCreate("file", menu.path)}>Novo arquivo</MenuItem>
-          <MenuItem onClick={() => startCreate("folder", menu.path)}>Nova pasta</MenuItem>
+          {!travado(menu.path) && (
+            <>
+              <MenuItem onClick={() => startCreate("file", menu.path)}>Novo arquivo</MenuItem>
+              <MenuItem onClick={() => startCreate("folder", menu.path)}>Nova pasta</MenuItem>
+            </>
+          )}
+          {travado(menu.path) && <p className="px-3 py-1 text-[11px] text-faint">🔒 Mantida pelo agente (somente leitura)</p>}
           {menu.path && (
             <>
-              <div className="my-1 border-t border-line" />
-              <MenuItem onClick={() => startRename(menu.path)} hint="F2">Renomear</MenuItem>
-              <MenuItem onClick={() => remove(menu.path)} hint="Del" danger>Apagar</MenuItem>
+              {!travado(menu.path) && (
+                <>
+                  <div className="my-1 border-t border-line" />
+                  <MenuItem onClick={() => startRename(menu.path)} hint="F2">Renomear</MenuItem>
+                  <MenuItem onClick={() => remove(menu.path)} hint="Del" danger>Apagar</MenuItem>
+                </>
+              )}
               <div className="my-1 border-t border-line" />
               <MenuItem onClick={() => copyPath(menu.path)}>Copiar caminho</MenuItem>
             </>

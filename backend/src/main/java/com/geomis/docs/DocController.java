@@ -24,13 +24,16 @@ public class DocController {
     public record CheckDto(List<String> avisos) {}
 
     private final DocService service;
+    private final AreaAgenteService area;
 
-    public DocController(DocService service) {
+    public DocController(DocService service, AreaAgenteService area) {
         this.service = service;
+        this.area = area;
     }
 
     @GetMapping("/tree")
     public List<EntryDto> tree() {
+        area.garantir(); // a área geomis/agente (mantida pelo agente) nasce para cada dono (REGRAS.md 15.3)
         return service.tree().stream().map(e -> new EntryDto(e.path(), e.folder(), e.sizeBytes(), e.updatedAt())).toList();
     }
 
