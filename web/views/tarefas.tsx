@@ -210,7 +210,7 @@ export function TarefasView() {
           onSaved={async (text) => { setEditing(null); setMsg({ kind: "ok", text }); await loadBoard(); await loadSquads(); }}
         />
       )}
-      {manage && <ManageSquads squads={squads} onClose={() => setManage(false)} onChanged={async () => { await loadSquads(); await loadBoard(); }} />}
+      {manage && <ManageSquads squads={squads} empresas={empresas} onClose={() => setManage(false)} onChanged={async () => { await loadSquads(); await loadBoard(); }} />}
     </div>
   );
 }
@@ -320,7 +320,9 @@ function TarefaForm({ squadId, projetos, initial, status, onClose, onSaved }: {
   );
 }
 
-function ManageSquads({ squads, onClose, onChanged }: { squads: Squad[]; onClose: () => void; onChanged: () => Promise<void> }) {
+const daPastaSistema = (pasta: string | null) => !!pasta && pasta.split("/")[0].trim().toLowerCase() === "sistema";
+
+function ManageSquads({ squads, empresas, onClose, onChanged }: { squads: Squad[]; empresas: Empresa[]; onClose: () => void; onChanged: () => Promise<void> }) {
   const [projetos, setProjetos] = useState<Projeto[]>([]);
   const [novoSquad, setNovoSquad] = useState({ slug: "", nome: "" });
   const [novoProjeto, setNovoProjeto] = useState({ squadId: squads[0]?.id ?? 0, slug: "", nome: "", contextoMd: "" });
@@ -347,11 +349,11 @@ function ManageSquads({ squads, onClose, onChanged }: { squads: Squad[]; onClose
           <ul className="mb-2 divide-y divide-line rounded-lg border border-line">
             {squads.map((s) => (
               <li key={s.id} className="flex items-center justify-between px-3 py-2 text-sm">
-                <span>{s.nome} <span className="font-mono text-[11px] text-faint">{s.slug}</span>{s.pasta && <span className="block truncate text-[11px] text-faint">📁 {s.pasta}</span>}</span>
-                <Button size="sm" variant="ghost" disabled={busy}
+                <span>{empresas.find((e) => e.id === s.empresaId)?.nome ? `${empresas.find((e) => e.id === s.empresaId)?.nome} › ` : ""}{s.nome} <span className="font-mono text-[11px] text-faint">{s.slug}</span>{s.pasta && <span className="block truncate text-[11px] text-faint">📁 {s.pasta}</span>}</span>
+                {daPastaSistema(s.pasta) ? <Badge>Mantido pelo agente</Badge> : <Button size="sm" variant="ghost" disabled={busy}
                   onClick={() => confirm(`Apagar o squad ${s.nome}? (só funciona sem projetos e tarefas)`) && run(async () => { await api(`squads/${s.id}`, { method: "DELETE" }); await onChanged(); }, "Squad apagado.")}>
                   Apagar
-                </Button>
+                </Button>}
               </li>
             ))}
           </ul>
@@ -373,10 +375,10 @@ function ManageSquads({ squads, onClose, onChanged }: { squads: Squad[]; onClose
                     onClick={() => run(async () => { await api(`projetos/${p.id}`, { method: "PUT", body: JSON.stringify({ squadId: p.squadId, slug: p.slug, nome: p.nome, descricao: p.descricao, contextoMd: p.contextoMd, arquivado: !p.arquivado }) }); await loadProjetos(); await onChanged(); })}>
                     {p.arquivado ? "Desarquivar" : "Arquivar"}
                   </Button>
-                  <Button size="sm" variant="ghost" disabled={busy}
+                  {!daPastaSistema(p.pasta) && <Button size="sm" variant="ghost" disabled={busy}
                     onClick={() => confirm(`Apagar o projeto ${p.nome}?`) && run(async () => { await api(`projetos/${p.id}`, { method: "DELETE" }); await loadProjetos(); await onChanged(); }, "Projeto apagado.")}>
                     Apagar
-                  </Button>
+                  </Button>}
                 </span>
               </li>
             ))}
