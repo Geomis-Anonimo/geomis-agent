@@ -662,7 +662,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
     (no backend, `write`/`mkdir` já criam os ancestrais). Arquivo sem extensão ganha `.md`. Arquivo novo abre no editor.
   - Renomear na árvore (campo com o nome atual selecionado, sem a extensão); aceita `/` para mover relativo à pasta do item.
   - Menu do botão direito (pasta e arquivo): Novo arquivo, Nova pasta, Renomear, Apagar, Copiar caminho. Fora dos itens:
-    só criar na raiz. Botão "⋯" na linha serve de menu no toque.
+    só criar na raiz. No celular (abaixo de `md`) cada linha mostra sempre um **lápis** (Renomear, só fora da área travada) e o "⋯" (menu); no desktop o "⋯" aparece ao passar o mouse.
   - Atalhos com a árvore em foco: F2 renomeia, Delete apaga (com confirmação; pasta diz quantos itens tem), ↑ ↓ navegam,
     → abre/entra, ← fecha/sobe, Enter abre arquivo ou alterna pasta.
   - Validação: nome vazio, `\ : * ? " < > |`, `.`/`..`, terminar em espaço ou ponto, mais de 12 níveis, arquivo que não é
