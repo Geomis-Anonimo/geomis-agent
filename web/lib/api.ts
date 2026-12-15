@@ -85,13 +85,15 @@ export type Session = { id: string; userAgent: string | null; createdAt: string;
 
 // ---------- MCP e ferramentas ----------
 export type McpServer = {
-  id: number; slug: string; name: string; url: string; authType: "none" | "bearer" | "header" | "headers" | "oauth"; authHeader: string | null;
+  id: number; slug: string; name: string; url: string; authType: "none" | "bearer" | "header" | "headers" | "oauth" | "azure_devops"; authHeader: string | null;
   credentialHint: string | null; headerNames: string[]; oauthScopes: string | null; oauthAuthorizeUrl: string | null;
   oauthTokenUrl: string | null; oauthConnected: boolean; enabledWeb: boolean; enabledWhatsapp: boolean;
   /** needs_auth = OAuth ainda não autorizado ou refresh recusado (botão Reconectar). */
   status: "ok" | "error" | "needs_auth";
   lastError: string | null; lastUsedAt: string | null; toolCount: number;
   traceActive: boolean; traceCount: number;
+  /** Azure DevOps: projeto padrão (opcional). */
+  defaultProject: string | null;
 };
 export type McpTraceEntry = { at: string; path: string; direction: string; method: string | null; id: string | null; status: number | null; protocolVersion: string | null; sessionId: string | null; body: string };
 export type Permission = "allow" | "ask" | "deny";

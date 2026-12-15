@@ -26,6 +26,8 @@ import java.util.stream.Collectors;
 @Service
 public class McpServerService {
     private static final Logger log = LoggerFactory.getLogger(McpServerService.class);
+    static final String AZURE = "azure_devops";
+    static final String AZURE_SLUG = "azure_devops";
     private static final Pattern HEADER_NAME = Pattern.compile("^[A-Za-z0-9-]{1,60}$");
     /** Cabeçalhos que não podem ser usados como "cabeçalho de autenticação personalizado". */
     private static final Set<String> FORBIDDEN_HEADERS = Set.of("host", "content-length", "content-type", "accept",
@@ -39,7 +41,13 @@ public class McpServerService {
     public record OAuthInput(String clientId, String clientSecret, String scopes, String authorizeUrl, String tokenUrl) {}
 
     public record CreateInput(String name, String url, String authType, String authHeader, String credential,
-                              boolean enabledWeb, boolean enabledWhatsapp, List<Header> headers, OAuthInput oauth) {
+                              boolean enabledWeb, boolean enabledWhatsapp, List<Header> headers, OAuthInput oauth,
+                              String defaultProject) {
+        public CreateInput(String name, String url, String authType, String authHeader, String credential,
+                           boolean enabledWeb, boolean enabledWhatsapp, List<Header> headers, OAuthInput oauth) {
+            this(name, url, authType, authHeader, credential, enabledWeb, enabledWhatsapp, headers, oauth, null);
+        }
+
         /** Sem cabeçalhos múltiplos nem OAuth (bearer, cabeçalho único, nenhuma). */
         public CreateInput(String name, String url, String authType, String authHeader, String credential,
                            boolean enabledWeb, boolean enabledWhatsapp) {
@@ -54,6 +62,14 @@ public class McpServerService {
     private final McpOAuth oauth;
     private final TransactionTemplate tx;
     private final McpTraceStore trace;
+    private AzureDevOpsApi.Transport azureTransport = AzureDevOpsApi.HTTP;
+    private AzureDevOpsApi.Sleeper azureSleeper = Thread::sleep;
+
+    /** Só para testes: simula a API do Azure DevOps. */
+    void useAzure(AzureDevOpsApi.Transport transport, AzureDevOpsApi.Sleeper sleeper) {
+        this.azureTransport = transport;
+        this.azureSleeper = sleeper;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     public McpServerService(McpServerRepository servers, ToolPermissionRepository permissions, CredentialCipher cipher,
@@ -83,9 +99,10 @@ public class McpServerService {
         if (servers.count() >= MAX_SERVERS) throw new BusinessException("Limite de " + MAX_SERVERS + " servidores MCP.");
         String name = in.name() == null ? "" : in.name().trim();
         if (name.isEmpty() || name.length() > 80) throw new BusinessException("Informe um nome de até 80 caracteres.");
-        URI uri = guard(in.url());
-
         String authType = in.authType() == null ? "none" : in.authType();
+        boolean azure = AZURE.equals(authType);
+        String urlOk = azure ? AzureDevOpsApi.normalizeOrg(in.url()) : guard(in.url()).toString();
+
         String header = null;
         Map<String, String> headerMap = null;
         OAuthInput oauthIn = null;
@@ -108,16 +125,18 @@ public class McpServerService {
                 oauth.checkUrl(oauthIn.authorizeUrl(), "URL de autorização");
                 oauth.checkUrl(oauthIn.tokenUrl(), "URL do token");
             }
+            case AZURE -> in = azureInput(in);
             default -> throw new BusinessException("Tipo de autenticação inválido.");
         }
 
-        String slug = ToolPolicy.slug(name);
+        String slug = azure ? AZURE_SLUG : ToolPolicy.slug(name);
         String base = slug;
         for (int i = 2; servers.existsBySlug(slug); i++) slug = ToolPolicy.slug(base + "_" + i);
 
-        McpServer s = new McpServer(slug, name, uri.toString(), "headers".equals(authType) ? "headers" : authType,
+        McpServer s = new McpServer(slug, name, urlOk, "headers".equals(authType) ? "headers" : authType,
                 "headers".equals(authType) ? null : header);
         s.setScope(in.enabledWeb(), in.enabledWhatsapp());
+        if (azure) s.setDefaultProject(blank(in.defaultProject()) ? null : in.defaultProject().trim());
         s = servers.save(s); // precisa do id para amarrar a credencial (AAD)
         if ("headers".equals(authType)) {
             s.setHeaderNames(header);
@@ -177,7 +196,8 @@ public class McpServerService {
         if ("oauth".equals(s.getAuthType()) || "headers".equals(s.getAuthType())) {
             throw new BusinessException("Este servidor tem mais de um segredo: remova e cadastre de novo.");
         }
-        requireCredential(credential);
+        if (AZURE.equals(s.getAuthType())) credential = AzureDevOpsApi.validPat(credential);
+        else requireCredential(credential);
         s.setCredential(cipher.encrypt(credential.trim(), aad(s)), CredentialCipher.hint(credential.trim()));
         return s;
     }
@@ -193,6 +213,12 @@ public class McpServerService {
     public McpClient.CallResult call(long serverId, String remoteName, Map<String, Object> args, boolean approved,
                                      Long approvalId) throws IOException {
         McpServer s = get(serverId);
+        if (AZURE.equals(s.getAuthType())) {
+            McpClient.CallResult r = azure(s).call(remoteName, args);
+            s.touch();
+            servers.save(s);
+            return r;
+        }
         McpClient c = client(s, approved ? "pós-aprovação" : "chat");
         c.setElicitationHandler(approved ? McpElicitation.approved(approvalId) : McpElicitation.unapproved());
         c.initialize();
@@ -200,6 +226,34 @@ public class McpServerService {
         s.touch();
         servers.save(s);
         return r;
+    }
+
+    // ---------- Azure DevOps ----------
+
+    /** "Testar conexão": lista os projetos que o PAT acessa. */
+    public List<String> testAzure(long id) {
+        McpServer s = get(id);
+        if (!AZURE.equals(s.getAuthType())) throw new BusinessException("Este servidor não é do Azure DevOps.");
+        try {
+            return azure(s).testarConexao();
+        } catch (IOException e) {
+            throw new BusinessException(HttpStatus.BAD_GATEWAY, "Não consegui conectar: " + safeMessage(e));
+        }
+    }
+
+    private AzureDevOps azure(McpServer s) {
+        String pat = cipher.decrypt(s.getCredentialEnc(), aad(s));
+        return new AzureDevOps(new AzureDevOpsApi(s.getUrl(), pat, azureTransport, azureSleeper), s.getDefaultProject());
+    }
+
+    private static CreateInput azureInput(CreateInput in) {
+        String pat = AzureDevOpsApi.validPat(in.credential());
+        String project = in.defaultProject() == null ? null : in.defaultProject().trim();
+        if (project != null && (project.length() > 200 || project.chars().anyMatch(Character::isISOControl))) {
+            throw new BusinessException("Projeto padrão inválido.");
+        }
+        return new CreateInput(in.name(), in.url(), in.authType(), in.authHeader(), pat, in.enabledWeb(), in.enabledWhatsapp(),
+                null, null, project);
     }
 
     // ---------- OAuth ----------
@@ -283,6 +337,10 @@ public class McpServerService {
     }
 
     private List<McpClient.RemoteTool> fetchTools(McpServer s) throws IOException {
+        if (AZURE.equals(s.getAuthType())) {
+            azure(s).testarConexao(); // valida URL, PAT e escopo mínimo (lista os projetos)
+            return AzureDevOps.tools();
+        }
         McpClient c = client(s, "reconexão");
         c.initialize();
         List<McpClient.RemoteTool> tools = c.listTools();

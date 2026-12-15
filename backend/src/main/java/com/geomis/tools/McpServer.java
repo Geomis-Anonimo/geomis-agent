@@ -63,6 +63,10 @@ public class McpServer {
     @Column(name = "oauth_tokens_enc", insertable = false, updatable = false)
     private String oauthTokensEnc;
 
+    /** Azure DevOps: projeto padrão (opcional) quando a ferramenta não recebe "projeto". */
+    @Column(name = "default_project")
+    private String defaultProject;
+
     @Column(name = "enabled_web", nullable = false)
     private boolean enabledWeb = true;
 
@@ -105,6 +109,7 @@ public class McpServer {
     public String getOauthScopes() { return oauthScopes; }
     public String getOauthAuthorizeUrl() { return oauthAuthorizeUrl; }
     public String getOauthTokenUrl() { return oauthTokenUrl; }
+    public String getDefaultProject() { return defaultProject; }
     public boolean isOauthConnected() { return oauthTokensEnc != null; }
     public boolean isEnabledWeb() { return enabledWeb; }
     public boolean isEnabledWhatsapp() { return enabledWhatsapp; }
@@ -114,6 +119,7 @@ public class McpServer {
     public OffsetDateTime getCreatedAt() { return createdAt; }
 
     public void setCredential(String enc, String hint) { this.credentialEnc = enc; this.credentialHint = hint; }
+    public void setDefaultProject(String project) { this.defaultProject = project; }
     public void setHeaderNames(String names) { this.headerNames = names; }
     public void setOauth(String clientIdEnc, String clientSecretEnc, String scopes, String authorizeUrl, String tokenUrl) {
         this.oauthClientIdEnc = clientIdEnc;
