@@ -639,6 +639,10 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - `BLOQUEADO` exige motivo (apagado ao sair); `concluida_em` preenchido ao entrar em `FEITO`.
 - Tags: minúsculas, sem espaço, até 30 caracteres, sem repetir. Link: `http(s)://` ou caminho `.md` dos Documentos.
 - Squad/projeto arquivado não aceita tarefa nova; com filhos não pode ser apagado (arquive antes).
+- **Sem time duplicado**: time (ou projeto) arquivado porque perdeu a pasta (inclusive o solto por um move) e que volta com o
+  **mesmo nome** na mesma empresa (projeto: no mesmo time) é **reaproveitado** pela sincronização (mesmo id, mesmo slug,
+  desarquiva), em vez de nascer outro com sufixo `-2`. Criar time na mão (`criar_squad`, API) com nome já existente
+  (sem diferenciar maiúsculas) é recusado com 409. Time/projeto arquivado na mão nunca é reaproveitado.
 - Ordem calculada pelo backend: arrastar no board chama `/mover` e renumera a coluna.
 - Sem time não existe tarefa: board vazio explica o padrão de pastas e abre "Times e projetos". O agente também
   cria time e projeto na mão (`criar_squad`, `criar_projeto`), mas o caminho normal é criar a pasta em Documentos.

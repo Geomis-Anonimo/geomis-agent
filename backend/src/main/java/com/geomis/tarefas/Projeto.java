@@ -55,6 +55,11 @@ public class Projeto {
     public void soltarPasta() { this.pasta = null; }
     public void setContextoMd(String contextoMd) { this.contextoMd = contextoMd; }
 
+    /** Mesma ideia de {@link Squad#reaproveitavel}: projeto sem pasta, arquivado por ela ter sumido, do mesmo time e nome. */
+    public boolean reaproveitavel(Long squadId, String nome) {
+        return pasta == null && pastaAusente && this.squadId.equals(squadId) && this.nome.equalsIgnoreCase(nome);
+    }
+
     public void presente() { if (pastaAusente) { pastaAusente = false; arquivado = false; } }
     public void ausente() { if (!pastaAusente) { pastaAusente = true; arquivado = true; } }
     /** README da pasta apareceu e o projeto ainda não tem documento: passa a usar o README. */
@@ -68,6 +73,7 @@ public class Projeto {
     public String getDescricao() { return descricao; }
     public String getContextoMd() { return contextoMd; }
     public boolean isArquivado() { return arquivado; }
+    public boolean isPastaAusente() { return pastaAusente; }
 
     public String getOwner() { return owner; }
 }

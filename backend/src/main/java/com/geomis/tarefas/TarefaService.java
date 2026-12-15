@@ -43,6 +43,9 @@ public class TarefaService {
         if (id == null ? squads.existsBySlug(slug) : squads.existsBySlugAndIdNot(slug, id)) {
             throw new BusinessException(HttpStatus.CONFLICT, "Já existe um squad com o slug " + slug + ".");
         }
+        if (id == null && squads.findAllByOrderByOrdemAscNomeAsc().stream().anyMatch(x -> x.getNome().equalsIgnoreCase(nome))) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Já existe um squad com o nome " + nome + ". Use o que já existe em vez de criar outro.");
+        }
         Squad s = id == null ? new Squad(slug, nome, in.ordem() == null ? 0 : in.ordem()) : squad(id);
         s.editar(slug, nome, in.ordem() == null ? s.getOrdem() : in.ordem(), Boolean.TRUE.equals(in.arquivado()));
         return squads.save(s);
