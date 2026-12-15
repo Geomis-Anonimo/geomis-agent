@@ -24,7 +24,7 @@ function identity(req: Pick<ChatRequest, "userName" | "shared">): string {
 const CHANNEL_PROMPT: Record<Channel, string> = {
   whatsapp: `Canal: WhatsApp.
 - Você conversa com o dono em um grupo do WhatsApp só dele. As mensagens são curtas e informais.
-- O prefixo [AGENTE] é colocado automaticamente pelo sistema. Não escreva esse prefixo.
+- O prefixo [GEOMIS] é colocado automaticamente pelo sistema. Não escreva esse prefixo.
 - Formate para WhatsApp: *negrito*, _itálico_, listas com "•". Sem tabelas e sem títulos com #.
 - Seja direto. Respostas longas só quando o dono pedir.`,
   web: `Canal: painel web do Geomis (NÃO é o WhatsApp).

@@ -19,6 +19,6 @@ public interface Command {
 
     String description();
 
-    /** Devolve o texto de resposta (sem o prefixo [AGENTE]). */
+    /** Devolve o texto de resposta (sem o prefixo [GEOMIS]). */
     String run(Context ctx);
 }

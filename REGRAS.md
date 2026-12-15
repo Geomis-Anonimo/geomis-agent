@@ -83,9 +83,9 @@ Regras:
 ### 4.3 Separação dono × agente
 Como o agente usa o WhatsApp do dono, todas as mensagens chegam como `fromMe = true`. A separação é feita assim:
 
-1. **Todo** envio do agente começa com `[AGENTE]`.
+1. **Todo** envio do agente começa com `[GEOMIS]`.
 2. O **ID** de toda mensagem enviada pelo agente é salvo (`agent_sent_message`) e ignorado quando volta pelo webhook (anti-loop).
-3. Mensagem no grupo do agente que começa com `[AGENTE]` também é ignorada (segunda checagem).
+3. Mensagem no grupo do agente que começa com `[GEOMIS]` (ou `[AGENTE]`) também é ignorada (segunda checagem).
 
 ### 4.4 Fluxo de uma mensagem que chega
 
@@ -93,7 +93,7 @@ Como o agente usa o WhatsApp do dono, todas as mensagens chegam como `fromMe = t
 webhook (messages.upsert)
  ├─ ID está em agent_sent_message?            → ignora
  ├─ é no grupo do agente?
- │   ├─ não é do dono ou começa com [AGENTE]? → ignora
+ │   ├─ não é do dono ou começa com [GEOMIS]? → ignora
  │   ├─ 1ª palavra é comando cadastrado?      → CommandHandler (Java, 0 token)
  │   ├─ começa com "--Monitoramento pelo Agente--"? → parser + validação (Java, 0 token)
  │   ├─ parece comando mas não existe?        → sugestão "você quis dizer" (Java, 0 token)
@@ -236,7 +236,7 @@ Squad e projeto são achados pelo slug ou pelo nome, sem acento. Comandos de rem
 
 ## 9. Padrões de resposta do agente
 
-- Toda mensagem do agente começa com `[AGENTE]`.
+- Toda mensagem do agente começa com `[GEOMIS]`.
 - Sucesso: `✅`; remoção: `🗑️`; lista: `📋`; alerta: `🔔`; erro: `⚠️`.
 - Listas sempre numeradas com `#<id>`, para usar em `/remover-monitoramento <id>`.
 
