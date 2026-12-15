@@ -242,6 +242,8 @@ public class EvolucaoService {
         requireConfigured();
         Pedido p = pedido(id);
         if (!Pedido.APROVADO.equals(p.getStatus()) || p.getMergeSha() == null) throw new BusinessException("Só dá para voltar um pedido aprovado.");
+        if (!pedidos.findFirstByStatusOrderByCriadoEmDesc(Pedido.APROVADO).map(u -> u.getId().equals(p.getId())).orElse(false))
+            throw new BusinessException("Só dá para voltar a versão do último pedido aprovado.");
         try {
             String anterior = github.lastDeployedBefore(p.getMergeSha());
             if (anterior == null) throw new BusinessException("Não achei uma versão anterior publicada para voltar.");

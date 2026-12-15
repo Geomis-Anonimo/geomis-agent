@@ -14,5 +14,7 @@ public interface PedidoRepository extends JpaRepository<Pedido, UUID> {
     /** Pedidos encerrados (feitos): paginados, o mais recente primeiro. */
     List<Pedido> findByStatusInOrderByCriadoEmDesc(Collection<String> fechados, Pageable page);
     List<Pedido> findByStatus(String status);
+    /** O aprovado mais recente (só ele pode ser revertido). */
+    java.util.Optional<Pedido> findFirstByStatusOrderByCriadoEmDesc(String status);
     boolean existsByStatusNotIn(Collection<String> fechados);
 }
