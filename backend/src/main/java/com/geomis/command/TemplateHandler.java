@@ -8,6 +8,6 @@ public interface TemplateHandler {
     /** A primeira linha é o cabeçalho deste modelo? */
     boolean matches(String text);
 
-    /** Valida e salva. Devolve a resposta (sem o prefixo [AGENTE]). */
+    /** Valida e salva. Devolve a resposta (sem o prefixo [GEOMIS]). */
     String handle(String text);
 }

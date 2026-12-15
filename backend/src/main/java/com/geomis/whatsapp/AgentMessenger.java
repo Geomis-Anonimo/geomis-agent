@@ -6,13 +6,19 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * Único ponto de envio do agente: prefixa [AGENTE], registra o ID (anti-loop) e só envia
+ * Único ponto de envio do agente: prefixa [GEOMIS], registra o ID (anti-loop) e só envia
  * onde a {@link SendPolicy} permite (grupo do agente só seu, ou conversa com escrita liberada).
  */
 @Component
 public class AgentMessenger {
     private static final Logger log = LoggerFactory.getLogger(AgentMessenger.class);
-    public static final String PREFIX = "[AGENTE]";
+    public static final String PREFIX = "[GEOMIS]";
+    /** Prefixo antigo: mensagens já enviadas com ele continuam sendo reconhecidas como do agente. */
+    public static final String LEGACY_PREFIX = "[AGENTE]";
+
+    public static boolean hasAgentPrefix(String text) {
+        return text != null && (text.startsWith(PREFIX) || text.startsWith(LEGACY_PREFIX));
+    }
 
     private final EvolutionClient evolution;
     private final AgentSentMessageRepository sent;
@@ -40,7 +46,7 @@ public class AgentMessenger {
             log.warn("Envio bloqueado: o agente não tem permissão de escrita nessa conversa ({} caracteres).", text.length());
             return false;
         }
-        String body = text.startsWith(PREFIX) ? text : PREFIX + " " + text;
+        String body = hasAgentPrefix(text) ? text : PREFIX + " " + text;
         try {
             String id = evolution.sendText(jid, body);
             if (id != null) sent.save(new AgentSentMessage(id));

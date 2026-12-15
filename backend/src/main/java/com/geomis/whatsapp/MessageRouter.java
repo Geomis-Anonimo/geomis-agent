@@ -71,7 +71,7 @@ public class MessageRouter {
 
         Optional<String> agentGroup = settings.agentGroupJid();
         if (agentGroup.isPresent() && agentGroup.get().equals(msg.chatJid())) {
-            if (!msg.fromMe() || text.startsWith(AgentMessenger.PREFIX)) return;
+            if (!msg.fromMe() || AgentMessenger.hasAgentPrefix(text)) return;
             // Grupo do agente com outras pessoas: não lê nem responde (o painel mostra o aviso)
             if (policy.agentGroupIsShared()) return;
             // fila de uma thread: mantém a ordem da conversa com o agente
