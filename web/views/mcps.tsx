@@ -174,7 +174,11 @@ export function McpsView() {
                   <dt className="text-faint">Prefixo</dt><dd className="font-mono">{s.slug}__</dd>
                   <dt className="text-faint">Credencial</dt>
                   <dd className="flex flex-wrap items-center gap-2">
-                    {s.authType === "none" ? "nenhuma" : s.authType === "oauth" ? <>
+                    {s.authType === "none" ? "nenhuma" : s.authType === "azure_devops" ? <>
+                      <span className="font-mono">{s.credentialHint}</span><span className="text-faint">(PAT do Azure DevOps)</span>
+                      <button className="text-accent hover:underline" onClick={() => { const c = prompt("Novo PAT (fica criptografado; nunca é mostrado de novo):"); if (c) run(async () => { await api(`mcp/servers/${s.id}/credential`, { method: "PUT", body: JSON.stringify({ credential: c }) }); await load(); }, "PAT trocado."); }}>trocar</button>
+                      <button className="text-accent hover:underline" disabled={busy} onClick={() => run(async () => { const t = await api<{ projects: string[] }>(`mcp/servers/${s.id}/test`, { method: "POST" }); setMsg({ kind: "ok", text: `Conexão ok. ${t.projects.length} projeto(s): ${t.projects.slice(0, 15).join(", ")}${t.projects.length > 15 ? "…" : ""}` }); })}>Testar conexão</button>
+                    </> : s.authType === "oauth" ? <>
                       <span>OAuth 2.0 · {s.oauthConnected ? "conta conectada" : "não autorizado"}</span>
                       <Button size="sm" variant={s.status === "needs_auth" ? "primary" : "ghost"} disabled={busy} onClick={() => run(() => authorize(s.id))}>{s.oauthConnected ? "Reconectar" : "Autorizar"}</Button>
                     </> : s.authType === "headers" ? <>
@@ -182,6 +186,7 @@ export function McpsView() {
                     </> : <><span className="font-mono">{s.credentialHint}</span><span className="text-faint">({s.authType === "bearer" ? "Bearer" : s.authHeader})</span>
                       <button className="text-accent hover:underline" onClick={() => { const c = prompt("Nova credencial (fica criptografada; nunca é mostrada de novo):"); if (c) run(async () => { await api(`mcp/servers/${s.id}/credential`, { method: "PUT", body: JSON.stringify({ credential: c }) }); await load(); }, "Credencial trocada."); }}>trocar</button></>}
                   </dd>
+                  {s.authType === "azure_devops" && <><dt className="text-faint">Projeto padrão</dt><dd>{s.defaultProject || "—"}</dd></>}
                   {s.authType === "oauth" && <><dt className="text-faint">Escopos</dt><dd className="break-all font-mono">{s.oauthScopes || "—"}</dd></>}
                   <dt className="text-faint">Ferramentas</dt><dd>{s.toolCount}</dd>
                   <dt className="text-faint">Último uso</dt><dd>{fmt(s.lastUsedAt)}</dd>
@@ -329,7 +334,7 @@ export function McpsView() {
 type HeaderRow = { name: string; value: string };
 
 function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: (name: string, oauthError?: string) => void }) {
-  const [f, setF] = useState({ name: "", url: "https://", authType: "bearer", credential: "", enabledWeb: true, enabledWhatsapp: false });
+  const [f, setF] = useState({ name: "", url: "https://", authType: "bearer", credential: "", defaultProject: "", enabledWeb: true, enabledWhatsapp: false });
   const [headers, setHeaders] = useState<HeaderRow[]>([{ name: "", value: "" }]);
   const [o, setO] = useState({ clientId: "", clientSecret: "", scopes: "", authorizeUrl: "", tokenUrl: "" });
   const { busy, msg, run } = useAction();
@@ -339,6 +344,7 @@ function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: (name: 
   function body() {
     const base = { name: f.name, url: f.url, authType: f.authType, enabledWeb: f.enabledWeb, enabledWhatsapp: f.enabledWhatsapp };
     if (f.authType === "bearer") return { ...base, credential: f.credential };
+    if (f.authType === "azure_devops") return { ...base, credential: f.credential, defaultProject: f.defaultProject || null };
     if (f.authType === "headers") return { ...base, headers };
     if (f.authType === "oauth") return { ...base, oauth: { ...o, authorizeUrl: o.authorizeUrl || null, tokenUrl: o.tokenUrl || null } };
     return base;
@@ -357,13 +363,14 @@ function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: (name: 
       }}>
         <Field label="Nome"><input required maxLength={80} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Doop" className={inputCls} /></Field>
         <Field label="Endereço (HTTPS)" hint="Só https://. Endereços internos da VPS são recusados.">
-          <input required type="url" pattern="https://.*" maxLength={500} value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} className={inputCls} />
+          <input required type="url" pattern={f.authType === "azure_devops" ? "https://dev\\.azure\\.com/[A-Za-z0-9][A-Za-z0-9._-]*/?" : "https://.*"} maxLength={500} value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} className={inputCls} />
         </Field>
         <Field label="Autenticação">
           <select value={f.authType} onChange={(e) => setF({ ...f, authType: e.target.value })} className={inputCls}>
             <option value="bearer">Token (Authorization: Bearer)</option>
             <option value="headers">Cabeçalhos próprios (um ou mais)</option>
             <option value="oauth">OAuth 2.0 (ex.: Google Calendar)</option>
+            <option value="azure_devops">Azure DevOps (URL da organização + PAT)</option>
             <option value="none">Nenhuma</option>
           </select>
         </Field>
@@ -371,6 +378,17 @@ function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: (name: 
           <Field label="Credencial" hint="Criptografada no banco (AES-256-GCM). Nunca vai para o modelo nem volta para a tela.">
             <input required type="password" maxLength={4000} value={f.credential} onChange={(e) => setF({ ...f, credential: e.target.value })} autoComplete="off" className={inputCls} />
           </Field>
+        )}
+        {f.authType === "azure_devops" && (
+          <div className="space-y-3 rounded-lg border border-line p-3">
+            <p className="text-[11px] text-faint">Use o endereço da organização, ex.: https://dev.azure.com/minha-empresa. Crie um PAT com os escopos Work Items (Read &amp; Write), Code (Read), Build (Read) e Project and Team (Read). Ao conectar, o Geomis lista os projetos para testar.</p>
+            <Field label="PAT" hint="Criptografado no banco (AES-256-GCM). Nunca vai para o modelo nem volta para a tela.">
+              <input required type="password" maxLength={200} value={f.credential} onChange={(e) => setF({ ...f, credential: e.target.value })} autoComplete="off" className={inputCls} />
+            </Field>
+            <Field label="Projeto padrão (opcional)" hint="Usado quando o pedido não diz o projeto.">
+              <input maxLength={200} value={f.defaultProject} onChange={(e) => setF({ ...f, defaultProject: e.target.value })} className={inputCls} />
+            </Field>
+          </div>
         )}
         {f.authType === "headers" && (
           <div className="space-y-2">

@@ -24,7 +24,10 @@ public class ToolsController {
                                       @NotNull Boolean enabledWeb,
                                       @NotNull Boolean enabledWhatsapp,
                                       @Size(max = McpServerService.MAX_HEADERS) List<@Valid HeaderRequest> headers,
-                                      @Valid OAuthRequest oauth) {}
+                                      @Valid OAuthRequest oauth,
+                                      @Size(max = 200) String defaultProject) {}
+
+    public record AzureTestDto(List<String> projects) {}
 
     public record HeaderRequest(@Size(max = 60) String name, @Size(max = 4000) String value) {}
 
@@ -46,7 +49,7 @@ public class ToolsController {
                             String credentialHint, List<String> headerNames, String oauthScopes,
                             String oauthAuthorizeUrl, String oauthTokenUrl, boolean oauthConnected, boolean enabledWeb, boolean enabledWhatsapp,
                             String status, String lastError, OffsetDateTime lastUsedAt, long toolCount,
-                            boolean traceActive, int traceCount) {}
+                            boolean traceActive, int traceCount, String defaultProject) {}
 
     public record TraceStatusDto(boolean active, int count, OffsetDateTime expiresAt) {}
 
@@ -86,13 +89,20 @@ public class ToolsController {
                 r.credential(), r.enabledWeb(), r.enabledWhatsapp(),
                 r.headers() == null ? null : r.headers().stream().map(h -> new McpServerService.Header(h.name(), h.value())).toList(),
                 r.oauth() == null ? null : new McpServerService.OAuthInput(r.oauth().clientId(), r.oauth().clientSecret(),
-                        r.oauth().scopes(), r.oauth().authorizeUrl(), r.oauth().tokenUrl())));
+                        r.oauth().scopes(), r.oauth().authorizeUrl(), r.oauth().tokenUrl()),
+                r.defaultProject()));
         return dto(s, catalog.all());
     }
 
     @PostMapping("/mcp/servers/{id}/refresh")
     public ServerDto refresh(@PathVariable long id) {
         return dto(servers.refresh(id), catalog.all());
+    }
+
+    /** Azure DevOps: "Testar conexão" lista os projetos que o PAT acessa. */
+    @PostMapping("/mcp/servers/{id}/test")
+    public AzureTestDto test(@PathVariable long id) {
+        return new AzureTestDto(servers.testAzure(id));
     }
 
     /** Autorizar/Reconectar: devolve a URL da tela de consentimento; o painel leva o navegador até ela. */
@@ -193,6 +203,6 @@ public class ToolsController {
                 s.getHeaderNames() == null || s.getHeaderNames().isBlank() ? List.of() : List.of(s.getHeaderNames().split(",")),
                 s.getOauthScopes(), s.getOauthAuthorizeUrl(), s.getOauthTokenUrl(), s.isOauthConnected(),
                 s.isEnabledWeb(), s.isEnabledWhatsapp(), s.getStatus(), s.getLastError(), s.getLastUsedAt(), count,
-                trace.active(), trace.count());
+                trace.active(), trace.count(), s.getDefaultProject());
     }
 }

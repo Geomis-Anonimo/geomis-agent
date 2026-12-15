@@ -317,7 +317,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 | Evolution → backend | Segredo no caminho do webhook |
 | backend → agente | `X-Internal-Token` em **toda** rota, inclusive `/health` |
 | agente → backend | `X-Agent-Token` (só `/internal/tools/execute`) + `runId` válido da execução |
-| backend → servidor MCP | Credencial do servidor (descriptografada só na hora da chamada), só HTTPS |
+| backend → servidor MCP | Credencial do servidor (descriptografada só na hora da chamada), só HTTPS (Azure DevOps: só `dev.azure.com`) |
 | web → backend (sites) | `X-Service-Token` em `/sites-serve/*`; o acesso do visitante é um token assinado só daquele site |
 | backend → GitHub | Token fine-grained só do monorepo, escrevendo apenas na branch `sites` |
 | backend → Discord / push | URL do webhook criptografada no banco; push com assinatura VAPID |
@@ -510,6 +510,26 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - Toda chamada vira uma linha em `tool_event` (ferramenta, resumo de até 300 caracteres dos dados e do resultado, status, provedor, modelo).
 - Junto com o histórico, o backend manda ao agente o **estado de trabalho**: as últimas 15 ações com ferramentas desde o último `/reiniciar-conversa`. Trocar de Claude para OpenAI no meio de uma tarefa continua de onde parou.
 - O estado dos próprios MCPs (um canvas, um repositório) fica no servidor MCP; não depende do modelo.
+
+### 12.8 Azure DevOps (integração própria)
+- O MCP remoto da Microsoft só aceita clientes liberados por ela e o oficial local é stdio; por isso o Geomis fala **direto com a API REST do Azure DevOps (nuvem)** usando **PAT**.
+  Aparece na tela de MCPs como um servidor comum (`auth_type = azure_devops`, slug fixo `azure_devops`, ferramentas `azure_devops__*`) e passa pelo **mesmo caminho**
+  de permissão, registro e aprovação (12.3–12.5). Não usa o `McpClient`: `McpServerService` desvia para `AzureDevOps`/`AzureDevOpsApi` (`fetchTools` e `call`).
+- **Conexão**: URL da organização (**só** `https://dev.azure.com/<org>`, qualquer outro endereço é recusado — o PAT nunca vai para outro host), PAT e projeto padrão (opcional, coluna `mcp_server.default_project`).
+  O PAT é criptografado como as outras credenciais (AES-256-GCM, amarrado ao id do servidor), a API só devolve `••••xxxx`, nunca vai ao modelo nem ao log. Cadastrar e **Atualizar** listam os projetos
+  (se falhar, não salva); o botão **Testar conexão** (`POST /api/mcp/servers/{id}/test`) mostra os projetos. Trocar o PAT: "trocar" no cartão. Cada dono tem a **própria** conexão (isolamento por dono, seção 19).
+- **Ferramentas** (só em português, argumentos `projeto`, `limite` padrão 50 / máx. 200, `pular`; a resposta traz `tem_mais` e `proximo_pular` para "carregar mais"; toda linha traz `link` do item/PR/commit/build):
+  - Boards: `listar_projetos`, `listar_work_items` (projeto, tipo, estado, responsável — `eu` = `@Me` —, iteração, área, texto; vira WIQL com aspas escapadas), `ver_work_item` (campos, descrição, links, comentários recentes),
+    `criar_work_item`, `atualizar_work_item`, `comentar_work_item`, `listar_iteracoes` (atual e próximas).
+  - Repos (leitura): `listar_repositorios`, `listar_branches` (último commit), `listar_commits` (repo, branch, autor, período), `listar_pull_requests` (repo, estado, autor), `ver_pull_request`.
+  - Pipelines (leitura): `listar_pipelines`, `listar_execucoes` (pipeline, branch, status, resultado; traz número, hash `sourceVersion`, quem disparou, início/fim, link), `ultimo_build` (padrão: último **bem-sucedido**; pipeline opcional; filtro de branch),
+    `resumo_ultimos_builds` (tabela com o último build de cada pipeline de **todos** os projetos do PAT), `ver_build` (etapas com falha, nomes dos artefatos).
+  - **Não existem** ferramentas de exclusão, disparo de pipeline, push, merge ou aprovação de PR.
+- **Permissões padrão**: leitura = **Liberada**; `criar_work_item`, `atualizar_work_item` e `comentar_work_item` = **Perguntar antes** (o dono ajusta na tela de Ferramentas). Texto livre que o modelo manda para campos HTML (descrição, comentário) é escapado.
+- **Erros**: 401 (ou 203/HTML de login) = PAT inválido/expirado; 403 = PAT sem permissão. A mensagem diz o **escopo** que falta: Work Items (Read / Read & Write), Code (Read), Build (Read) ou Project and Team (Read).
+  **429**: espera o `Retry-After` (até 20 s) e tenta de novo, no máximo 3 tentativas; esperas maiores ou esgotadas viram aviso "tente de novo em N s". Sem redirecionamento; resposta acima de 2 MB é recusada; mensagens de erro nunca levam o PAT.
+- **Paralelismo**: `resumo_ultimos_builds` (e a listagem de pipelines de todos os projetos) fazem chamadas em paralelo com **no máximo 5 ao mesmo tempo**; falha de um projeto/pipeline (ex.: 403) vira uma linha com o erro, sem derrubar o resumo (401 derruba tudo). Até 100 projetos.
+- **Fora do escopo**: Azure DevOps Server (instalado na empresa), Releases clássicos, logs completos de build, download de artefatos. Limites conhecidos: `pular` até 1000; filtro de autor em PRs é aplicado depois da página; `listar_work_items` não aceita WIQL livre.
 
 ## 13. Painel (web)
 
