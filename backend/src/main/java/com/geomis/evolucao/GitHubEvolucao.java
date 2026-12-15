@@ -200,6 +200,19 @@ public class GitHubEvolucao {
         return out;
     }
 
+    /** Texto de um arquivo do repositório num commit (null se não existir ou for grande demais). Só caminho simples. */
+    public String fileText(String path, String ref) throws IOException {
+        if (path == null || !path.matches("^[A-Za-z0-9_./-]{1,200}$") || path.contains("..")) throw new IllegalArgumentException("Caminho inválido");
+        if (ref == null || !ref.matches("^[0-9a-f]{7,64}$")) throw new IllegalArgumentException("Commit inválido");
+        HttpResponse<String> r = send("GET", "/repos/" + repo + "/contents/" + path + "?ref=" + ref, null);
+        if (r.statusCode() == 404) return null;
+        check(r, "ler " + path);
+        Map<String, Object> m = MiniJson.parseObject(r.body());
+        if (!(m.get("content") instanceof String c) || !"base64".equals(m.get("encoding"))) return null;
+        byte[] data = java.util.Base64.getMimeDecoder().decode(c);
+        return data.length > 20_000 ? null : new String(data, StandardCharsets.UTF_8);
+    }
+
     /** Squash merge, só se a cabeça do PR ainda for exatamente o commit testado. Devolve o sha do merge. */
     public String merge(int number, String expectedHeadSha, String title) throws IOException {
         Map<String, Object> r = post("/repos/" + repo + "/pulls/" + number + "/merge",

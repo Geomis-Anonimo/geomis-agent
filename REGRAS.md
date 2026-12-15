@@ -662,7 +662,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
     (no backend, `write`/`mkdir` já criam os ancestrais). Arquivo sem extensão ganha `.md`. Arquivo novo abre no editor.
   - Renomear na árvore (campo com o nome atual selecionado, sem a extensão); aceita `/` para mover relativo à pasta do item.
   - Menu do botão direito (pasta e arquivo): Novo arquivo, Nova pasta, Renomear, Apagar, Copiar caminho. Fora dos itens:
-    só criar na raiz. Botão "⋯" na linha serve de menu no toque.
+    só criar na raiz. No celular (abaixo de `md`) cada linha mostra sempre um **lápis** (Renomear, só fora da área travada) e o "⋯" (menu); no desktop o "⋯" aparece ao passar o mouse.
   - Atalhos com a árvore em foco: F2 renomeia, Delete apaga (com confirmação; pasta diz quantos itens tem), ↑ ↓ navegam,
     → abre/entra, ← fecha/sobe, Enter abre arquivo ou alterna pasta.
   - Validação: nome vazio, `\ : * ? " < > |`, `.`/`..`, terminar em espaço ou ponto, mais de 12 níveis, arquivo que não é
@@ -735,16 +735,24 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   (e a grafia antiga `geomis-techonologies/agente`) e a pasta configurada na rodada 1 (`app_setting` `doc_agente_pasta`, zerada depois).
   Roda ao subir e ao abrir Documentos. Se `Sistema/Módulos` já existir só com os modelos criados pelo core, eles são trocados pelo conteúdo do dono;
   se já tiver conteúdo próprio (agente ou dono), nada é movido e fica um aviso no log. Os módulos que faltam são completados depois.
-- **Evoluções** (seção 18): o pedido tem o campo opcional **Módulo** (coluna `evolucao_pedido.modulo`, opções = módulos acima) e o modelo de pedido novo traz na Entrega "Atualizar o README do módulo em `Sistema/Módulos/projects/<modulo>/`".
-  O agente de código **não** grava em Documentos (só no repositório).
+- **Evoluções** (seção 18): o pedido tem o campo opcional **Módulo** (coluna `evolucao_pedido.modulo`, opções = módulos acima).
+  **Quem mantém a documentação é o agente de código**, que é quem sabe o que mudou: o dono não precisa mandar outro chat atualizar
+  nem gastar tokens com isso. Em toda mudança de comportamento ele cria ou atualiza `docs-sistema/<modulo>.md` no próprio PR (um arquivo
+  por módulo tocado, até 5; módulo em minúsculas, números e hífen). A regra vai em todo pedido enviado ao workflow
+  (`EvolucaoTexto.REGRA_DOCUMENTACAO`; fica no backend porque uma rodada não consegue alterar `.github/workflows`, o push é recusado).
+  Formato da nota: `## Estado atual` (texto completo e atual, **substitui** o anterior) e `## Histórico` (uma frase; o sistema põe data e
+  título); opcionais `## O que faz hoje`, `## Regras`, `## Limitações conhecidas`, `## Backlog / ideias` (**só entram linhas que ainda
+  não existem**). O agente de código só escreve no repositório; quem grava em Documentos é o backend.
 - **Ao aprovar (merge)** o backend, depois do commit e em segundo plano (`DocAgenteAtualizacao`), como o dono do pedido:
-  1. com módulo: manda o resumo final (última resposta do agente de código) ao Geomis como tarefa interna (conversa
-     `web:evolucao-<id>`) para atualizar o README (Estado atual, Limitações, Histórico com data, título e branch). Só conta como feito
-     se o README mudou de fato;
-  2. sem módulo, ou se a atualização falhar (sem chave de IA, erro, README não mudou): cria a tarefa **"Atualizar README do módulo
-     após evolução: <título>"** no projeto da pasta do módulo (ou no time da pasta da documentação, o mais próximo), com `link` para o
-     README e o resumo na descrição. Sem time no board para a pasta, só avisa;
-  3. avisa o dono pelo evento **Evoluções** (seção 16) e registra uma fala do sistema no pedido dizendo o que foi feito.
+  1. se o PR trouxe notas `docs-sistema/<modulo>.md` (lidas do commit testado por `GitHubEvolucao.fileText`): grava cada uma direto
+     em `Sistema/Módulos/projects/<modulo>/README.md` (`DocNotaMesclar`, sem chat e sem IA), com `DocService.writeAgente` (o README
+     anterior vira versão restaurável). README que não existe nasce pelo modelo. Rodar a mesma nota duas vezes não duplica linhas;
+  2. sem nota (ou se nenhuma pôde ser gravada), com módulo: manda o resumo final (última resposta do agente de código) ao Geomis como tarefa
+     interna (conversa `web:evolucao-<id>`) para atualizar o README. Só conta como feito se o README mudou de fato;
+  3. sem módulo, ou se a atualização falhar: cria a tarefa **"Atualizar README do módulo após evolução: <título>"** no projeto da pasta do
+     módulo (ou no time da pasta da documentação, o mais próximo), com `link` para o README e o resumo na descrição. Sem time no board
+     para a pasta, só avisa;
+  4. avisa o dono pelo evento **Evoluções** (seção 16) e registra uma fala do sistema no pedido dizendo o que foi feito.
   Nada disso atrapalha o merge. Não atualiza a cada rodada, só na aprovação; Rejeitar e pedido só respondido não disparam.
 
 ## 16. Notificações
@@ -804,6 +812,9 @@ testa numa homologação e aprova; o resto (branch, PR, testes, merge, deploy) a
   **sem permissão de escrita** (checkout sem credencial) e sem nenhum segredo da VPS. Sai um patch e a resposta.
 - `aplicar`: outra máquina, limpa, aplica o patch e faz o commit e o push **só na branch `agente/*`**. Alterou, apagou
   ou renomeou migração existente: nada é salvo e o painel mostra o motivo.
+  **Arquivos em `.github/workflows/` não podem ser alterados por uma rodada**: o `GITHUB_TOKEN` do Actions tem o push recusado
+  para workflow (a rodada falha em `aplicar` e nada é salvo). Mudança de workflow é feita à mão por quem tem a permissão `workflows`;
+  regras fixas para o agente de código ficam em `EvolucaoTexto`, enviadas junto com o pedido.
 - `testes` (`ci.yml` reaproveitado) e `hml` (`hml.yml`) no commit novo.
 - O painel consulta a execução a cada 10 s enquanto o agente trabalha; ao terminar, o backend lê os artefatos
   `resposta` (vai para a conversa), `bloqueio` e `aplicado`, abre o PR (com o token do backend) e muda o status:

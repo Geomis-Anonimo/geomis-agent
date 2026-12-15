@@ -143,6 +143,7 @@ public class EvolucaoService {
         if (!Pedido.PRONTO.equals(p.getStatus()) || p.getPrNumero() == null || p.getTestadoSha() == null) {
             throw new BusinessException("Só dá para aprovar um pedido pronto (código testado e na homologação).");
         }
+        Map<String, String> notas = Map.of();
         try {
             GitHubEvolucao.Pr pr = github.pr(p.getPrNumero());
             if (!"open".equals(pr.state())) throw new BusinessException("O PR #" + pr.number() + " não está aberto.");
@@ -156,6 +157,7 @@ public class EvolucaoService {
                         "Aprovação recusada.\n- " + String.join("\n- ", bloqueios)));
                 throw new BusinessException(HttpStatus.FORBIDDEN, "O PR altera migração existente. Veja a conversa.");
             }
+            notas = notasDeDocumentacao(arquivos, p.getTestadoSha());
             List<String> core = this.core.coreFiles(arquivos);
             if (!core.isEmpty() && !confirmarCore) {
                 throw new BusinessException(HttpStatus.PRECONDITION_REQUIRED,
@@ -170,18 +172,37 @@ public class EvolucaoService {
             throw new BusinessException(HttpStatus.BAD_GATEWAY, e.getMessage());
         }
         encerrarHml(p);
-        atualizarDocumentacao(p);
+        atualizarDocumentacao(p, notas);
         return detalhe(p);
+    }
+
+    private static final java.util.regex.Pattern NOTA = java.util.regex.Pattern.compile("^docs-sistema/([a-z0-9]+(-[a-z0-9]+)*)\\.md$");
+
+    /** Notas docs-sistema/&lt;modulo&gt;.md que o agente de código deixou no PR (até 5), lidas do commit testado. Erro = sem notas. */
+    private Map<String, String> notasDeDocumentacao(List<CorePaths.Change> arquivos, String sha) {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
+        for (CorePaths.Change c : arquivos) {
+            if (out.size() >= 5 || "removed".equals(c.status())) continue;
+            var m = NOTA.matcher(c.path());
+            if (!m.matches()) continue;
+            try {
+                String t = github.fileText(c.path(), sha);
+                if (t != null && !t.isBlank()) out.put(m.group(1), t);
+            } catch (IOException | RuntimeException e) {
+                log.warn("Evolução {}: não li a nota {}: {}", sha, c.path(), e.getClass().getSimpleName());
+            }
+        }
+        return out;
     }
 
     /**
      * Pedido mesclado: o resumo final (última resposta do agente de código) vai ao Geomis para atualizar o README do
      * módulo; se falhar ou não houver módulo, vira tarefa no board (REGRAS.md 15.3). Só depois do commit, em segundo plano.
      */
-    private void atualizarDocumentacao(Pedido p) {
+    private void atualizarDocumentacao(Pedido p, Map<String, String> notas) {
         String resumo = mensagens.findByPedidoIdOrderByIdAsc(p.getId()).stream()
                 .filter(m -> PedidoMensagem.AGENTE.equals(m.getAutor())).reduce((a, b) -> b).map(PedidoMensagem::getTexto).orElse("");
-        var ev = new DocAgenteAtualizacao.Evolucao(p.getOwner(), p.getId(), p.getTitulo(), p.getBranch(), p.getModulo(), resumo);
+        var ev = new DocAgenteAtualizacao.Evolucao(p.getOwner(), p.getId(), p.getTitulo(), p.getBranch(), p.getModulo(), resumo, notas);
         Runnable go = () -> {
             try {
                 docAtualizacao.aposConcluir(ev);

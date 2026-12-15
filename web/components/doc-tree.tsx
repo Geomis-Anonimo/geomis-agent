@@ -357,12 +357,20 @@ export function DocTree({ entries, open, setOpen, activePath, busy, onOpenFile, 
                   {(n.path === AREA_TRAVADA || n.path === `${AREA_TRAVADA}/Módulos`) && (
                     <span className="ml-1 shrink-0 rounded border border-line px-1 text-[10px] text-faint" title={MSG_TRAVADA}>🔒 Mantida pelo agente</span>
                   )}
+                  {!travado(n.path) && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setSelected(n.path); startRename(n.path); }}
+                      className="ml-auto shrink-0 rounded p-1 text-muted hover:text-ink md:hidden"
+                      aria-label={n.folder ? "Renomear pasta" : "Renomear arquivo"}
+                      title="Renomear"
+                    ><Icon name="edit" className="h-4 w-4" /></button>
+                  )}
                   <button
                     onClick={(e) => { e.stopPropagation(); openMenu(e, n.path); }}
-                    className="ml-auto hidden shrink-0 rounded p-0.5 text-faint hover:text-ink group-hover:block"
+                    className={`${travado(n.path) ? "ml-auto " : ""}shrink-0 rounded p-1 text-faint hover:text-ink md:ml-auto md:hidden md:p-0.5 md:group-hover:block`}
                     aria-label="Mais ações"
                     title="Mais ações"
-                  ><Icon name="more" className="h-3 w-3" /></button>
+                  ><Icon name="more" className="h-4 w-4 md:h-3 md:w-3" /></button>
                 </div>
               )}
               {edit && edit.kind !== "rename" && edit.parent === n.path && n.folder && isOpen && input(edit, depth + 1)}

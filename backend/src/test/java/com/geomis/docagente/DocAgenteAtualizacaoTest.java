@@ -41,6 +41,7 @@ class DocAgenteAtualizacaoTest {
     List<String> pastasDocs;
     List<Squad> squads = new ArrayList<>();
     List<Projeto> projetos = new ArrayList<>();
+    DocService docs;
     AgentClient agent;
     TarefaService tarefas;
     DocAgenteAtualizacao atualizacao;
@@ -56,7 +57,7 @@ class DocAgenteAtualizacaoTest {
         DocNodeRepository nodes = mock(DocNodeRepository.class);
         when(nodes.findByPath(anyString())).thenAnswer(i -> pastasPorDono.getOrDefault(Atual.tenant(), List.of()).contains(i.<String>getArgument(0))
                 ? Optional.of(new DocNode(i.getArgument(0), true)) : Optional.empty());
-        DocService docs = mock(DocService.class);
+        docs = mock(DocService.class);
         when(docs.tree()).thenAnswer(i -> pastasPorDono.getOrDefault(Atual.tenant(), List.of()).stream().map(p -> new DocEntry(p, true, 0, null)).toList());
         when(docs.read(anyString())).thenAnswer(i -> {
             String c = readmes.get(i.<String>getArgument(0));
@@ -112,6 +113,21 @@ class DocAgenteAtualizacaoTest {
         assertTrue(texto.getValue().contains("Botão Parar") && texto.getValue().contains("agente/botao-parar-abc123"));
         assertTrue(texto.getValue().contains("Agora o botão Parar interrompe a execução."), "resumo final vai junto");
         assertTrue(texto.getValue().contains("Estado atual") && texto.getValue().contains("Histórico"));
+    }
+
+    @Test
+    void notaDoPrEhGravadaNoReadmeSemChatNemTarefa() {
+        var ev = new DocAgenteAtualizacao.Evolucao(ANA, UUID.randomUUID(), "Botão Parar", "agente/botao-parar-abc123", null, "r",
+                Map.of("chat-agente", "## Estado atual\nParar interrompe a execução.\n\n## Histórico\nBotão Parar novo.\n"));
+        var r = rodar(ev);
+        assertEquals(DocAgenteAtualizacao.Tipo.README_ATUALIZADO, r.tipo());
+        verify(agent, never()).chat(anyString(), anyString(), any(), anyString());
+        verify(tarefas, never()).criar(any());
+        var gravado = ArgumentCaptor.forClass(String.class);
+        verify(docs).writeAgente(eq(README), gravado.capture());
+        assertTrue(gravado.getValue().contains("Parar interrompe a execução."));
+        assertFalse(gravado.getValue().contains("antigo"));
+        assertTrue(gravado.getValue().contains("Botão Parar: Botão Parar novo."));
     }
 
     @Test
