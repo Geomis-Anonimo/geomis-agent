@@ -54,6 +54,14 @@ public class Squad {
     /** Solta o vínculo com a pasta (vira time criado na mão; tarefas ficam). */
     public void soltarPasta() { this.pasta = null; }
 
+    /**
+     * Time que já veio desta empresa com este nome, perdeu a pasta (apagada ou solta num move) e ficou arquivado:
+     * quando a pasta volta com o mesmo nome, é ele que volta, em vez de nascer um time duplicado ("-2").
+     */
+    public boolean reaproveitavel(Long empresaId, String nome) {
+        return pasta == null && pastaAusente && java.util.Objects.equals(this.empresaId, empresaId) && this.nome.equalsIgnoreCase(nome);
+    }
+
     public void presente() { if (pastaAusente) { pastaAusente = false; arquivado = false; } }
     public void ausente() { if (!pastaAusente) { pastaAusente = true; arquivado = true; } }
 
@@ -64,6 +72,7 @@ public class Squad {
     public String getNome() { return nome; }
     public int getOrdem() { return ordem; }
     public boolean isArquivado() { return arquivado; }
+    public boolean isPastaAusente() { return pastaAusente; }
 
     public String getOwner() { return owner; }
 }

@@ -118,12 +118,18 @@ public class BoardSync {
         // times
         Map<String, Squad> timePorPasta = new HashMap<>();
         for (Squad s : squads.findByPastaIsNotNull()) timePorPasta.put(s.getPasta(), s);
+        List<Squad> soltos = squads.findAll().stream().filter(s -> s.getPasta() == null && s.isPastaAusente()).toList();
         vistas.clear();
         for (DocBoardMap.TimePasta tp : mapa.times()) {
             vistas.add(tp.pasta());
             Squad s = timePorPasta.get(tp.pasta());
+            Empresa emp = empresaPorPasta.get(tp.empresaPasta());
+            if (s == null) { // time arquivado que perdeu a pasta e voltou com o mesmo nome: volta o mesmo, sem duplicata
+                s = soltos.stream().filter(x -> x.reaproveitavel(emp.getId(), tp.nome())).findFirst().orElse(null);
+                if (s != null) s.religar(tp.pasta(), null, null, emp.getId());
+            }
             if (s == null) {
-                Empresa e = empresaPorPasta.get(tp.empresaPasta());
+                Empresa e = emp;
                 String slug = unico(DocBoardMap.slug(tp.nome()), DocBoardMap.slug(tp.nome() + "-" + e.getNome()), squads::existsBySlug);
                 s = Squad.daPasta(slug, cortar(tp.nome()), e.getId(), tp.pasta());
                 criados++;
@@ -139,17 +145,22 @@ public class BoardSync {
         // projetos
         Map<String, Projeto> projetoPorPasta = new HashMap<>();
         for (Projeto p : projetos.findByPastaIsNotNull()) projetoPorPasta.put(p.getPasta(), p);
+        List<Projeto> projetosSoltos = projetos.findAll().stream().filter(p -> p.getPasta() == null && p.isPastaAusente()).toList();
         vistas.clear();
         for (DocBoardMap.ProjetoPasta pp : mapa.projetos()) {
             vistas.add(pp.pasta());
             Projeto p = projetoPorPasta.get(pp.pasta());
+            Long squadId = timePorPasta.get(pp.timePasta()).getId();
             if (p == null) {
-                Long squadId = timePorPasta.get(pp.timePasta()).getId();
+                p = projetosSoltos.stream().filter(x -> x.reaproveitavel(squadId, pp.nome())).findFirst().orElse(null);
+                if (p != null) p.religar(pp.pasta(), null, null, squadId);
+            }
+            if (p == null) {
                 String slug = unico(DocBoardMap.slug(pp.nome()), null, x -> projetos.existsBySquadIdAndSlug(squadId, x));
                 p = Projeto.daPasta(squadId, slug, cortar(pp.nome()), pp.readme(), pp.pasta());
                 criados++;
             }
-            else p.religar(p.getPasta(), null, null, timePorPasta.get(pp.timePasta()).getId()); // projeto movido de time
+            else p.religar(p.getPasta(), null, null, squadId); // projeto movido de time
             p.presente();
             p.documentoPadrao(pp.readme());
             projetoPorPasta.put(pp.pasta(), projetos.save(p));
