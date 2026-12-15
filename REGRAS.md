@@ -717,6 +717,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   move nem apaga nada ali, nem cria/renomeia/move algo para uma pasta "Sistema" (`DocService`: `write`, `mkdir`, `delete`, `move` e a
   importação recusam com 403; a importação pula o arquivo). Na tela: selo "Mantida pelo agente", sem Editar, sem menu de criar/renomear/apagar
   e sem arrastar. O mesmo vale para pastas "Sistema" que já existiam: ficam somente leitura.
+- **Board**: o time e os projetos vindos de `Sistema/...` não têm "Apagar" na tela de Times e projetos, e a API recusa com 403 (`TarefaService.removerSquad/removerProjeto`). A empresa "Sistema" e o time "Módulos" aparecem como "Sistema › Módulos".
 - **Só o agente escreve, só com `salvar_doc`** (`DocService.writeAgente`): na área só `Sistema/Módulos/README.md` e
   `Sistema/Módulos/projects/<modulo>/README.md` (módulo: minúsculas, números e hífen; assim nasce um módulo novo). Qualquer outro
   arquivo da área é recusado. `mover_doc` e `apagar_doc` são recusados na área também para o agente.

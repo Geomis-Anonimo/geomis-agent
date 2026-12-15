@@ -51,6 +51,9 @@ public class TarefaService {
     @Transactional
     public void removerSquad(long id) {
         Squad s = squad(id);
+        if (com.geomis.docs.AreaAgente.reservado(s.getPasta())) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "O time da pasta Sistema é mantido pelo agente e não pode ser apagado.");
+        }
         if (projetos.existsBySquadId(id) || tarefas.existsBySquadId(id)) {
             throw new BusinessException(HttpStatus.CONFLICT, "O squad tem projetos ou tarefas. Arquive ou mova antes.");
         }
@@ -83,6 +86,9 @@ public class TarefaService {
     @Transactional
     public void removerProjeto(long id) {
         Projeto p = projeto(id);
+        if (com.geomis.docs.AreaAgente.reservado(p.getPasta())) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "O projeto da pasta Sistema é mantido pelo agente e não pode ser apagado.");
+        }
         if (tarefas.existsByProjetoId(id)) throw new BusinessException(HttpStatus.CONFLICT, "O projeto tem tarefas. Arquive ou mova antes.");
         projetos.delete(p);
     }
