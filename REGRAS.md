@@ -896,6 +896,7 @@ O que continua garantido (repositório privado no plano gratuito: **não há pro
 - `geomis-agent-hml`, `hml`, `homolog`, `homologacao`, `staging` e `preview` são nomes reservados dos Sites.
 
 ### 18.5 Voltar versão (`voltar.yml`)
+- Só o **último** pedido aprovado mostra e aceita "Voltar versão" (o backend recusa os anteriores).
 - Para um pedido aprovado: a produção volta já para as imagens do último commit publicado antes do merge
   (`deploy-vps.sh`, como no `images.yml`) e o merge é revertido na `main` (`git revert`). Esse push usa o `GITHUB_TOKEN`
   e não dispara um novo deploy. Se o revert não aplicar sozinho (mudanças depois), a produção já voltou e o revert é à mão.

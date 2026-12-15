@@ -164,6 +164,8 @@ export function EvolucoesView() {
 
   const p = atual?.pedido;
   const aberto = p && p.status !== "APROVADO" && p.status !== "REJEITADO";
+  /** Só o aprovado mais recente pode voltar versão (a lista vem do mais novo para o mais antigo). */
+  const ultimoAprovadoId = estado?.pedidos.find((x) => x.status === "APROVADO")?.id ?? null;
   const temAberto = estado?.pedidos.some((x) => x.status !== "APROVADO" && x.status !== "REJEITADO") ?? false;
 
   return (
@@ -257,7 +259,7 @@ export function EvolucoesView() {
                       <Icon name="plus" /> Novo pedido a partir deste
                     </Button>
                   )}
-                  {p.status === "APROVADO" && (
+                  {p.status === "APROVADO" && p.id === ultimoAprovadoId && (
                     <Button variant="danger" size="sm" disabled={busy}
                       onClick={() => acao("voltar", "Voltar a produção para a versão anterior e reverter este merge na main?", "Voltando a versão.")}>
                       Voltar versão
