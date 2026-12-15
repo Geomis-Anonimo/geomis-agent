@@ -729,9 +729,11 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   ferramenta, comando ou MCP novo, removido ou bloqueado, limitação, decisão do dono), atualizar `Estado atual` e uma linha em
   `Histórico` (data + o que mudou), mais as outras seções quando for o caso; lista de módulos ou limites gerais → também
   `Sistema/Módulos/README.md`. Ler antes e editar as seções (preservar o que o dono escreveu); módulo sem README: criar pelo modelo e avisar.
-- **Migração única**: a área da rodada 2 (`geomis/agente/`) é movida para `Sistema/Módulos/` pelo mesmo fluxo de mover (board, tarefas, lembretes e o histórico de versões acompanham; a pasta `geomis` vazia que sobra é apagada). Além disso, dono que configurou uma pasta na rodada 1 (`app_setting` `doc_agente_pasta`) tem o conteúdo movido para
-  `Sistema/Módulos/` pelo mesmo fluxo de `DocService.move` (`moverDoSistema`; time, projetos, tarefas e lembretes acompanham) quando a
-  área ainda não existe; a chave é zerada. Sem pasta válida, a chave só é limpa.
+- **Migração**: documentação que o dono já mantinha em outra pasta vai para `Sistema/Módulos/` pelo mesmo fluxo de mover (board, tarefas, lembretes e
+  histórico de versões acompanham; a pasta pai vazia que sobra é apagada). Pastas conhecidas: `geomis/agente`, `geomis-technologies/agente`
+  (e a grafia antiga `geomis-techonologies/agente`) e a pasta configurada na rodada 1 (`app_setting` `doc_agente_pasta`, zerada depois).
+  Roda ao subir e ao abrir Documentos. Se `Sistema/Módulos` já existir só com os modelos criados pelo core, eles são trocados pelo conteúdo do dono;
+  se já tiver conteúdo próprio (agente ou dono), nada é movido e fica um aviso no log. Os módulos que faltam são completados depois.
 - **Evoluções** (seção 18): o pedido tem o campo opcional **Módulo** (coluna `evolucao_pedido.modulo`, opções = módulos acima) e o modelo de pedido novo traz na Entrega "Atualizar o README do módulo em `Sistema/Módulos/projects/<modulo>/`".
   O agente de código **não** grava em Documentos (só no repositório).
 - **Ao aprovar (merge)** o backend, depois do commit e em segundo plano (`DocAgenteAtualizacao`), como o dono do pedido:

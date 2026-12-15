@@ -54,6 +54,8 @@ class DocServiceAreaTest {
             if (!l.contains(n)) l.add(n);
             return n;
         });
+        doAnswer(i -> { nos.getOrDefault(Atual.tenant(), new ArrayList<>()).removeAll(i.<Iterable<DocNode>>getArgument(0) instanceof java.util.Collection<DocNode> c ? c : List.of()); return null; })
+                .when(repo).deleteAll(any(Iterable.class));
         when(repo.owners()).thenAnswer(i -> new ArrayList<>(nos.keySet()));
         // mover troca o path dentro do nó: reindexa
         DocVersaoRepository vr = mock(DocVersaoRepository.class);
@@ -193,6 +195,35 @@ class DocServiceAreaTest {
         assertEquals("", config.get(ANA + ":" + AreaAgenteService.CHAVE_ANTIGA));
         assertTrue(eventos.stream().anyMatch(e -> e instanceof DocsMoved m && m.from().equals("empresa/agente") && m.to().equals(AreaAgente.AREA)),
                 "time, projetos, tarefas e lembretes acompanham pelo mesmo fluxo do mover");
+    }
+
+    @Test
+    void migraGeomisTechnologiesMesmoComAAreaJaCriadaSoComModelos() {
+        Atual.como(ANA, () -> {
+            area.garantir(); // área nova só com os modelos do core
+            docs.write("geomis-technologies/agente/README.md", "# índice do dono");
+            docs.write("geomis-technologies/agente/projects/chat-agente/README.md", "# chat do dono");
+            area.garantir();
+        });
+        var d = idx(ANA);
+        assertEquals("# índice do dono", d.get(AreaAgente.INDICE).getContent());
+        assertEquals("# chat do dono", d.get(README).getContent());
+        assertFalse(d.containsKey("geomis-technologies/agente/README.md"));
+        assertFalse(d.containsKey("geomis-technologies"), "a pasta vazia que sobrou é apagada");
+        assertTrue(d.containsKey(AreaAgente.PROJETOS + "/evolucao-codigo/README.md"));
+    }
+
+    @Test
+    void naoMexeNaAreaComConteudoProprio() {
+        Atual.como(ANA, () -> {
+            area.garantir();
+            docs.writeAgente(README, "# editado pelo agente");
+            docs.write("geomis-technologies/agente/projects/chat-agente/README.md", "# antigo");
+            area.garantir();
+        });
+        var d = idx(ANA);
+        assertEquals("# editado pelo agente", d.get(README).getContent());
+        assertTrue(d.containsKey("geomis-technologies/agente/projects/chat-agente/README.md"));
     }
 
     @Test

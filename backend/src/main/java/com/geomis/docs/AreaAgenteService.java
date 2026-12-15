@@ -61,8 +61,8 @@ public class AreaAgenteService {
     /** Garante a área do dono atual. Barato quando ela já existe. Nunca lança: a documentação não pode quebrar o resto. */
     public synchronized void garantir() {
         try {
+            if (migrarAreasAntigas()) completarModulos();
             if (existe()) return;
-            if (!migrarAreaDaRodada2()) migrarPastaAntiga();
             if (!nodes.existsByPath(AreaAgente.PROJETOS)) docs.criarPastaDoSistema(AreaAgente.PROJETOS);
             completarModulos();
             if (!existe()) docs.writeAgente(AreaAgente.INDICE, modeloIndice());
@@ -82,16 +82,51 @@ public class AreaAgenteService {
         }
     }
 
-    /** Área da rodada 2 ({@code geomis/agente}): vai para {@code Sistema/Módulos} pelo fluxo de mover (board, tarefas, lembretes e versões acompanham). */
-    private boolean migrarAreaDaRodada2() {
-        if (!nodes.findByPath(AreaAgente.AREA_ANTIGA).map(DocNode::isFolder).orElse(false)) return false;
-        docs.moverDoSistema(AreaAgente.AREA_ANTIGA, AreaAgente.AREA);
-        log.info("Documentação do agente migrada de {} para {}", AreaAgente.AREA_ANTIGA, AreaAgente.AREA);
-        if (nodes.subtree("geomis").size() == 1) docs.delete("geomis"); // sobrou só a pasta vazia da rodada 2
+    /**
+     * Documentação que o dono já mantinha em outra pasta (rodadas anteriores: {@code geomis/agente}, {@code geomis-technologies/agente}…
+     * ou a pasta configurada na rodada 1) vai para {@code Sistema/Módulos} pelo fluxo de mover (board, tarefas, lembretes e versões acompanham).
+     * Se a área nova já existir só com os modelos criados pelo core, ela é trocada pelo conteúdo do dono; se tiver conteúdo próprio, nada é mexido.
+     */
+    private boolean migrarAreasAntigas() {
+        for (String antiga : AreaAgente.AREAS_ANTIGAS) {
+            if (!nodes.findByPath(antiga).map(DocNode::isFolder).orElse(false)) continue;
+            if (!liberarDestino(antiga)) continue;
+            docs.moverDoSistema(antiga, AreaAgente.AREA);
+            log.info("Documentação do agente migrada de {} para {}", antiga, AreaAgente.AREA);
+            String pai = antiga.substring(0, antiga.lastIndexOf('/'));
+            if (nodes.subtree(pai).size() == 1) docs.apagarDoSistema(pai); // sobrou só a pasta vazia
+            return true;
+        }
+        return !existe() && migrarPastaAntiga();
+    }
+
+    /** Destino livre para mover: não existe, ou só tem o que o core criou (índice e modelos de módulo), que é descartado. */
+    private boolean liberarDestino(String antiga) {
+        if (!nodes.existsByPath(AreaAgente.AREA)) return true;
+        if (!soModelos()) {
+            log.warn("Existe documentação em {}, mas {} já tem conteúdo próprio: nada foi movido.", antiga, AreaAgente.AREA);
+            return false;
+        }
+        docs.apagarDoSistema(AreaAgente.AREA);
         return true;
     }
 
-    /** Dono que configurou uma pasta na rodada 1: o conteúdo vai para a área pelo mesmo fluxo de mover (time, projetos, tarefas e lembretes acompanham). */
+    private boolean soModelos() {
+        for (DocNode n : nodes.subtree(AreaAgente.AREA)) {
+            if (n.isFolder()) continue;
+            String c = n.getContent() == null ? "" : n.getContent();
+            String path = n.getPath();
+            if (path.equals(AreaAgente.INDICE)) {
+                if (!c.equals(modeloIndice())) return false;
+                continue;
+            }
+            boolean modelo = MODULOS_INICIAIS.keySet().stream().anyMatch(m -> path.equals(readme(m)) && c.equals(modeloModulo(m, MODULOS_INICIAIS.get(m))));
+            if (!modelo) return false;
+        }
+        return true;
+    }
+
+    /** Dono que configurou uma pasta na rodada 1: o conteúdo vai para a área pelo mesmo fluxo de mover. */
     private boolean migrarPastaAntiga() {
         Optional<String> antiga = settings.get(CHAVE_ANTIGA);
         if (antiga.isEmpty()) return false;

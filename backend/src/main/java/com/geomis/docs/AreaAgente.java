@@ -14,8 +14,9 @@ public final class AreaAgente {
     public static final String RAIZ = "Sistema";
     public static final String AREA = RAIZ + "/Módulos";
     public static final String PROJETOS = AREA + "/projects";
-    /** Caminho da área na rodada 2 (migrada para {@link #AREA} quando existir). */
-    public static final String AREA_ANTIGA = "geomis/agente";
+    /** Pastas onde a documentação do agente já ficou (migradas para {@link #AREA} quando existirem). */
+    public static final java.util.List<String> AREAS_ANTIGAS = java.util.List.of(
+            "geomis/agente", "geomis-technologies/agente", "geomis-techonologies/agente");
     public static final String INDICE = AREA + "/README.md";
     private static final Pattern MODULO = Pattern.compile("^[a-z0-9]+(-[a-z0-9]+)*$");
 

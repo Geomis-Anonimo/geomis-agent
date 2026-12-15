@@ -22,7 +22,7 @@ public class DocService {
     public record SearchHit(String path, String snippet) {}
 
     public static final int MAX_VERSOES = 50;
-    static final String TRAVADA = "Esta área é mantida pelo agente (Documentos › geomis): não dá para editar, criar, renomear, mover nem apagar por aqui.";
+    static final String TRAVADA = "Esta área é mantida pelo agente (Documentos › Sistema): não dá para editar, criar, renomear, mover nem apagar por aqui.";
 
     public record Versao(Long id, java.time.OffsetDateTime criadaEm, int bytes) {}
 
@@ -36,7 +36,7 @@ public class DocService {
         this.versoes = versoes;
     }
 
-    /** O nome "geomis" é reservado na raiz: tudo nele é travado para o dono (tela, API, importação e skills de mover/apagar). */
+    /** O nome "Sistema" é reservado na raiz: tudo nele é travado para o dono (tela, API, importação e skills de mover/apagar). */
     private static void exigirLivre(String path) {
         if (AreaAgente.reservado(path)) throw new BusinessException(HttpStatus.FORBIDDEN, TRAVADA);
     }
@@ -145,6 +145,16 @@ public class DocService {
         exigirLivre(path);
         List<DocNode> nodes = repo.subtree(path);
         if (nodes.isEmpty()) throw new BusinessException(HttpStatus.NOT_FOUND, "Não encontrado: " + path);
+        repo.deleteAll(nodes);
+        events.publishEvent(new DocsChanged(Atual.email()));
+        return nodes.size();
+    }
+
+    /** Apaga sem a trava: só o core usa (troca dos modelos criados por ele e limpeza de pasta vazia da migração). */
+    @Transactional
+    public int apagarDoSistema(String rawPath) {
+        String path = path(rawPath);
+        List<DocNode> nodes = repo.subtree(path);
         repo.deleteAll(nodes);
         events.publishEvent(new DocsChanged(Atual.email()));
         return nodes.size();
