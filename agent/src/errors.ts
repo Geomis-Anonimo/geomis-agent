@@ -40,6 +40,19 @@ const CREDIT = /(insufficient[_ ](quota|funds|credit|balance)|credit|balance|bil
 const AUTH = /(unauthori[sz]ed|authenticat|invalid[ _-]?(x-)?api[ _-]?key|api key (not valid|invalid)|incorrect api key|permission denied|forbidden|invalid[_ ]token|login)/i;
 const MODEL = /(model[^.]{0,60}(not found|does not exist|not supported|unavailable|not available|decommission|deprecated|invalid)|(not found|does not exist|unknown|invalid)[^.]{0,30}model|no such model)/i;
 
+/** Motivo curto e seguro de uma falha de rede, para o dono saber se é DNS, bloqueio de saída, tempo ou redirecionamento. */
+function networkReason(e: unknown, code: string, name: string, detail: string): string {
+  const cause = (e as { cause?: { message?: unknown } } | null)?.cause;
+  const causeMsg = typeof cause?.message === "string" ? cause.message : "";
+  const all = `${code} ${name} ${detail} ${causeMsg}`;
+  if (/redirect/i.test(all)) return "o provedor respondeu com redirecionamento, que é recusado por segurança";
+  if (/ENOTFOUND|EAI_AGAIN/i.test(all)) return "o servidor não consegue resolver o endereço do provedor (DNS)";
+  if (/ECONNREFUSED|EHOSTUNREACH|ENETUNREACH/i.test(all)) return "o servidor não alcança o provedor: confira a saída de rede/firewall";
+  if (/ETIMEDOUT|timed? ?out|timeout/i.test(all)) return "tempo esgotado esperando o provedor";
+  if (/ECONNRESET|socket hang up|UND_ERR/i.test(all)) return "a conexão foi interrompida";
+  return "";
+}
+
 /** Lê o status HTTP do erro do SDK (`status`) ou, na falta, do texto ("API Error: 401 ..."). */
 function statusOf(e: unknown, text: string): number | undefined {
   const s = (e as { status?: unknown; statusCode?: unknown } | null)?.status ?? (e as { statusCode?: unknown } | null)?.statusCode;
@@ -82,7 +95,8 @@ export function classifyProviderError(
   }
   if (status === undefined && AUTH.test(detail)) return done("auth", `Erro na autenticação da API key do provedor ${x}`);
   if (status === undefined && (/Timeout|Connection/i.test(name) || NETWORK_CODES.test(code) || NETWORK_CODES.test(detail))) {
-    return done("network", `Conexão com o provedor ${x} não foi estabelecida`);
+    const motivo = networkReason(e, code, name, detail);
+    return done("network", `Conexão com o provedor ${x} não foi estabelecida${motivo ? ` (${motivo})` : ""}`);
   }
   const resumo = summary(raw || opts.body || "", opts.apiKey);
   return done("other", status !== undefined
