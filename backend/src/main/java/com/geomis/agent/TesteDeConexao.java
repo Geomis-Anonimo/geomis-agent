@@ -59,9 +59,32 @@ public class TesteDeConexao {
             return falha("O agente recusou o teste (HTTP " + e.getStatusCode().value() + "). Se acabou de atualizar o sistema, aguarde o agente reiniciar e tente de novo.");
         } catch (Exception e) {
             // Só o tipo do erro: a mensagem de uma exceção de HTTP poderia citar a requisição
-            org.slf4j.LoggerFactory.getLogger(TesteDeConexao.class).warn("Teste de conexão sem resposta do agente ({})", e.getClass().getSimpleName());
-            return falha("Não consegui falar com o agente para testar a conexão.");
+            org.slf4j.LoggerFactory.getLogger(TesteDeConexao.class).warn("Teste de conexão sem resposta do agente ({})", causa(e));
+            return falha("Não consegui falar com o agente para testar a conexão (" + motivo(e) + ").");
         }
+    }
+
+    /** Percorre as causas: o tipo mais interno diz se foi tempo, conexão ou leitura da resposta. */
+    private static Throwable raiz(Throwable e) {
+        Throwable t = e;
+        for (int i = 0; i < 8 && t.getCause() != null; i++) t = t.getCause();
+        return t;
+    }
+
+    private static String causa(Throwable e) {
+        return e.getClass().getSimpleName() + " <- " + raiz(e).getClass().getSimpleName();
+    }
+
+    /** Motivo curto e sem dados sensíveis, para o dono saber o que olhar. */
+    private static String motivo(Throwable e) {
+        Throwable r = raiz(e);
+        if (r instanceof java.net.SocketTimeoutException || r instanceof java.net.http.HttpTimeoutException)
+            return "tempo esgotado esperando o agente";
+        if (r instanceof java.net.ConnectException || r instanceof java.net.UnknownHostException || r instanceof java.net.NoRouteToHostException)
+            return "agente inacessível na rede interna: confira AGENT_URL e se o agente está no ar";
+        if (e instanceof org.springframework.web.client.RestClientException && !(r instanceof java.io.IOException))
+            return "resposta do agente em formato inesperado";
+        return "erro " + r.getClass().getSimpleName();
     }
 
     private static Resultado falha(String msg) {
