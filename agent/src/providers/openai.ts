@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { systemPrompt } from "../prompt.js";
 import { executeTool, toolsConfigured } from "../tools.js";
 import { classifyProviderError } from "../errors.js";
+import { endpointOf, newDiag, newRound, safeText } from "../diag.js";
 import { dataUrl, nativeEffort, type ChatRequest, type ChatResult } from "../types.js";
 
 const apiKey = process.env.OPENAI_API_KEY;
@@ -71,12 +72,30 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
       : { role: "user", content: req.text },
   ];
 
+  const instructions = systemPrompt(req);
+  const diag = newDiag({
+    provider: "openai",
+    model,
+    endpoint: endpointOf("https://api.openai.com/v1", "/responses"),
+    stream: false,
+    toolsOffered: req.tools.length,
+    toolsSent: tools.filter((t) => t.type === "function").length,
+    promptChars: instructions.length + req.history.reduce((n, m) => n + m.content.length, 0) + req.text.length,
+  });
+  const fin = (r: ChatResult, error?: string): ChatResult => {
+    diag.outcome = r.error ? "erro" : "ok";
+    if (error) diag.error = error;
+    return req.diagnostic ? { ...r, diag } : r;
+  };
+
   try {
     for (let round = 0; ; round++) {
       if (req.signal?.aborted) throw new Error("cancelado");
+      const r = newRound();
+      diag.rounds.push(r);
       const response = await client.responses.create({
         model,
-        instructions: systemPrompt(req),
+        instructions,
         input,
         tools,
         store: false,
@@ -88,16 +107,21 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
       const calls = response.output.filter(
         (o): o is OpenAI.Responses.ResponseFunctionToolCall => o.type === "function_call",
       );
+      r.status = 200;
+      for (const o of response.output) r.events[o.type] = (r.events[o.type] ?? 0) + 1;
+      r.finishReason = response.incomplete_details?.reason ?? response.status ?? null;
+      r.toolCalls = calls.map((c) => c.name);
+      r.textChars = response.output_text.length;
       if (calls.length === 0 || !useTools) {
-        return { reply: response.output_text.trim() || "Sem resposta.", provider: "openai", model };
+        return fin({ reply: response.output_text.trim() || "Sem resposta.", provider: "openai", model });
       }
       if (round >= MAX_TOOL_ROUNDS) {
-        return {
+        return fin({
           reply: (response.output_text.trim() ? response.output_text.trim() + "\n\n" : "") +
             "⚠️ Parei: muitas rodadas de ferramenta nesta mensagem.",
           provider: "openai",
           model,
-        };
+        });
       }
 
       for (const call of calls) {
@@ -121,6 +145,13 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
     }
   } catch (e) {
     const c = classifyProviderError("openai", e, { model, apiKey: req.apiKey });
-    return { reply: c.message, provider: "openai", model, limitReached: c.limit, error: true };
+    const last = diag.rounds[diag.rounds.length - 1];
+    const detalhe = safeText(e instanceof Error ? e.message : String(e), req.apiKey);
+    if (last) {
+      last.error = detalhe;
+      const st = (e as { status?: unknown } | null)?.status;
+      if (typeof st === "number") last.status = st;
+    }
+    return fin({ reply: c.message, provider: "openai", model, limitReached: c.limit, error: true }, detalhe);
   }
 }

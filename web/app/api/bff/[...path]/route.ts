@@ -37,6 +37,10 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["POST", /^agent\/credentials\/(anthropic|openai|gemini|deepseek|compat)\/test$/],
   ["DELETE", /^agent\/credentials\/(anthropic|openai|gemini|deepseek|compat)$/],
   ["DELETE", new RegExp(`^agent/conversations/${UUID}$`)],
+  // diagnóstico do chat (REGRAS.md 11.4): ligar, desligar, listar e apagar os registros do próprio usuário
+  ["GET", /^agent\/diagnostic(\/entries)?$/],
+  ["POST", /^agent\/diagnostic$/],
+  ["DELETE", /^agent\/diagnostic\/(enabled|entries)$/],
   // WhatsApp e monitoramentos
   ["GET", /^whatsapp\/status$/],
   ["POST", /^whatsapp\/connect$/],

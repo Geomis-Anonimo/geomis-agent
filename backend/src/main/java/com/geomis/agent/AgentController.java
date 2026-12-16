@@ -69,10 +69,12 @@ public class AgentController {
     private final UsuarioService usuarios;
     private final WhatsAppGroupRepository grupos;
     private final ModeloService modelos;
+    private final ChatDiagStore diagnostico;
 
     public AgentController(ConversationService conversations, AgentClient agent, AttachmentService attachments,
                            CredencialService credenciais, UsuarioService usuarios, WhatsAppGroupRepository grupos,
-                           ModeloService modelos, ImageService images) {
+                           ModeloService modelos, ImageService images, ChatDiagStore diagnostico) {
+        this.diagnostico = diagnostico;
         this.images = images;
         this.grupos = grupos;
         this.modelos = modelos;
@@ -274,15 +276,55 @@ public class AgentController {
     }
 
     @PutMapping("/credentials/{provedor}")
-    public CredencialService.CredencialDto saveCredential(@PathVariable String provedor, @Valid @RequestBody CredencialRequest req) {
+    public CredencialService.CredencialDto saveCredential(@AuthenticationPrincipal Jwt jwt, @PathVariable String provedor, @Valid @RequestBody CredencialRequest req) {
+        String owner = owner(jwt);
         credenciais.salvar(provedor, req.apiKey(), req.baseUrl(), req.modelo());
-        return credenciais.testar(provedor); // o teste roda logo após salvar; a chave fica salva mesmo se o teste falhar
+        return credenciais.testar(provedor, modeloDoTeste(provedor, owner)); // o teste roda logo após salvar; a chave fica salva mesmo se o teste falhar
     }
 
     /** Testar conexão (REGRAS.md 19.3): chamada mínima ao provedor com a chave já salva. */
     @PostMapping("/credentials/{provedor}/test")
-    public CredencialService.CredencialDto testCredential(@PathVariable String provedor) {
-        return credenciais.testar(provedor);
+    public CredencialService.CredencialDto testCredential(@AuthenticationPrincipal Jwt jwt, @PathVariable String provedor) {
+        return credenciais.testar(provedor, modeloDoTeste(provedor, owner(jwt)));
+    }
+
+    /** Gemini: o teste gera 1 token no modelo que o dono usa no chat (se for do Gemini); senão o agente usa um padrão. */
+    private String modeloDoTeste(String provedor, String owner) {
+        if (!"gemini".equalsIgnoreCase(provedor)) return null;
+        ModelCatalog.Choice c = conversations.padraoEfetivo(owner).choice();
+        return c != null && "gemini".equals(c.provider()) ? c.model() : null;
+    }
+
+    // ---------- diagnóstico do chat (REGRAS.md 11.4): só os registros do próprio usuário ----------
+
+    @GetMapping("/diagnostic")
+    public ChatDiagStore.Status diagnosticStatus(@AuthenticationPrincipal Jwt jwt) {
+        return diagnostico.status(owner(jwt));
+    }
+
+    /** Liga por 1 h; desliga sozinho. */
+    @PostMapping("/diagnostic")
+    public ChatDiagStore.Status diagnosticEnable(@AuthenticationPrincipal Jwt jwt) {
+        return diagnostico.enable(owner(jwt));
+    }
+
+    @DeleteMapping("/diagnostic/enabled")
+    public ChatDiagStore.Status diagnosticDisable(@AuthenticationPrincipal Jwt jwt) {
+        return diagnostico.disable(owner(jwt));
+    }
+
+    /** Registros (mais novos primeiro); {@code provider} filtra por provedor (claude, openai, gemini, deepseek, compat). */
+    @GetMapping("/diagnostic/entries")
+    public List<ChatDiagStore.Entry> diagnosticEntries(@AuthenticationPrincipal Jwt jwt,
+                                                        @RequestParam(required = false) String provider) {
+        return diagnostico.list(owner(jwt), provider);
+    }
+
+    /** Apaga os registros do usuário. */
+    @DeleteMapping("/diagnostic/entries")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void diagnosticClear(@AuthenticationPrincipal Jwt jwt) {
+        diagnostico.clear(owner(jwt));
     }
 
     @DeleteMapping("/credentials/{provedor}")

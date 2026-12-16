@@ -427,6 +427,31 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - Com `AGENT_FALLBACK_MODEL` definido (ex.: `gpt`), o Geomis troca sozinho, responde com o outro provedor
   e avisa: `⚠️ Limite do sonnet atingido. Continuei com gpt…`. Sem ele, só avisa e sugere `/definir-modelo`.
 
+### 11.3.1 Gemini e resposta nunca em branco
+- O Gemini usa o endpoint compatível com a OpenAI (`/v1beta/openai/chat/completions`), em **stream**, pelo mesmo caminho do compat (`agent/src/providers/compat.ts`).
+  Só nele (os outros provedores seguem como estavam):
+  - o esquema das ferramentas é limpo antes de enviar (`agent/src/geminiSchema.ts`): saem `$schema`, `additionalProperties`, limites (`maxLength`, `minimum`, `maxItems`…),
+    `type` com `null` e `anyOf` viram um tipo só, `$ref` local é copiado, enum vira texto, ferramenta sem parâmetros vai sem `parameters`;
+  - no máximo 128 ferramentas por pedido (as do Geomis têm prioridade sobre as de MCP) e só nomes aceitos pelo Gemini; se algo ficou de fora, o prompt avisa o modelo;
+  - a `thought_signature` (`extra_content` da chamada de ferramenta) volta como veio no turno seguinte, e a resposta da ferramenta leva o `name`;
+  - `max_tokens` fixo em 16000 (o raciocínio conta na saída; com 4000 o modelo podia gastar tudo pensando e a resposta vinha vazia).
+- Erro que chega dentro do stream/corpo com HTTP 200 e chunk inválido viram erro classificado como qualquer outro (seção 11.3).
+- **Nunca em branco** (Gemini, DeepSeek e compat): turno sem texto, sem ferramenta e sem erro vira
+  `⚠️ O provedor <nome> não retornou resposta (motivo: …)` (ex.: `finish_reason=length`, filtro de conteúdo, stream sem `finish_reason`).
+- **Testar conexão do Gemini**: lista de modelos **e** uma geração de 1 token no modelo que o dono usa no chat (se for Gemini; senão `gemini-2.5-flash`).
+  "Conectado" só se a geração funcionou; o status HTTP 200 com erro no corpo também falha.
+
+### 11.3.2 Diagnóstico do chat (`ChatDiagStore`)
+- **Desligado por padrão**; mesmo molde do diagnóstico dos MCPs (12.5). Cada usuário liga o seu em Configurações → Diagnóstico do chat
+  (`POST /api/agent/diagnostic`), por **1 hora** (desliga sozinho; dá para desligar antes). Funciona com todos os provedores.
+- Por chamada ao provedor guarda: data/hora, provedor, modelo, endereço (host + caminho, sem chave), se usou stream, ferramentas oferecidas e enviadas,
+  tamanho do prompt (caracteres), status HTTP, tipos e contagem de eventos do stream, `finish_reason`, nomes das ferramentas pedidas, rodadas, resultado e o erro resumido.
+  **Nunca** a chave, os segredos (`<secret_n>`) nem o conteúdo das mensagens: o agente e o backend passam tudo por `redact`/`sanitize`.
+- Só em memória, até 200 registros por usuário, **apagados 24 h depois de gravados** ou antes, no botão "Apagar registros". Nada vai para o log.
+- Isolamento por usuário: `GET/POST /api/agent/diagnostic`, `DELETE /api/agent/diagnostic/enabled`, `GET /api/agent/diagnostic/entries?provider=` e
+  `DELETE /api/agent/diagnostic/entries` só enxergam o usuário logado. A tela filtra por provedor e tem "Copiar" para colar no chat.
+- O backend manda `diagnostic: true` ao agente só quando o dono ligou; o agente devolve `diag` no resultado.
+
 ### 11.4 Segurança dos provedores
 - OpenAI com `store: false`: a OpenAI não guarda a conversa do lado dela.
 - OpenAI só com a ferramenta `web_search`; Claude só com `WebSearch` e `WebFetch` (seção 10.7). Gemini, DeepSeek e compat: só as
@@ -972,7 +997,7 @@ O admin pode dar acesso ao Geomis a outras pessoas. Cada uma tem o **próprio es
   (URL base `https://` + chave + modelo). Gemini e DeepSeek têm endereço oficial fixo (só a chave; sem chave do servidor nem empréstimo). Chaves criptografadas (`ai_credential`, AES-GCM, AAD com e-mail e provedor);
   o painel nunca recebe a chave de volta. A URL base passa pelo `UrlGuard` ao salvar e a cada uso.
 - **Testar conexão** (botão ao lado de cada chave; `POST /api/agent/credentials/{provedor}/test`): o agente faz uma chamada mínima
-  (`POST /v1/test`: lista de modelos em Anthropic, OpenAI, Gemini e DeepSeek; 1 token no modelo cadastrado no compat) e o resultado
+  (`POST /v1/test`: lista de modelos em Anthropic, OpenAI e DeepSeek; lista de modelos + geração de 1 token no Gemini, seção 11.3.1; 1 token no modelo cadastrado no compat) e o resultado
   fica na chave: `conectado`, `erro_autenticacao`, `erro` ou `nao_testado` (chave nova ou trocada). O teste roda logo após salvar;
   a chave fica salva mesmo se o teste falhar e a tela mostra o motivo (mensagens da seção 11.3). Só testa a chave do próprio usuário.
 - Ordem: chave do próprio usuário → admin usa a configuração do servidor → flag do admin → sem acesso.

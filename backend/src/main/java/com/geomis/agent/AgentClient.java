@@ -36,7 +36,7 @@ public class AgentClient {
     private static final Logger log = LoggerFactory.getLogger(AgentClient.class);
 
     public record ChatResponse(String reply, String provider, String model, String sessionId,
-                               Boolean limitReached, Boolean error) {
+                               Boolean limitReached, Boolean error, Map<String, Object> diag) {
         boolean failed() { return Boolean.TRUE.equals(error); }
         boolean limit() { return Boolean.TRUE.equals(limitReached); }
     }
@@ -51,10 +51,12 @@ public class AgentClient {
     private final UsuarioService usuarios;
     private final CofreDeSegredos cofre;
     private final DocAgenteService docAgente;
+    private final ChatDiagStore diagnostico;
 
     public AgentClient(GeomisProperties props, ConversationService conversations, ToolCatalog tools, RunRegistry runs,
                        CredencialService credenciais, UsuarioService usuarios, CofreDeSegredos cofre,
-                       DocAgenteService docAgente) {
+                       DocAgenteService docAgente, ChatDiagStore diagnostico) {
+        this.diagnostico = diagnostico;
         this.cofre = cofre;
         this.docAgente = docAgente;
         this.conversations = conversations;
@@ -218,6 +220,9 @@ public class AgentClient {
         if (acesso.baseUrl() != null) body.put("baseUrl", acesso.baseUrl());
         body.put("userName", nome);
         body.put("shared", conv.isShared());
+        // Diagnóstico do chat (REGRAS.md 11.4): só quando o dono ligou; o agente devolve um resumo sem segredos
+        boolean diagnosticar = diagnostico.active(actor);
+        if (diagnosticar) body.put("diagnostic", true);
 
         // Ferramentas desta conversa (skills internas + MCPs ativos no canal), do usuário que mandou a mensagem.
         // O agente só recebe nome/descrição/esquema e um runId; quem executa e confere permissão é o backend.
@@ -242,14 +247,17 @@ public class AgentClient {
                     .body(body)
                     .retrieve().body(ChatResponse.class);
             if (res == null || res.reply() == null) {
+                if (diagnosticar) diagnostico.record(actor, conv.getProvider(), model, Map.of("error", "o agente respondeu sem texto"), acesso.apiKey());
                 return new ChatResponse("O agente não retornou resposta.", conv.getProvider(), model,
-                        null, false, true);
+                        null, false, true, null);
             }
+            if (diagnosticar) diagnostico.record(actor, conv.getProvider(), model, res.diag(), acesso.apiKey());
             return res;
         } catch (Exception e) {
             log.error("Agente indisponível: {}", e.getClass().getSimpleName());
+            if (diagnosticar) diagnostico.record(actor, conv.getProvider(), model, Map.of("error", "agente indisponível (" + e.getClass().getSimpleName() + ")"), acesso.apiKey());
             return new ChatResponse("Não consegui falar com o agente agora.", conv.getProvider(), model,
-                    null, false, true);
+                    null, false, true, null);
         } finally {
             runs.close(run.id());
         }
