@@ -99,7 +99,7 @@ export type McpTraceEntry = { at: string; path: string; direction: string; metho
 export type Permission = "allow" | "ask" | "deny";
 export type Tool = { key: string; serverId: number | null; description: string | null; permission: Permission; destructive: boolean };
 export type ToolEvent = { id: number; conversationId: string; toolKey: string; args: string | null; result: string | null; status: string; provider: string | null; model: string | null; createdAt: string };
-export type Approval = { id: number; conversationId: string; toolKey: string; args: string; status: string; result: string | null; createdAt: string; expiresAt: string };
+export type Approval = { id: number; conversationId: string; toolKey: string; args: string; status: string; result: string | null; createdAt: string; expiresAt: string; summary?: string | null };
 
 // ---------- lembretes ----------
 export type Recorrencia = { tipo: "UNICA" | "DIARIA" | "SEMANAL" | "MENSAL"; dataHora?: string | null; hora?: string | null; diaSemana?: string | null; diaMes?: number | null };

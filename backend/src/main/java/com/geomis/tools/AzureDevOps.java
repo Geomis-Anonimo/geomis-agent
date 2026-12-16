@@ -57,16 +57,30 @@ public class AzureDevOps {
                         "area", s("Caminho da área, inclui as filhas."), "texto", s("Texto contido no título.")), limitProps()));
         t.add(read("ver_work_item", "Mostra um work item: campos principais, descrição, links e comentários recentes.",
                 props("id", i("Número do work item.")), null, "id"));
-        t.add(write("criar_work_item", "Cria um work item no Azure DevOps.",
+        t.add(write("criar_work_item", "Cria um work item no Azure DevOps. Confere antes os campos obrigatórios do tipo (veja campos_work_item) e devolve TODOS os que faltam. "
+                        + "Use 'campos_extras' para campos como Remaining Work, Original Estimate ou Activity.",
                 props("projeto", s(proj), "tipo", s("Tipo: Bug, Task, User Story…"), "titulo", s("Título."), "descricao", s("Descrição (texto)."),
                         "responsavel", s("Nome ou e-mail do responsável."), "area", s("Caminho da área."), "iteracao", s("Caminho da iteração/sprint."),
-                        "prioridade", i("1 (mais alta) a 4."), "tags", s("Tags separadas por ponto e vírgula."), "pai", i("Id do work item pai.")),
+                        "prioridade", i("1 (mais alta) a 4."), "tags", s("Tags separadas por ponto e vírgula."), "pai", i("Id do work item pai."),
+                        "campos_extras", o(EXTRAS_DESC),
+                        "validar_apenas", b("true = só valida (validateOnly do Azure DevOps): não cria nada e não pede aprovação.")),
                 "tipo", "titulo"));
-        t.add(write("atualizar_work_item", "Atualiza um work item: estado, responsável, título, descrição, iteração, prioridade e tags (só o que for informado).",
+        t.add(write("criar_work_items_lote", "Cria vários work items (até " + MAX_BATCH + ") com UMA aprovação. Valida todos antes de pedir a aprovação; "
+                        + "depois cria item a item e devolve o resultado de cada um (id + link ou erro); a falha de um não interrompe os outros.",
+                props("projeto", s(proj), "itens", arr("Lista de itens; cada item aceita: tipo, titulo, descricao, responsavel, area, iteracao, prioridade, tags, pai e campos_extras."),
+                        "validar_apenas", b("true = só valida todos os itens: não cria nada e não pede aprovação.")),
+                "itens"));
+        t.add(write("atualizar_work_item", "Atualiza um work item: estado, responsável, título, descrição, iteração, prioridade, tags e campos_extras (só o que for informado).",
                 props("id", i("Número do work item."), "estado", s("Novo estado."), "responsavel", s("Novo responsável (vazio = ninguém)."),
                         "titulo", s("Novo título."), "descricao", s("Nova descrição (texto)."), "iteracao", s("Nova iteração/sprint."),
-                        "prioridade", i("1 a 4."), "tags", s("Tags separadas por ponto e vírgula (substitui as atuais).")),
+                        "prioridade", i("1 a 4."), "tags", s("Tags separadas por ponto e vírgula (substitui as atuais)."),
+                        "campos_extras", o(EXTRAS_DESC)),
                 "id"));
+        t.add(read("tipos_work_item", "Lista os tipos de work item disponíveis no projeto (Bug, Task, User Story…).",
+                props("projeto", s(proj)), null));
+        t.add(read("campos_work_item", "Lista os campos de um tipo de work item no projeto: reference name, nome amigável, se é obrigatório, tipo, valor padrão e valores permitidos.",
+                props("projeto", s(proj), "tipo", s("Tipo: Task, Bug, User Story…"), "somente_obrigatorios", b("true = só os campos que precisam ser informados na criação.")),
+                null, "tipo"));
         t.add(write("comentar_work_item", "Adiciona um comentário a um work item.",
                 props("id", i("Número do work item."), "texto", s("Texto do comentário."), "projeto", s("Opcional: o projeto é descoberto pelo item.")),
                 "id", "texto"));
@@ -105,11 +119,20 @@ public class AzureDevOps {
         return t;
     }
 
-    private record Prop(String type, String desc) {}
+    private record Prop(String type, String desc, Map<String, Object> items) {
+        Prop(String type, String desc) { this(type, desc, null); }
+    }
+
+    private static final String EXTRAS_DESC = "Campos extras: objeto com reference name ou nome amigável → valor. "
+            + "Ex.: {\"Microsoft.VSTS.Scheduling.RemainingWork\": 8, \"Activity\": \"Development\"}. O valor é validado pelo tipo do campo.";
+    static final int MAX_BATCH = 50;
+    static final long CACHE_TTL_MS = 3_600_000L;
 
     private static Prop s(String d) { return new Prop("string", d); }
     private static Prop i(String d) { return new Prop("integer", d); }
     private static Prop b(String d) { return new Prop("boolean", d); }
+    private static Prop o(String d) { return new Prop("object", d); }
+    private static Prop arr(String d) { return new Prop("array", d, Map.of("type", "object")); }
 
     private static Map<String, Prop> props(Object... kv) {
         Map<String, Prop> m = new LinkedHashMap<>();
@@ -139,7 +162,13 @@ public class AzureDevOps {
         Map<String, Object> props = new LinkedHashMap<>();
         for (Map<String, Prop> src : java.util.Arrays.asList(p, extra)) {
             if (src == null) continue;
-            src.forEach((k, v) -> props.put(k, Map.of("type", v.type(), "description", v.desc())));
+            src.forEach((k, v) -> {
+                Map<String, Object> pm = new LinkedHashMap<>();
+                pm.put("type", v.type());
+                pm.put("description", v.desc());
+                if (v.items() != null) pm.put("items", v.items());
+                props.put(k, pm);
+            });
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("type", "object");
@@ -163,6 +192,9 @@ public class AzureDevOps {
     public McpClient.CallResult call(String tool, Map<String, Object> args) throws IOException {
         Map<String, Object> a = args == null ? Map.of() : args;
         Object out = switch (tool) {
+            case "tipos_work_item" -> tiposWorkItem(a);
+            case "campos_work_item" -> camposWorkItem(a);
+            case "criar_work_items_lote" -> criarLote(a);
             case "listar_projetos" -> listarProjetos(a);
             case "listar_work_items" -> listarWorkItems(a);
             case "ver_work_item" -> verWorkItem(a);
@@ -182,8 +214,12 @@ public class AzureDevOps {
             case "ver_build" -> verBuild(a);
             default -> throw new BusinessException("Ferramenta desconhecida: " + tool);
         };
+        if (out instanceof Flagged f) return new McpClient.CallResult(MiniJson.stringify(f.value()), f.error());
         return new McpClient.CallResult(out instanceof String str ? str : MiniJson.stringify(out), false);
     }
+
+    /** Resultado que o chamador deve tratar como erro (ex.: lote com itens que falharam). */
+    private record Flagged(Object value, boolean error) {}
 
     // ---------- Boards ----------
 
@@ -293,42 +329,539 @@ public class AzureDevOps {
         return out;
     }
 
-    private Object criarWorkItem(Map<String, Object> a) throws IOException {
-        String project = projReq(a);
+    // ---------- campos, validação e criação de work items ----------
+
+    /** Campo de um tipo de work item no projeto. */
+    record FieldDef(String ref, String name, boolean required, String type, Object defaultValue, List<String> allowed, String help) {}
+
+    private record Meta(List<FieldDef> fields, long expires) {}
+
+    /** Cache por organização+PAT+projeto+tipo (1 h): evita consultar os campos a cada criação. */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Meta> CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+    static void clearCache() { CACHE.clear(); }
+
+    /** Campos que o Azure DevOps preenche sozinho (ou que já vêm de parâmetros próprios): nunca cobrados como "faltando". */
+    private static final java.util.Set<String> AUTO_FIELDS = java.util.Set.of("system.id", "system.rev", "system.state", "system.reason",
+            "system.workitemtype", "system.teamproject", "system.areapath", "system.iterationpath", "system.createddate", "system.createdby",
+            "system.changeddate", "system.changedby", "system.title");
+
+    /** Um campo com problema, para a mensagem e para o formato estruturado. */
+    record Issue(String ref, String name, String problem, String type, List<String> allowed) {}
+
+    /** Erro com a lista completa de campos com problema (nada é enviado ao Azure DevOps nem pedido ao dono). */
+    static class FieldsException extends BusinessException {
+        private final List<Issue> issues;
+
+        FieldsException(String message, List<Issue> issues) {
+            super(message);
+            this.issues = issues;
+        }
+
+        List<Issue> issues() { return issues; }
+    }
+
+    private List<FieldDef> fields(String project, String tipo, String area) throws IOException {
+        String key = api.cacheScope() + "|" + project.toLowerCase(Locale.ROOT) + "|" + tipo.toLowerCase(Locale.ROOT);
+        long now = System.currentTimeMillis();
+        Meta m = CACHE.get(key);
+        if (m != null && m.expires() > now) return m.fields();
+        Map<String, Object> r;
+        try {
+            r = api.get(area, "/" + AzureDevOpsApi.seg(project) + "/_apis/wit/workitemtypes/" + AzureDevOpsApi.seg(tipo) + "/fields?$expand=all&" + API);
+        } catch (BusinessException e) {
+            if (e.status() == HttpStatus.NOT_FOUND) {
+                throw new BusinessException("Projeto ou tipo de work item não encontrado ('" + project + "' / '" + tipo
+                        + "'). Use tipos_work_item para ver os tipos do projeto.");
+            }
+            throw e;
+        }
+        Map<String, String> types = fieldTypes(project, area);
+        List<FieldDef> out = new ArrayList<>();
+        for (Object o : AzureDevOpsApi.list(r.get("value"))) {
+            Map<String, Object> f = map(o);
+            String ref = str(f.get("referenceName"));
+            if (ref.isEmpty()) continue;
+            List<String> allowed = new ArrayList<>();
+            for (Object v : AzureDevOpsApi.list(f.get("allowedValues"))) allowed.add(str(v));
+            Object def = f.get("defaultValue");
+            if (def != null && str(def).isBlank()) def = null;
+            String type = !str(f.get("type")).isEmpty() ? str(f.get("type")) : types.get(ref.toLowerCase(Locale.ROOT));
+            out.add(new FieldDef(ref, str(f.get("name")), Boolean.TRUE.equals(f.get("alwaysRequired")), type, def, allowed,
+                    text(str(f.get("helpText")))));
+        }
+        if (CACHE.size() > 500) CACHE.clear();
+        CACHE.put(key, new Meta(out, now + CACHE_TTL_MS));
+        return out;
+    }
+
+    /** Tipo de dado de cada campo do projeto (a lista por tipo de work item não traz o tipo). Melhor esforço. */
+    private Map<String, String> fieldTypes(String project, String area) throws IOException {
+        Map<String, String> out = new java.util.HashMap<>();
+        try {
+            for (Object o : AzureDevOpsApi.list(api.get(area, "/" + AzureDevOpsApi.seg(project) + "/_apis/wit/fields?" + API).get("value"))) {
+                Map<String, Object> f = map(o);
+                if (!str(f.get("referenceName")).isEmpty()) out.put(str(f.get("referenceName")).toLowerCase(Locale.ROOT), str(f.get("type")));
+            }
+        } catch (BusinessException e) {
+            if (e.status() == HttpStatus.UNAUTHORIZED || e.status() == HttpStatus.TOO_MANY_REQUESTS) throw e;
+        }
+        return out;
+    }
+
+    private static String norm(String s) {
+        return java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "")
+                .toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+    }
+
+    /** Reference name ou nome amigável → campo do tipo; null se não existir. */
+    private static FieldDef resolve(List<FieldDef> defs, String key) {
+        String k = key.trim();
+        for (FieldDef d : defs) if (d.ref().equalsIgnoreCase(k)) return d;
+        List<FieldDef> hit = new ArrayList<>();
+        for (FieldDef d : defs) if (d.name().equalsIgnoreCase(k)) hit.add(d);
+        if (hit.isEmpty()) {
+            String n = norm(k);
+            if (!n.isEmpty()) for (FieldDef d : defs) {
+                String last = d.ref().substring(d.ref().lastIndexOf('.') + 1);
+                if (norm(d.name()).equals(n) || norm(last).equals(n)) hit.add(d);
+            }
+        }
+        return hit.isEmpty() ? null : hit.get(0);
+    }
+
+    private static boolean isNumeric(String type) {
+        String t = type == null ? "" : type.toLowerCase(Locale.ROOT);
+        return t.equals("integer") || t.equals("double") || t.equals("picklistinteger") || t.equals("picklistdouble");
+    }
+
+    /** Valida e converte o valor pelo tipo do campo; registra o problema em 'issues' e devolve null se inválido. */
+    private static Object coerce(FieldDef f, Object v, boolean allowBlank, List<Issue> issues) {
+        String type = f.type() == null ? "" : f.type().toLowerCase(Locale.ROOT);
+        if (v instanceof Map || v instanceof List) return bad(f, "o valor deve ser simples (número, texto, data ou verdadeiro/falso)", issues);
+        if (v == null || String.valueOf(v).isBlank()) {
+            if (allowBlank && !isNumeric(type) && !type.equals("datetime") && !type.equals("boolean")) return "";
+            return bad(f, "valor vazio", issues);
+        }
+        String txt = String.valueOf(v).trim();
+        Object out;
+        switch (type) {
+            case "integer", "picklistinteger" -> {
+                try {
+                    java.math.BigDecimal d = new java.math.BigDecimal(txt.replace(',', '.'));
+                    out = d.setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact();
+                } catch (ArithmeticException | NumberFormatException e) {
+                    return bad(f, "esperado número inteiro, recebido '" + ToolPolicy.summarize(txt, 40) + "'", issues);
+                }
+            }
+            case "double", "picklistdouble" -> {
+                try {
+                    out = new java.math.BigDecimal(txt.replace(',', '.')).doubleValue();
+                } catch (NumberFormatException e) {
+                    return bad(f, "esperado número, recebido '" + ToolPolicy.summarize(txt, 40) + "'", issues);
+                }
+            }
+            case "boolean" -> {
+                String l = txt.toLowerCase(Locale.ROOT);
+                if (l.equals("true") || l.equals("sim")) out = Boolean.TRUE;
+                else if (l.equals("false") || l.equals("não") || l.equals("nao")) out = Boolean.FALSE;
+                else return bad(f, "esperado verdadeiro/falso, recebido '" + ToolPolicy.summarize(txt, 40) + "'", issues);
+            }
+            case "datetime" -> {
+                out = isoDate(txt);
+                if (out == null) return bad(f, "esperada data ISO (2025-01-31 ou 2025-01-31T10:00:00Z), recebido '" + ToolPolicy.summarize(txt, 40) + "'", issues);
+            }
+            case "html" -> out = html(txt);
+            case "" -> out = v instanceof Number || v instanceof Boolean ? v : txt;
+            default -> out = txt;
+        }
+        if (!f.allowed().isEmpty() && !type.equals("identity") && !type.equals("html")) {
+            String match = null;
+            for (String a : f.allowed()) {
+                boolean same;
+                if (isNumeric(type)) {
+                    try {
+                        same = new java.math.BigDecimal(a.trim().replace(',', '.')).compareTo(new java.math.BigDecimal(String.valueOf(out))) == 0;
+                    } catch (NumberFormatException e) {
+                        same = a.equalsIgnoreCase(txt);
+                    }
+                } else same = a.equalsIgnoreCase(txt);
+                if (same) { match = a; break; }
+            }
+            if (match == null) return bad(f, "valor '" + ToolPolicy.summarize(txt, 40) + "' fora da lista permitida", issues);
+            if (!isNumeric(type)) out = match;
+        }
+        return out;
+    }
+
+    private static String isoDate(String t) {
+        try { return java.time.OffsetDateTime.parse(t).toString(); } catch (java.time.DateTimeException ignored) { /* próximo formato */ }
+        try { return java.time.LocalDateTime.parse(t).atOffset(java.time.ZoneOffset.UTC).toString(); } catch (java.time.DateTimeException ignored) { /* próximo formato */ }
+        try { return java.time.LocalDate.parse(t).atStartOfDay().atOffset(java.time.ZoneOffset.UTC).toString(); } catch (java.time.DateTimeException ignored) { /* inválida */ }
+        return null;
+    }
+
+    private static Object bad(FieldDef f, String problem, List<Issue> issues) {
+        issues.add(new Issue(f.ref(), f.name(), problem, f.type(), f.allowed()));
+        return null;
+    }
+
+    /** Lê campos_extras (objeto, ou texto JSON de um objeto). */
+    private static Map<String, Object> extras(Map<String, Object> a) {
+        Object v = a.get("campos_extras");
+        if (v == null || (v instanceof String s0 && s0.isBlank())) return Map.of();
+        if (v instanceof String s1) {
+            try {
+                v = MiniJson.parse(s1);
+            } catch (IllegalArgumentException e) {
+                throw new BusinessException("'campos_extras' deve ser um objeto (reference name → valor).");
+            }
+        }
+        if (!(v instanceof Map<?, ?> m)) throw new BusinessException("'campos_extras' deve ser um objeto (reference name → valor).");
+        Map<String, Object> out = new LinkedHashMap<>();
+        m.forEach((k, x) -> out.put(String.valueOf(k), x));
+        return out;
+    }
+
+    /** Aplica campos_extras sobre 'fields' (reference name → valor já convertido); problemas vão para 'issues'. */
+    private static void applyExtras(Map<String, Object> extras, List<FieldDef> defs, boolean allowBlank, Map<String, Object> fields, List<Issue> issues) {
+        for (Map.Entry<String, Object> e : extras.entrySet()) {
+            String key = e.getKey() == null ? "" : e.getKey().trim();
+            if (key.isEmpty()) continue;
+            FieldDef d = resolve(defs, key);
+            if (d == null) {
+                if (defs.isEmpty() && key.contains(".")) { // sem metadados do tipo: segue o reference name como veio
+                    fields.put(key, e.getValue());
+                    continue;
+                }
+                issues.add(new Issue(key.contains(".") ? key : "", key, "campo não existe neste tipo" + similar(defs, key), null, List.of()));
+                continue;
+            }
+            Object v = coerce(d, e.getValue(), allowBlank, issues);
+            if (v != null) fields.put(d.ref(), v);
+        }
+    }
+
+    private static String similar(List<FieldDef> defs, String key) {
+        String n = norm(key);
+        List<String> s = new ArrayList<>();
+        for (FieldDef d : defs) {
+            if (n.length() >= 3 && (norm(d.name()).contains(n) || norm(d.ref()).contains(n) || n.contains(norm(d.name())))) s.add(d.name() + " (" + d.ref() + ")");
+            if (s.size() >= 5) break;
+        }
+        return s.isEmpty() ? ". Veja campos_work_item" : ". Parecidos: " + String.join("; ", s);
+    }
+
+    private static String describe(List<Issue> issues, String header) {
+        StringBuilder sb = new StringBuilder(header);
+        int n = 0;
+        for (Issue i : issues) {
+            sb.append("\n").append(++n).append(") ").append(i.name().isEmpty() ? i.ref() : i.name());
+            if (!i.ref().isEmpty() && !i.ref().equals(i.name())) sb.append(" (").append(i.ref()).append(')');
+            if (i.type() != null && !i.type().isEmpty()) sb.append(" [").append(i.type()).append(']');
+            sb.append(": ").append(i.problem());
+            if (!i.allowed().isEmpty()) sb.append(". Valores permitidos: ").append(String.join(", ", i.allowed().stream().limit(30).toList()));
+        }
+        return sb.toString();
+    }
+
+    private static List<Object> issueRows(List<Issue> issues) {
+        List<Object> out = new ArrayList<>();
+        for (Issue i : issues) {
+            out.add(row("referencia", i.ref().isEmpty() ? null : i.ref(), "nome", i.name().isEmpty() ? null : i.name(), "problema", i.problem(),
+                    "tipo", i.type(), "valores_permitidos", i.allowed().isEmpty() ? null : i.allowed()));
+        }
+        return out;
+    }
+
+    private static FieldsException fieldsError(String header, List<Issue> issues) {
+        String text = describe(issues, header) + "\nCorrija e envie de novo (campos_extras aceita reference name ou nome amigável; campos_work_item lista os campos do tipo). "
+                + "Detalhes: " + MiniJson.stringify(row("erro", "campos_invalidos", "campos", issueRows(issues)));
+        return new FieldsException(text, issues);
+    }
+
+    private record Plan(String project, String tipo, String titulo, Map<String, Object> fields, Long pai) {}
+
+    /** Monta e valida a criação (campos informados + obrigatórios do tipo). Não envia nada. Lança com TODOS os problemas. */
+    private Plan plan(String project, Map<String, Object> a) throws IOException {
         String tipo = req(a, "tipo"), titulo = req(a, "titulo");
+        Map<String, Object> f = new LinkedHashMap<>();
+        f.put("System.Title", titulo);
+        if (has(a, "descricao")) f.put("System.Description", html(str(a.get("descricao"))));
+        if (has(a, "responsavel")) f.put("System.AssignedTo", str(a.get("responsavel")));
+        if (has(a, "area")) f.put("System.AreaPath", str(a.get("area")));
+        if (has(a, "iteracao")) f.put("System.IterationPath", str(a.get("iteracao")));
+        if (a.get("prioridade") != null) f.put("Microsoft.VSTS.Common.Priority", priority(a.get("prioridade")));
+        if (has(a, "tags")) f.put("System.Tags", str(a.get("tags")));
+        Long pai = a.get("pai") != null ? reqId(a, "pai") : null;
+        Map<String, Object> ex = extras(a);
+        List<FieldDef> defs = fields(project, tipo, SC_WI_WRITE);
+        List<Issue> issues = new ArrayList<>();
+        applyExtras(ex, defs, false, f, issues);
+        java.util.Set<String> given = new java.util.HashSet<>();
+        for (String k : f.keySet()) given.add(k.toLowerCase(Locale.ROOT));
+        for (FieldDef d : defs) {
+            String r = d.ref().toLowerCase(Locale.ROOT);
+            if (d.required() && !AUTO_FIELDS.contains(r) && d.defaultValue() == null && !given.contains(r)) {
+                issues.add(new Issue(d.ref(), d.name(), "obrigatório e não informado", d.type(), d.allowed()));
+            }
+        }
+        if (!issues.isEmpty()) throw fieldsError("Não criei o " + tipo + " '" + ToolPolicy.summarize(titulo, 60) + "' no projeto " + project
+                + ": " + issues.size() + " campo(s) com problema.", issues);
+        return new Plan(project, tipo, titulo, f, pai);
+    }
+
+    private Map<String, Object> send(Plan p, boolean validateOnly) throws IOException {
         List<Object> ops = new ArrayList<>();
-        ops.add(op("System.Title", titulo));
-        if (has(a, "descricao")) ops.add(op("System.Description", html(str(a.get("descricao")))));
-        if (has(a, "responsavel")) ops.add(op("System.AssignedTo", str(a.get("responsavel"))));
-        if (has(a, "area")) ops.add(op("System.AreaPath", str(a.get("area"))));
-        if (has(a, "iteracao")) ops.add(op("System.IterationPath", str(a.get("iteracao"))));
-        if (a.get("prioridade") != null) ops.add(op("Microsoft.VSTS.Common.Priority", priority(a.get("prioridade"))));
-        if (has(a, "tags")) ops.add(op("System.Tags", str(a.get("tags"))));
-        if (a.get("pai") != null) {
-            long pai = reqId(a, "pai");
+        p.fields().forEach((k, v) -> ops.add(op(k, v)));
+        if (p.pai() != null) {
             Map<String, Object> rel = new LinkedHashMap<>();
             rel.put("rel", "System.LinkTypes.Hierarchy-Reverse");
-            rel.put("url", api.org() + "/_apis/wit/workItems/" + pai);
+            rel.put("url", api.org() + "/_apis/wit/workItems/" + p.pai());
             ops.add(Map.of("op", "add", "path", "/relations/-", "value", rel));
         }
-        Map<String, Object> wi = api.send("POST", SC_WI_WRITE, "/" + AzureDevOpsApi.seg(project) + "/_apis/wit/workitems/$"
-                + AzureDevOpsApi.seg(tipo) + "?" + API, "application/json-patch+json", MiniJson.stringify(ops));
+        try {
+            return api.send("POST", SC_WI_WRITE, "/" + AzureDevOpsApi.seg(p.project()) + "/_apis/wit/workitems/$"
+                    + AzureDevOpsApi.seg(p.tipo()) + "?" + (validateOnly ? "validateOnly=true&" : "") + API, "application/json-patch+json", MiniJson.stringify(ops));
+        } catch (AzureDevOpsApi.ValidationFailure v) {
+            throw explain(v, p.project(), p.tipo());
+        }
+    }
+
+    /** 400 de regras do Azure DevOps → todos os campos que a API informou, com nome, tipo e valores permitidos. */
+    private FieldsException explain(AzureDevOpsApi.ValidationFailure v, String project, String tipo) {
+        List<FieldDef> defs = List.of();
+        if (project != null && tipo != null) {
+            try {
+                defs = fields(project, tipo, SC_WI_READ);
+            } catch (IOException | BusinessException ignored) {
+                // sem metadados: segue só com o que a API disse
+            }
+        }
+        List<Issue> issues = new ArrayList<>();
+        for (AzureDevOpsApi.RuleError e : v.errors()) {
+            FieldDef d = !e.reference().isEmpty() ? resolve(defs, e.reference()) : resolve(defs, e.name());
+            String ref = d != null ? d.ref() : e.reference();
+            String name = d != null ? d.name() : e.name();
+            String problem = ruleProblem(e.flags(), e.message());
+            issues.add(new Issue(ref, name, problem, d == null ? null : d.type(), d == null ? List.of() : d.allowed()));
+        }
+        String header = "O Azure DevOps recusou o work item (validação): " + (issues.isEmpty() ? v.apiMessage() : issues.size() + " campo(s) com problema.");
+        if (issues.isEmpty()) return new FieldsException(header, issues);
+        FieldsException e = fieldsError(header, issues);
+        if (v.apiMessage().toLowerCase(Locale.ROOT).contains("additional error")) {
+            return new FieldsException(e.getMessage() + " Obs.: o Azure DevOps avisou de outros erros que não detalhou; "
+                    + "corrija estes e repita com validar_apenas=true.", issues);
+        }
+        return e;
+    }
+
+    private static String ruleProblem(String flags, String message) {
+        String f = flags == null ? "" : flags;
+        List<String> p = new ArrayList<>();
+        if (f.contains("Required") || f.contains("InvalidEmpty")) p.add("obrigatório e vazio");
+        if (f.contains("InvalidListValue")) p.add("valor fora da lista permitida");
+        if (f.contains("InvalidType") || f.contains("InvalidFormat")) p.add("valor com tipo/formato inválido");
+        if (f.contains("InvalidNotEmpty")) p.add("deve ficar vazio");
+        if (f.contains("ReadOnly")) p.add("campo somente leitura");
+        if (f.contains("InvalidPath")) p.add("caminho inválido");
+        if (p.isEmpty()) p.add(!message.isEmpty() ? message : f.isEmpty() ? "regra violada" : "regra violada (" + f + ")");
+        return String.join("; ", p);
+    }
+
+    private static boolean bool(Map<String, Object> a, String k) {
+        return Boolean.TRUE.equals(a.get(k)) || "true".equalsIgnoreCase(str(a.get(k)).trim());
+    }
+
+    private Object criarWorkItem(Map<String, Object> a) throws IOException {
+        String project = projReq(a);
+        Plan p = plan(project, a);
+        boolean only = bool(a, "validar_apenas");
+        Map<String, Object> wi = send(p, only);
+        if (only) return validated(p);
         return row("criado", true, "work_item", workItemRow(wi));
+    }
+
+    private static Map<String, Object> validated(Plan p) {
+        return row("validado", true, "criado", false, "mensagem", "Os dados são aceitos pelo Azure DevOps. Nada foi criado (validar_apenas).",
+                "projeto", p.project(), "tipo", p.tipo(), "titulo", p.titulo(), "campos_enviados", new ArrayList<>(p.fields().keySet()));
+    }
+
+    /** Valida antes de pedir a aprovação (chamado pelo gateway). Lança com todos os problemas; devolve true se não precisa de aprovação (validar_apenas). */
+    public boolean preflight(String tool, Map<String, Object> args) throws IOException {
+        Map<String, Object> a = args == null ? Map.of() : args;
+        switch (tool) {
+            case "criar_work_item" -> {
+                plan(projReq(a), a);
+                return bool(a, "validar_apenas");
+            }
+            case "criar_work_items_lote" -> {
+                planItems(projReq(a), a);
+                return bool(a, "validar_apenas");
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
+    // ---------- lote ----------
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> itens(Map<String, Object> a) {
+        Object v = a.get("itens");
+        if (v instanceof String s) {
+            try {
+                v = MiniJson.parse(s);
+            } catch (IllegalArgumentException e) {
+                throw new BusinessException("'itens' deve ser uma lista de objetos.");
+            }
+        }
+        if (!(v instanceof List<?> l) || l.isEmpty()) throw new BusinessException("Informe 'itens': uma lista com 1 a " + MAX_BATCH + " work items.");
+        if (l.size() > MAX_BATCH) throw new BusinessException("O lote aceita no máximo " + MAX_BATCH + " itens (recebi " + l.size() + "). Divida em mais de um lote.");
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (int k = 0; k < l.size(); k++) {
+            if (!(l.get(k) instanceof Map<?, ?> m)) throw new BusinessException("O item " + (k + 1) + " de 'itens' deve ser um objeto.");
+            out.add((Map<String, Object>) m);
+        }
+        return out;
+    }
+
+    /** Valida TODOS os itens; se algum tiver problema, lança um erro único listando item por item. */
+    private List<Plan> planItems(String project, Map<String, Object> a) throws IOException {
+        List<Map<String, Object>> its = itens(a);
+        List<Plan> plans = new ArrayList<>();
+        StringBuilder sb = new StringBuilder();
+        List<Object> json = new ArrayList<>();
+        int bad = 0;
+        for (int k = 0; k < its.size(); k++) {
+            try {
+                plans.add(plan(project, its.get(k)));
+            } catch (FieldsException e) {
+                bad++;
+                String t = ToolPolicy.summarize(str(its.get(k).get("titulo")), 60);
+                sb.append("\nItem ").append(k + 1).append(" ('").append(t).append("'):").append(describe(e.issues(), "").replace("\n", "\n  "));
+                json.add(row("indice", k + 1, "titulo", t, "campos", issueRows(e.issues())));
+            } catch (BusinessException e) {
+                if (e.status() != HttpStatus.BAD_REQUEST) throw e;
+                bad++;
+                sb.append("\nItem ").append(k + 1).append(": ").append(e.getMessage());
+                json.add(row("indice", k + 1, "problema", e.getMessage()));
+            }
+        }
+        if (bad > 0) {
+            throw new BusinessException("Não criei nenhum item: " + bad + " de " + its.size() + " com problema (nada foi enviado nem pedido ao dono)." + sb
+                    + "\nCorrija os itens e envie o lote inteiro de novo. Detalhes: " + MiniJson.stringify(row("erro", "itens_invalidos", "itens", json)));
+        }
+        return plans;
+    }
+
+    private Object criarLote(Map<String, Object> a) throws IOException {
+        String project = projReq(a);
+        boolean only = bool(a, "validar_apenas");
+        List<Plan> plans = planItems(project, a);
+        List<Object> rows = new ArrayList<>();
+        int ok = 0, fail = 0, skipped = 0;
+        String stop = null;
+        for (int k = 0; k < plans.size(); k++) {
+            Plan p = plans.get(k);
+            if (stop != null) {
+                skipped++;
+                rows.add(row("indice", k + 1, "titulo", p.titulo(), "criado", false, "erro", "não executado: " + stop));
+                continue;
+            }
+            try {
+                Map<String, Object> wi = send(p, only);
+                ok++;
+                if (only) rows.add(row("indice", k + 1, "titulo", p.titulo(), "validado", true));
+                else {
+                    Map<String, Object> r = workItemRow(wi);
+                    rows.add(row("indice", k + 1, "titulo", p.titulo(), "criado", true, "id", r.get("id"), "link", r.get("link")));
+                }
+            } catch (FieldsException e) {
+                fail++;
+                rows.add(row("indice", k + 1, "titulo", p.titulo(), "criado", false, "erro", ToolPolicy.summarize(e.getMessage().replaceAll("Detalhes: .*$", ""), 900),
+                        "campos_com_problema", issueRows(e.issues())));
+            } catch (BusinessException e) {
+                fail++;
+                HttpStatus st = e.status();
+                if (st == HttpStatus.UNAUTHORIZED || st == HttpStatus.FORBIDDEN || st == HttpStatus.TOO_MANY_REQUESTS) {
+                    stop = st == HttpStatus.TOO_MANY_REQUESTS ? "limite de requisições do Azure DevOps (tente os restantes mais tarde)" : "o PAT foi recusado";
+                }
+                rows.add(row("indice", k + 1, "titulo", p.titulo(), "criado", false, "erro", ToolPolicy.summarize(api.scrub(e.getMessage()), 600)));
+            } catch (IOException e) {
+                fail++;
+                rows.add(row("indice", k + 1, "titulo", p.titulo(), "criado", false, "erro", ToolPolicy.summarize(api.scrub(String.valueOf(e.getMessage())), 300)));
+            }
+        }
+        Map<String, Object> out = row(only ? "validados" : "criados", ok, "falhas", fail, "nao_executados", skipped, "total", plans.size(), "itens", rows);
+        if (only) out.put("mensagem", "Nada foi criado (validar_apenas).");
+        return new Flagged(out, fail + skipped > 0);
+    }
+
+    // ---------- descoberta de campos e tipos ----------
+
+    private Object tiposWorkItem(Map<String, Object> a) throws IOException {
+        String project = projReq(a);
+        Map<String, Object> r = api.get(SC_WI_READ, "/" + AzureDevOpsApi.seg(project) + "/_apis/wit/workitemtypes?" + API);
+        List<Object> items = new ArrayList<>();
+        for (Object o : AzureDevOpsApi.list(r.get("value"))) {
+            Map<String, Object> t = map(o);
+            items.add(row("nome", t.get("name"), "referencia", t.get("referenceName"), "descricao", ToolPolicy.summarize(str(t.get("description")), 200),
+                    "desabilitado", Boolean.TRUE.equals(t.get("isDisabled")) ? Boolean.TRUE : null));
+        }
+        return row("projeto", project, "total", items.size(), "tipos", items);
+    }
+
+    private Object camposWorkItem(Map<String, Object> a) throws IOException {
+        String project = projReq(a), tipo = req(a, "tipo");
+        boolean onlyReq = bool(a, "somente_obrigatorios");
+        List<FieldDef> defs = fields(project, tipo, SC_WI_READ);
+        List<Object> rows = new ArrayList<>();
+        List<String> informar = new ArrayList<>();
+        List<FieldDef> ordered = new ArrayList<>(defs);
+        ordered.sort(Comparator.comparing((FieldDef d) -> !d.required()).thenComparing(d -> d.name().toLowerCase(Locale.ROOT)));
+        for (FieldDef d : ordered) {
+            boolean auto = AUTO_FIELDS.contains(d.ref().toLowerCase(Locale.ROOT)) || d.defaultValue() != null;
+            if (d.required() && !auto) informar.add(d.ref());
+            if (onlyReq && !d.required()) continue;
+            rows.add(row("referencia", d.ref(), "nome", d.name(), "obrigatorio", d.required(), "tipo", d.type(), "valor_padrao", d.defaultValue(),
+                    "valores_permitidos", d.allowed().isEmpty() ? null : d.allowed(), "ajuda", d.help().isEmpty() ? null : ToolPolicy.summarize(d.help(), 150)));
+        }
+        return row("projeto", project, "tipo", tipo, "total", rows.size(), "informar_na_criacao", informar,
+                "observacao", "informar_na_criacao = obrigatórios sem valor padrão; envie-os em campos_extras (reference name ou nome amigável). Dados em cache por até 1 h.",
+                "campos", rows);
     }
 
     private Object atualizarWorkItem(Map<String, Object> a) throws IOException {
         long id = reqId(a, "id");
+        Map<String, Object> f = new LinkedHashMap<>();
+        if (a.get("estado") != null) f.put("System.State", str(a.get("estado")));
+        if (a.get("responsavel") != null) f.put("System.AssignedTo", str(a.get("responsavel")));
+        if (has(a, "titulo")) f.put("System.Title", str(a.get("titulo")));
+        if (a.get("descricao") != null) f.put("System.Description", html(str(a.get("descricao"))));
+        if (has(a, "iteracao")) f.put("System.IterationPath", str(a.get("iteracao")));
+        if (a.get("prioridade") != null) f.put("Microsoft.VSTS.Common.Priority", priority(a.get("prioridade")));
+        if (a.get("tags") != null) f.put("System.Tags", str(a.get("tags")));
+        Map<String, Object> ex = extras(a);
+        String project = null, tipo = null;
+        if (!ex.isEmpty()) {
+            Map<String, Object> cur = map(api.get(SC_WI_WRITE, "/_apis/wit/workitems/" + id + "?fields=System.TeamProject,System.WorkItemType&" + API).get("fields"));
+            project = str(cur.get("System.TeamProject"));
+            tipo = str(cur.get("System.WorkItemType"));
+            List<Issue> issues = new ArrayList<>();
+            applyExtras(ex, project.isEmpty() || tipo.isEmpty() ? List.of() : fields(project, tipo, SC_WI_WRITE), true, f, issues);
+            if (!issues.isEmpty()) throw fieldsError("Não atualizei o work item #" + id + ": " + issues.size() + " campo(s) com problema.", issues);
+        }
+        if (f.isEmpty()) throw new BusinessException("Informe ao menos um campo para atualizar.");
         List<Object> ops = new ArrayList<>();
-        if (a.get("estado") != null) ops.add(op("System.State", str(a.get("estado"))));
-        if (a.get("responsavel") != null) ops.add(op("System.AssignedTo", str(a.get("responsavel"))));
-        if (has(a, "titulo")) ops.add(op("System.Title", str(a.get("titulo"))));
-        if (a.get("descricao") != null) ops.add(op("System.Description", html(str(a.get("descricao")))));
-        if (has(a, "iteracao")) ops.add(op("System.IterationPath", str(a.get("iteracao"))));
-        if (a.get("prioridade") != null) ops.add(op("Microsoft.VSTS.Common.Priority", priority(a.get("prioridade"))));
-        if (a.get("tags") != null) ops.add(op("System.Tags", str(a.get("tags"))));
-        if (ops.isEmpty()) throw new BusinessException("Informe ao menos um campo para atualizar.");
-        Map<String, Object> wi = api.send("PATCH", SC_WI_WRITE, "/_apis/wit/workitems/" + id + "?" + API,
-                "application/json-patch+json", MiniJson.stringify(ops));
+        f.forEach((k, v) -> ops.add(op(k, v)));
+        Map<String, Object> wi;
+        try {
+            wi = api.send("PATCH", SC_WI_WRITE, "/_apis/wit/workitems/" + id + "?" + API, "application/json-patch+json", MiniJson.stringify(ops));
+        } catch (AzureDevOpsApi.ValidationFailure v) {
+            throw explain(v, project == null || project.isEmpty() ? null : project, tipo == null || tipo.isEmpty() ? null : tipo);
+        }
         return row("atualizado", true, "work_item", workItemRow(wi));
     }
 

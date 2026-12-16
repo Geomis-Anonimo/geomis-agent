@@ -57,12 +57,18 @@ public class ApprovalService {
         notifications.notifyAsync(new NotificationService.Notice(NotificationService.Event.APROVACAO, title,
                 title + "\n"
                 + "Ferramenta: " + perm.getToolKey() + (perm.isDestructive() ? " ⚠️ pode apagar/alterar dados" : "") + "\n"
+                + resumo(perm.getToolKey(), argsJson)
                 + "Dados: " + ToolPolicy.summarize(argsJson, 400) + "\n"
                 + (elicitation == null ? "" : "O servidor pede confirmação: " + ToolPolicy.summarize(elicitation, 400) + "\n")
                 + "\n"
                 + "/aprovar-acao " + a.getId() + "  ou  /recusar-acao " + a.getId() + "\n"
                 + "Expira em " + TTL.toMinutes() + " min.", "/mcps"));
         return a;
+    }
+
+    private static String resumo(String toolKey, String argsJson) {
+        String r = ApprovalSummary.of(toolKey, argsJson);
+        return r == null ? "" : "Resumo: " + r + "\n";
     }
 
     public List<ToolApproval> recent(int limit) {
@@ -96,7 +102,7 @@ public class ApprovalService {
         catalog.record(a.getConversationId(), a.getToolKey(), a.getArgsJson(), result, status, null, null);
 
         String reply = ("ok".equals(status) ? "✅" : "⚠️") + " Aprovação #" + id + " (" + a.getToolKey() + "): "
-                + ToolPolicy.summarize(result, 1500);
+                + ToolPolicy.summarize(result, 4000);
         // entra no histórico: o modelo (qualquer um) sabe o que aconteceu na próxima mensagem
         conversations.append(a.getConversationId(), "assistant", reply, null, null);
         return reply;
