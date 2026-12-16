@@ -420,7 +420,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - **Mensagens claras no chat** (`agent/src/errors.ts`, usadas por Claude, OpenAI, Gemini, DeepSeek e compat), mostradas como aviso (⚠️) na conversa:
   401/403 → "Erro na autenticação da API key do provedor X"; 402 ou sem crédito → "Saldo ou crédito insuficiente no provedor X";
   429 → "Limite de requisições atingido no provedor X"; modelo inexistente → "Modelo Y não disponível no provedor X";
-  timeout/rede → "Conexão com o provedor X não foi estabelecida"; outros → "Erro HTTP <código> no provedor X: <resumo>".
+  timeout/rede → "Conexão com o provedor X não foi estabelecida (motivo curto: DNS, saída de rede bloqueada, tempo esgotado, redirecionamento recusado ou conexão interrompida)"; outros → "Erro HTTP <código> no provedor X: <resumo>".
   O resumo é curto (200 caracteres) e passa por `redact`: a chave e tokens nunca aparecem em mensagem nem em log.
 - O painel mostra o provedor ativo junto do modelo (botão do seletor, no chat).
 - O agente identifica erro de limite/cota/crédito e avisa o backend (`limitReached`).
