@@ -34,6 +34,7 @@ const ALLOWED: Array<[Method, RegExp]> = [
   // chaves de IA do usuário (REGRAS.md 19.3)
   ["GET", /^agent\/credentials$/],
   ["PUT", /^agent\/credentials\/(anthropic|openai|gemini|deepseek|compat)$/],
+  ["POST", /^agent\/credentials\/(anthropic|openai|gemini|deepseek|compat)\/test$/],
   ["DELETE", /^agent\/credentials\/(anthropic|openai|gemini|deepseek|compat)$/],
   ["DELETE", new RegExp(`^agent/conversations/${UUID}$`)],
   // WhatsApp e monitoramentos

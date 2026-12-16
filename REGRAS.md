@@ -341,7 +341,8 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 
 ### 10.8 Erros
 - O backend não devolve stack trace nem mensagem interna (`server.error.include-*: never`).
-- Mensagens de erro ao usuário são genéricas; o detalhe fica no log.
+- Mensagens de erro ao usuário são genéricas; o detalhe fica no log. **Exceção: erros dos provedores de IA** (seção 11.3),
+  que mostram o tipo do problema e o código HTTP, nunca a chave nem o corpo bruto da resposta.
 
 ## 11. Modelos e histórico das conversas
 
@@ -415,7 +416,13 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   se a lista é a fixa, vale o id bem formado), o provedor está habilitado para o usuário e o esforço é aceito pelo modelo.
 - Trocar entre modelos do Claude mantém a sessão. Trocar de provedor descarta a sessão e usa o histórico.
 
-### 11.3 Limite atingido
+### 11.3 Erros do provedor e limite atingido
+- **Mensagens claras no chat** (`agent/src/errors.ts`, usadas por Claude, OpenAI, Gemini, DeepSeek e compat), mostradas como aviso (⚠️) na conversa:
+  401/403 → "Erro na autenticação da API key do provedor X"; 402 ou sem crédito → "Saldo ou crédito insuficiente no provedor X";
+  429 → "Limite de requisições atingido no provedor X"; modelo inexistente → "Modelo Y não disponível no provedor X";
+  timeout/rede → "Conexão com o provedor X não foi estabelecida"; outros → "Erro HTTP <código> no provedor X: <resumo>".
+  O resumo é curto (200 caracteres) e passa por `redact`: a chave e tokens nunca aparecem em mensagem nem em log.
+- O painel mostra o provedor ativo junto do modelo (botão do seletor, no chat).
 - O agente identifica erro de limite/cota/crédito e avisa o backend (`limitReached`).
 - Com `AGENT_FALLBACK_MODEL` definido (ex.: `gpt`), o Geomis troca sozinho, responde com o outro provedor
   e avisa: `⚠️ Limite do sonnet atingido. Continuei com gpt…`. Sem ele, só avisa e sugere `/definir-modelo`.
@@ -964,6 +971,10 @@ O admin pode dar acesso ao Geomis a outras pessoas. Cada uma tem o **próprio es
 - Cada usuário cadastra a própria chave em Configurações: **Anthropic**, **OpenAI**, **Gemini**, **DeepSeek** ou **compatível com OpenAI**
   (URL base `https://` + chave + modelo). Gemini e DeepSeek têm endereço oficial fixo (só a chave; sem chave do servidor nem empréstimo). Chaves criptografadas (`ai_credential`, AES-GCM, AAD com e-mail e provedor);
   o painel nunca recebe a chave de volta. A URL base passa pelo `UrlGuard` ao salvar e a cada uso.
+- **Testar conexão** (botão ao lado de cada chave; `POST /api/agent/credentials/{provedor}/test`): o agente faz uma chamada mínima
+  (`POST /v1/test`: lista de modelos em Anthropic, OpenAI, Gemini e DeepSeek; 1 token no modelo cadastrado no compat) e o resultado
+  fica na chave: `conectado`, `erro_autenticacao`, `erro` ou `nao_testado` (chave nova ou trocada). O teste roda logo após salvar;
+  a chave fica salva mesmo se o teste falhar e a tela mostra o motivo (mensagens da seção 11.3). Só testa a chave do próprio usuário.
 - Ordem: chave do próprio usuário → admin usa a configuração do servidor → flag do admin → sem acesso.
 - **"Usar a chave de API do admin"** (por usuário, com data de validade de até 1 ano): empresta só `ANTHROPIC_API_KEY` /
   `OPENAI_API_KEY`. **Nunca** a assinatura (`CLAUDE_CODE_OAUTH_TOKEN`), que é pessoal do admin.

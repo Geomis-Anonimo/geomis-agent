@@ -642,7 +642,9 @@ export function Chat({ onClose }: { onClose?: () => void }) {
               m.role === "comment"
                 ? "whitespace-pre-wrap border border-dashed border-warn/60 bg-[color-mix(in_srgb,var(--color-warn)_12%,transparent)] text-ink italic"
                 : m.role === "assistant"
-                  ? "rounded-bl-md border border-line bg-raised"
+                  ? m.content.startsWith("⚠️")
+                    ? "rounded-bl-md border border-warn/60 bg-[color-mix(in_srgb,var(--color-warn)_12%,transparent)]" // aviso do provedor/sistema
+                    : "rounded-bl-md border border-line bg-raised"
                   : mine
                     ? "whitespace-pre-wrap rounded-br-md bg-accent text-accent-ink"
                     : "whitespace-pre-wrap rounded-bl-md border border-accent/40 bg-accent-soft text-ink";

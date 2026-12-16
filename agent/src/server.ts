@@ -5,6 +5,7 @@ import { runOpenAI } from "./providers/openai.js";
 import { runCompat } from "./providers/compat.js";
 import { parseTools, toolsConfigured } from "./tools.js";
 import { listModels } from "./models.js";
+import { testConnection } from "./connection.js";
 import { EFFORTS, IMAGE_MIMES, type Auth, type Channel, type ChatRequest, type ChatResult, type Effort, type HistoryMessage, type ImageInput, type Provider } from "./types.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
@@ -219,6 +220,18 @@ const server = createServer(async (req, res) => {
       const apiKey = typeof body.apiKey === "string" && API_KEY.test(body.apiKey) ? body.apiKey : undefined;
       if (auth === "apikey" && !apiKey) throw new HttpError(400, "apiKey inválida");
       return send(res, 200, await listModels(provider, auth, apiKey));
+    }
+
+    // Testar conexão (Configurações → Chaves de IA): chamada mínima com a chave do usuário. A chave não volta na resposta.
+    if (req.method === "POST" && req.url === "/v1/test") {
+      const body = (await readJson(req)) as Record<string, unknown>;
+      const provider = parseProvider(body.provider);
+      const apiKey = typeof body.apiKey === "string" && API_KEY.test(body.apiKey) ? body.apiKey : undefined;
+      if (!apiKey) throw new HttpError(400, "apiKey inválida");
+      const baseUrl = provider === "compat" ? parseBaseUrl(body.baseUrl) : undefined;
+      if (provider === "compat" && !baseUrl) throw new HttpError(400, "compat exige baseUrl");
+      const model = typeof body.model === "string" && COMPAT_MODEL.test(body.model) ? body.model : undefined;
+      return send(res, 200, await testConnection(provider, apiKey, baseUrl, model));
     }
 
     send(res, 404, { message: "Não encontrado" });

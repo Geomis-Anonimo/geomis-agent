@@ -35,6 +35,16 @@ public class AiCredential {
     @Column(name = "atualizado_em", nullable = false)
     private OffsetDateTime atualizadoEm = OffsetDateTime.now();
 
+    /** nao_testado | conectado | erro_autenticacao | erro (resultado do "Testar conexão"). */
+    @Column(nullable = false)
+    private String status = "nao_testado";
+
+    @Column(name = "status_msg")
+    private String statusMsg;
+
+    @Column(name = "testado_em")
+    private OffsetDateTime testadoEm;
+
     protected AiCredential() {}
 
     public AiCredential(String provedor) {
@@ -47,6 +57,15 @@ public class AiCredential {
         this.baseUrl = baseUrl;
         this.modelo = modelo;
         this.atualizadoEm = OffsetDateTime.now();
+        this.status = "nao_testado"; // chave nova: o teste anterior não vale mais
+        this.statusMsg = null;
+        this.testadoEm = null;
+    }
+
+    public void registrarTeste(String status, String mensagem) {
+        this.status = status;
+        this.statusMsg = mensagem == null ? null : mensagem.substring(0, Math.min(300, mensagem.length()));
+        this.testadoEm = OffsetDateTime.now();
     }
 
     public String getOwner() { return owner; }
@@ -55,5 +74,8 @@ public class AiCredential {
     public String getKeyHint() { return keyHint; }
     public String getBaseUrl() { return baseUrl; }
     public String getModelo() { return modelo; }
+    public String getStatus() { return status; }
+    public String getStatusMsg() { return statusMsg; }
+    public OffsetDateTime getTestadoEm() { return testadoEm; }
     public OffsetDateTime getAtualizadoEm() { return atualizadoEm; }
 }

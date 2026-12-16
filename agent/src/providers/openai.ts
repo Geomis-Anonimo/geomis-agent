@@ -1,7 +1,8 @@
 import OpenAI from "openai";
 import { systemPrompt } from "../prompt.js";
 import { executeTool, toolsConfigured } from "../tools.js";
-import { dataUrl, looksLikeLimit, nativeEffort, type ChatRequest, type ChatResult } from "../types.js";
+import { classifyProviderError } from "../errors.js";
+import { dataUrl, nativeEffort, type ChatRequest, type ChatResult } from "../types.js";
 
 const apiKey = process.env.OPENAI_API_KEY;
 /** Cliente com a chave do servidor (mensagens do admin, ou de quem o admin emprestou a chave). */
@@ -119,15 +120,7 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
       }
     }
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    const status = (e as { status?: number }).status;
-    const limit = status === 429 || looksLikeLimit(msg);
-    return {
-      reply: limit ? "Limite da OpenAI atingido." : "Não consegui concluir com a OpenAI.",
-      provider: "openai",
-      model,
-      limitReached: limit,
-      error: true,
-    };
+    const c = classifyProviderError("openai", e, { model, apiKey: req.apiKey });
+    return { reply: c.message, provider: "openai", model, limitReached: c.limit, error: true };
   }
 }

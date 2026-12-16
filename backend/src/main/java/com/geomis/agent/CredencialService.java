@@ -28,14 +28,17 @@ public class CredencialService {
     /** Como o agente autentica esta mensagem. auth: owner | apikey | server-apikey. */
     public record Acesso(String auth, String apiKey, String baseUrl, String model) {}
 
-    public record CredencialDto(String provedor, String hint, String baseUrl, String modelo, OffsetDateTime atualizadoEm) {}
+    public record CredencialDto(String provedor, String hint, String baseUrl, String modelo, OffsetDateTime atualizadoEm,
+                              String status, String statusMsg, OffsetDateTime testadoEm) {}
 
     private final AiCredentialRepository repo;
     private final CredentialCipher cipher;
     private final UsuarioService usuarios;
     private final UrlGuard.Resolver resolver;
+    private final TesteDeConexao teste;
 
-    public CredencialService(AiCredentialRepository repo, CredentialCipher cipher, UsuarioService usuarios) {
+    public CredencialService(AiCredentialRepository repo, CredentialCipher cipher, UsuarioService usuarios, TesteDeConexao teste) {
+        this.teste = teste;
         this.repo = repo;
         this.cipher = cipher;
         this.usuarios = usuarios;
@@ -45,7 +48,7 @@ public class CredencialService {
     @Transactional(readOnly = true)
     public List<CredencialDto> minhas() {
         return repo.findAllByOrderByProvedorAsc().stream()
-                .map(c -> new CredencialDto(c.getProvedor(), c.getKeyHint(), c.getBaseUrl(), c.getModelo(), c.getAtualizadoEm()))
+                .map(CredencialService::dto)
                 .toList();
     }
 
@@ -72,12 +75,42 @@ public class CredencialService {
         AiCredential c = repo.findByProvedor(p).orElseGet(() -> new AiCredential(p));
         c.update(cipher.encrypt(key, aad(p)), CredentialCipher.hint(key), url, model);
         c = repo.save(c);
-        return new CredencialDto(c.getProvedor(), c.getKeyHint(), c.getBaseUrl(), c.getModelo(), c.getAtualizadoEm());
+        return dto(c);
+    }
+
+    private static CredencialDto dto(AiCredential c) {
+        return new CredencialDto(c.getProvedor(), c.getKeyHint(), c.getBaseUrl(), c.getModelo(), c.getAtualizadoEm(),
+                c.getStatus(), c.getStatusMsg(), c.getTestadoEm());
     }
 
     @Transactional
     public void remover(String provedor) {
         repo.findByProvedor(provedor(provedor)).ifPresent(repo::delete);
+    }
+
+    /**
+     * "Testar conexão": uma chamada mínima ao provedor com a chave do usuário atual; grava e devolve o resultado.
+     * Sem @Transactional de propósito: não segurar conexão do banco durante a chamada de rede.
+     * A mensagem gravada vem do agente e não contém a chave.
+     */
+    public CredencialDto testar(String provedor) {
+        String p = provedor(provedor);
+        AiCredential c = repo.findByProvedor(p).orElseThrow(() -> new BusinessException("Cadastre a chave antes de testar."));
+        String key = cipher.decrypt(c.getApiKeyEnc(), aad(p));
+        TesteDeConexao.Resultado r;
+        if ("compat".equals(p)) {
+            try {
+                UrlGuard.check(c.getBaseUrl(), resolver);
+                r = teste.testar(conversaDe(p), key, c.getBaseUrl(), c.getModelo());
+            } catch (IllegalArgumentException e) {
+                r = new TesteDeConexao.Resultado(false, "other", null, "Endereço da API não permitido: " + e.getMessage());
+            }
+        } else {
+            r = teste.testar(conversaDe(p), key, null, null);
+        }
+        String status = r.ok() ? "conectado" : "auth".equals(r.kind()) ? "erro_autenticacao" : "erro";
+        c.registrarTeste(status, r.ok() ? null : r.message());
+        return dto(repo.save(c));
     }
 
     /** Provedores que o usuário atual consegue usar agora (para a lista de modelos). */
