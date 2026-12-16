@@ -2,6 +2,7 @@ import { query, type Options, type SDKUserMessage } from "@anthropic-ai/claude-a
 import { systemPrompt } from "../prompt.js";
 import { allowedName, geomisToolServer, SERVER_NAME } from "../bridge/claudeTools.js";
 import { toolsConfigured } from "../tools.js";
+import { classifyProviderError } from "../errors.js";
 import { historyAsTranscript, looksLikeLimit, nativeEffort, type ChatRequest, type ChatResult } from "../types.js";
 
 /**
@@ -103,9 +104,10 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
   }
 
   if (failure !== undefined) {
-    const limit = looksLikeLimit(failure);
+    const c = classifyProviderError("claude", failure, { model: req.model, apiKey: req.apiKey });
+    const limit = c.limit || looksLikeLimit(failure);
     return {
-      reply: limit ? "Limite do Claude atingido." : "Não consegui concluir com o Claude.",
+      reply: c.message,
       provider: "claude",
       model: req.model,
       sessionId,

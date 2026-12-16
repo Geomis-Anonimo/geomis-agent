@@ -104,7 +104,8 @@ export function ModelPopover(props: Props & { note?: string | null }) {
   }, [open]);
 
   let name = label ?? alias;
-  for (const g of groups) for (const m of g.models) if (m.alias === alias) name = m.label;
+  // O provedor ativo aparece junto do modelo (ex.: "Google (Gemini) · gemini-2.5-pro")
+  for (const g of groups) for (const m of g.models) if (m.alias === alias) name = `${g.label} · ${m.label}`;
   const text = efforts.length > 0 ? `${name} · ${effort ? EFFORT_LABEL[effort] : "Padrão"}` : name;
 
   return (

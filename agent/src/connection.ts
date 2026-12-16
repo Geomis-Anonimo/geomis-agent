@@ -1,0 +1,62 @@
+import { classifyProviderError, redact, type Classified } from "./errors.js";
+import { OFFICIAL_BASE_URL, type Provider } from "./types.js";
+
+function hostOf(baseUrl?: string): string | undefined {
+  try {
+    return baseUrl ? new URL(baseUrl).host : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface TestResult {
+  ok: boolean;
+  kind: Classified["kind"] | "ok";
+  status?: number;
+  message: string;
+}
+
+const TIMEOUT_MS = 15_000;
+
+/**
+ * "Testar conexão" (REGRAS.md 19.3): uma chamada mínima com a chave do usuário.
+ * Anthropic, OpenAI, Gemini e DeepSeek: lista de modelos (não gasta tokens). Compat: 1 token no modelo cadastrado
+ * (a lista do OpenRouter é pública e não prova que a chave vale). A chave nunca volta na resposta.
+ */
+export async function testConnection(provider: Provider, apiKey: string, baseUrl?: string, model?: string): Promise<TestResult> {
+  const name = provider === "compat" ? hostOf(baseUrl) : undefined;
+  let url: string;
+  const init: RequestInit = { redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) };
+  if (provider === "claude") {
+    url = "https://api.anthropic.com/v1/models?limit=1";
+    init.headers = { "x-api-key": apiKey, "anthropic-version": "2023-06-01" };
+  } else if (provider === "openai") {
+    url = "https://api.openai.com/v1/models";
+    init.headers = { Authorization: `Bearer ${apiKey}` };
+  } else if (provider === "compat") {
+    if (!baseUrl || !model) return { ok: false, kind: "other", message: "Provedor compatível incompleto: informe endereço e modelo." };
+    url = `${baseUrl}/chat/completions`;
+    init.method = "POST";
+    init.headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+    init.body = JSON.stringify({ model, messages: [{ role: "user", content: "ping" }], max_tokens: 1 });
+  } else {
+    url = `${OFFICIAL_BASE_URL[provider]}/models`;
+    init.headers = { Authorization: `Bearer ${apiKey}` };
+  }
+  try {
+    const res = await fetch(url, init);
+    if (res.ok) return { ok: true, kind: "ok", status: res.status, message: "Conectado" };
+    const body = redact((await res.text().catch(() => "")).slice(0, 600), apiKey);
+    let texto = body;
+    try {
+      const j = JSON.parse(body) as { error?: { message?: unknown } | string; message?: unknown };
+      const m = typeof j.error === "string" ? j.error : j.error?.message ?? j.message;
+      if (typeof m === "string") texto = m;
+    } catch { /* corpo não é JSON: usa o texto */ }
+    const c = classifyProviderError(provider, Object.assign(new Error(texto), { status: res.status }), { model, name, apiKey });
+    return { ok: false, kind: c.kind, status: res.status, message: c.message };
+  } catch (e) {
+    const c = classifyProviderError(provider, e, { model, name, apiKey });
+    return { ok: false, kind: c.kind, status: c.status, message: c.message };
+  }
+}

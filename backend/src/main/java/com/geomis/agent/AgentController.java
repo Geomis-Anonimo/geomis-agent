@@ -275,7 +275,14 @@ public class AgentController {
 
     @PutMapping("/credentials/{provedor}")
     public CredencialService.CredencialDto saveCredential(@PathVariable String provedor, @Valid @RequestBody CredencialRequest req) {
-        return credenciais.salvar(provedor, req.apiKey(), req.baseUrl(), req.modelo());
+        credenciais.salvar(provedor, req.apiKey(), req.baseUrl(), req.modelo());
+        return credenciais.testar(provedor); // o teste roda logo após salvar; a chave fica salva mesmo se o teste falhar
+    }
+
+    /** Testar conexão (REGRAS.md 19.3): chamada mínima ao provedor com a chave já salva. */
+    @PostMapping("/credentials/{provedor}/test")
+    public CredencialService.CredencialDto testCredential(@PathVariable String provedor) {
+        return credenciais.testar(provedor);
     }
 
     @DeleteMapping("/credentials/{provedor}")

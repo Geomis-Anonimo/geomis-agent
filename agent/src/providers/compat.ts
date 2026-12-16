@@ -1,10 +1,10 @@
 import OpenAI from "openai";
+import { classifyProviderError } from "../errors.js";
 import { systemPrompt } from "../prompt.js";
 import { executeTool, toolsConfigured } from "../tools.js";
 import {
   dataUrl,
   geminiEffort,
-  looksLikeLimit,
   OFFICIAL_BASE_URL,
   type ChatCompletionsProvider,
   type ChatRequest,
@@ -119,15 +119,12 @@ export async function runCompat(req: ChatRequest & { provider: ChatCompletionsPr
       }
     }
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    const status = (e as { status?: number }).status;
-    const limit = status === 429 || status === 402 || looksLikeLimit(msg);
-    return {
-      reply: limit ? `Limite ou créditos d${provider === "compat" ? "o provedor compatível" : provider === "gemini" ? "o Gemini" : "o DeepSeek"} esgotados.` : `Não consegui concluir com ${NOME[provider]}.`,
-      provider,
-      model,
-      limitReached: limit,
-      error: true,
-    };
+    // Erro específico (autenticação, crédito, limite, modelo, rede ou HTTP + resumo), sem a chave (REGRAS.md 11.3)
+    let host: string | undefined;
+    try {
+      host = provider === "compat" && baseURL ? new URL(baseURL).host : undefined;
+    } catch { /* endereço já validado pelo backend */ }
+    const c = classifyProviderError(provider, e, { model, name: host, apiKey: req.apiKey });
+    return { reply: c.message, provider, model, limitReached: c.limit, error: true };
   }
 }
