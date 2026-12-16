@@ -231,6 +231,25 @@ public class McpServerService {
     // ---------- Azure DevOps ----------
 
     /**
+     * Ao subir (deploy novo): o catálogo do Azure DevOps é fixo no código, então é regravado para cada dono sem rede
+     * nem credencial. Ferramenta nova entra com a permissão padrão; as existentes mantêm a escolha do dono.
+     */
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void syncAzureCatalogs() {
+        for (String owner : Atual.sistema(permissions::owners)) {
+            try {
+                Atual.como(owner, () -> tx.executeWithoutResult(st -> {
+                    for (McpServer s : servers.findAllByOrderByIdAsc()) {
+                        if (AZURE.equals(s.getAuthType())) syncTools(s, AzureDevOps.tools());
+                    }
+                }));
+            } catch (Exception e) {
+                log.warn("Ferramentas do Azure DevOps de um usuário não sincronizadas: {}", e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    /**
      * Azure DevOps: confere a chamada (campos obrigatórios, tipos, valores permitidos) ANTES de pedir aprovação ao dono.
      * Lança BusinessException com todos os problemas. Devolve true se a chamada não precisa de aprovação (validar_apenas).
      */
