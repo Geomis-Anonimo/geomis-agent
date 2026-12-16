@@ -96,6 +96,9 @@ export type McpServer = {
   defaultProject: string | null;
 };
 export type McpTraceEntry = { at: string; path: string; direction: string; method: string | null; id: string | null; status: number | null; protocolVersion: string | null; sessionId: string | null; body: string };
+export type ChatDiagStatus = { active: boolean; count: number; expiresAt: string | null };
+export type ChatDiagEntry = { at: string; provider: string; model: string | null; endpoint: string | null; stream: boolean; toolsOffered: number; toolsSent: number;
+  promptChars: number; status: number | null; events: Record<string, number>; finishReason: string | null; toolCalls: string[]; rounds: number; outcome: string; error: string | null };
 export type Permission = "allow" | "ask" | "deny";
 export type Tool = { key: string; serverId: number | null; description: string | null; permission: Permission; destructive: boolean };
 export type ToolEvent = { id: number; conversationId: string; toolKey: string; args: string | null; result: string | null; status: string; provider: string | null; model: string | null; createdAt: string };

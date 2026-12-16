@@ -6,7 +6,7 @@ import { applyTheme, getTheme, type Theme } from "@/lib/theme";
 import { currentSubscription, deviceLabel, disablePush, enablePush, pushSupported } from "@/lib/push";
 import { useShareContext } from "@/lib/workspace";
 import { Badge, Button, Card, Field, Notice, Toggle, ViewHeader, inputCls, useAction } from "@/components/ui";
-import { ChavesIA, MeuNome } from "./conta";
+import { ChavesIA, DiagnosticoChat, MeuNome } from "./conta";
 import { ModelControls, EFFORT_LABEL, adjustNote, effortsOf, nearestEffort } from "@/components/model-picker";
 import { Cores } from "./aparencia";
 import { TrocarSenhaForm } from "@/components/trocar-senha";
@@ -63,6 +63,7 @@ export function ConfigView() {
       <MeuNome />
       <Card title="Senha"><TrocarSenhaForm /></Card>
       <ChavesIA onChange={() => load().catch(() => {})} />
+      <DiagnosticoChat />
 
       <Card title="Modelo">
         <div className="grid grid-cols-1 gap-3 @xl:grid-cols-[minmax(0,26rem)_1fr] @xl:items-start">

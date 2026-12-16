@@ -94,6 +94,11 @@ public class CredencialService {
      * A mensagem gravada vem do agente e não contém a chave.
      */
     public CredencialDto testar(String provedor) {
+        return testar(provedor, null);
+    }
+
+    /** @param modeloSelecionado modelo que o dono usa no chat; o teste do Gemini gera 1 token nele (null = o agente usa um padrão). */
+    public CredencialDto testar(String provedor, String modeloSelecionado) {
         String p = provedor(provedor);
         AiCredential c = repo.findByProvedor(p).orElseThrow(() -> new BusinessException("Cadastre a chave antes de testar."));
         String key = cipher.decrypt(c.getApiKeyEnc(), aad(p));
@@ -106,7 +111,7 @@ public class CredencialService {
                 r = new TesteDeConexao.Resultado(false, "other", null, "Endereço da API não permitido: " + e.getMessage());
             }
         } else {
-            r = teste.testar(conversaDe(p), key, null, null);
+            r = teste.testar(conversaDe(p), key, null, "gemini".equals(p) ? modeloSelecionado : null);
         }
         String status = r.ok() ? "conectado" : "auth".equals(r.kind()) ? "erro_autenticacao" : "erro";
         c.registrarTeste(status, r.ok() ? null : r.message());

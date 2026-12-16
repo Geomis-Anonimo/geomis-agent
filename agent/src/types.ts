@@ -1,3 +1,5 @@
+import type { ChatDiag } from "./diag.js";
+
 export type Provider = "claude" | "openai" | "compat" | "gemini" | "deepseek";
 
 /** Provedores que falam o protocolo Chat Completions da OpenAI (compat usa o endereço do usuário; os outros, o oficial). */
@@ -86,6 +88,8 @@ export interface ChatRequest {
   userName: string;
   /** Conversa compartilhada: cada mensagem de usuário vem como "[Nome]: texto". */
   shared: boolean;
+  /** O dono ligou o diagnóstico do chat: devolver `diag` no resultado (REGRAS.md 11.4). */
+  diagnostic?: boolean;
   /** Aborta a execução quando o dono clica em parar (POST /v1/cancel). */
   signal?: AbortSignal;
 }
@@ -98,6 +102,8 @@ export interface ChatResult {
   /** true quando a falha foi limite/cota/crédito: o backend pode trocar de provedor. */
   limitReached?: boolean;
   error?: boolean;
+  /** Resumo seguro da mensagem, só quando `diagnostic` veio ligado. */
+  diag?: ChatDiag;
 }
 
 const LIMIT_HINTS = /(rate.?limit|usage.?limit|quota|credit|insufficient|429|limit reached|exceeded)/i;

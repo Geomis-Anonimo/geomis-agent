@@ -3,6 +3,7 @@ import { systemPrompt } from "../prompt.js";
 import { allowedName, geomisToolServer, SERVER_NAME } from "../bridge/claudeTools.js";
 import { toolsConfigured } from "../tools.js";
 import { classifyProviderError } from "../errors.js";
+import { newDiag, newRound, safeText } from "../diag.js";
 import { historyAsTranscript, looksLikeLimit, nativeEffort, type ChatRequest, type ChatResult } from "../types.js";
 
 /**
@@ -84,13 +85,38 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
   let reply = "";
   let sessionId: string | undefined;
   let failure: string | undefined;
+  // Diagnóstico: o Claude roda pelo Agent SDK (sem endereço nem HTTP nossos); registra o que o SDK emitiu
+  const diag = newDiag({
+    provider: "claude",
+    model: req.model,
+    endpoint: "Claude Agent SDK",
+    stream: true,
+    toolsOffered: req.tools.length,
+    toolsSent: useTools ? req.tools.length : 0,
+    promptChars: (typeof prompt === "string" ? prompt.length : 0) + (options.systemPrompt && typeof options.systemPrompt === "string" ? options.systemPrompt.length : 0),
+  });
+  const round = newRound();
+  diag.rounds.push(round);
+  const withDiag = (r: ChatResult): ChatResult => {
+    diag.outcome = r.error ? "erro" : "ok";
+    round.textChars = r.error ? 0 : r.reply.length;
+    return req.diagnostic ? { ...r, diag } : r;
+  };
 
   try {
     for await (const message of query({ prompt: input, options })) {
       if ("session_id" in message && typeof message.session_id === "string") {
         sessionId = message.session_id;
       }
+      const kind = message.type === "system" || message.type === "result" ? `${message.type}:${(message as { subtype?: string }).subtype ?? ""}` : message.type;
+      round.events[kind] = (round.events[kind] ?? 0) + 1;
+      if (message.type === "assistant" && Array.isArray(message.message?.content)) {
+        for (const b of message.message.content) {
+          if (b.type === "tool_use" && typeof b.name === "string") round.toolCalls.push(b.name.replace(/^mcp__geomis__/, ""));
+        }
+      }
       if (message.type === "result") {
+        round.finishReason = message.subtype;
         if (message.subtype === "success" && !message.is_error) {
           reply = message.result;
         } else {
@@ -106,14 +132,17 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
   if (failure !== undefined) {
     const c = classifyProviderError("claude", failure, { model: req.model, apiKey: req.apiKey });
     const limit = c.limit || looksLikeLimit(failure);
-    return {
+    round.status = c.status;
+    round.error = safeText(failure, req.apiKey);
+    diag.error = round.error;
+    return withDiag({
       reply: c.message,
       provider: "claude",
       model: req.model,
       sessionId,
       limitReached: limit,
       error: true,
-    };
+    });
   }
-  return { reply: reply.trim() || "Sem resposta.", provider: "claude", model: req.model, sessionId };
+  return withDiag({ reply: reply.trim() || "Sem resposta.", provider: "claude", model: req.model, sessionId });
 }

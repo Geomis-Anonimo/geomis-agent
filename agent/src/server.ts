@@ -166,6 +166,7 @@ function parseChatRequest(raw: unknown): ChatRequest {
     baseUrl,
     userName,
     shared: body.shared === true,
+    diagnostic: body.diagnostic === true,
   };
 }
 
@@ -230,7 +231,7 @@ const server = createServer(async (req, res) => {
       if (!apiKey) throw new HttpError(400, "apiKey inválida");
       const baseUrl = provider === "compat" ? parseBaseUrl(body.baseUrl) : undefined;
       if (provider === "compat" && !baseUrl) throw new HttpError(400, "compat exige baseUrl");
-      const model = typeof body.model === "string" && COMPAT_MODEL.test(body.model) ? body.model : undefined;
+      const model = typeof body.model === "string" && COMPAT_MODEL.test(body.model) ? body.model.replace(/^models\//, "") : undefined;
       return send(res, 200, await testConnection(provider, apiKey, baseUrl, model));
     }
 

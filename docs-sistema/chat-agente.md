@@ -3,11 +3,12 @@ O chat mostra erros específicos do provedor de IA como aviso (⚠️) na própr
 
 Em Configurações → Chaves de IA, cada chave tem o botão "Testar conexão" (chamada mínima ao provedor) e um status: Conectado, Erro de autenticação, Com erro ou Não testado. O teste roda logo após salvar a chave; a chave fica salva mesmo se o teste falhar. O erro "Erro inesperado" ao salvar a chave do Gemini (e do DeepSeek) foi corrigido: o banco não aceitava esses provedores.
 
+Gemini: o chat usa o endpoint compatível com a OpenAI, em stream. O esquema das ferramentas é simplificado só para o Gemini (sem `additionalProperties`, limites, `anyOf`, `type` com `null`; ferramenta sem parâmetros vai sem `parameters`), no máximo 128 ferramentas por pedido (as do Geomis antes das de MCP), a assinatura de pensamento da chamada de ferramenta volta no turno seguinte e o limite de saída é de 16000 tokens (o raciocínio conta na saída). O chat nunca fica em branco: sem texto, sem ferramenta e sem erro, aparece "⚠️ O provedor Google (Gemini) não retornou resposta (motivo: …)"; erro dentro do stream também vira aviso ⚠️. O "Testar conexão" do Gemini lista os modelos e gera 1 token no modelo usado no chat: "Conectado" significa que o chat funciona.
+
+Diagnóstico do chat (Configurações → Diagnóstico do chat): desligado por padrão; o dono liga por 1 hora (desliga sozinho ou no botão). Cada chamada ao provedor gera um registro com data/hora, provedor, modelo, endereço sem chave, ferramentas enviadas, tamanho do prompt, status HTTP, eventos do stream, finish_reason, nomes das ferramentas e o erro resumido. Nunca guarda chave, segredos nem o texto das mensagens. Os registros ficam só em memória, somem em 24 h ou no botão "Apagar registros", só o dono vê os próprios, e a tela filtra por provedor e copia tudo para colar no chat. Vale para todos os provedores.
+
 ## Histórico
-Mensagens claras de erro por provedor, botão e status de teste de conexão das chaves e correção do salvar de Gemini/DeepSeek.
+Gemini sem resposta no chat corrigido (esquema de ferramentas, limite de 128, assinatura de pensamento, stream, aviso quando vem vazio, teste de conexão com geração) e diagnóstico do chat com liga de 1 h e retenção de 24 h.
 
 ## Limitações conhecidas
 Painel de uso por provedor (tokens, custo, requisições, limites) ainda não existe.
-
-## Backlog / ideias
-Painel de uso por provedor (tokens, custo, requisições, limites), incluindo o que for viável do Claude Code.

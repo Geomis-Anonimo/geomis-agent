@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, fmt } from "@/lib/api";
+import { api, fmt, type ChatDiagEntry, type ChatDiagStatus } from "@/lib/api";
 import { loadMe, useMe } from "@/lib/me";
-import { Badge, Button, Card, Field, Notice, inputCls, useAction } from "@/components/ui";
+import { Badge, Button, Card, Empty, Field, Notice, inputCls, useAction } from "@/components/ui";
 
 type Credencial = { provedor: "anthropic" | "openai" | "gemini" | "deepseek" | "compat"; hint: string | null; baseUrl: string | null; modelo: string | null; atualizadoEm: string;
   status: "nao_testado" | "conectado" | "erro_autenticacao" | "erro"; statusMsg: string | null; testadoEm: string | null };
@@ -139,6 +139,92 @@ export function ChavesIA({ onChange }: { onChange?: () => void }) {
             );
           })}
         </ul>
+      </div>
+    </Card>
+  );
+}
+
+const PROV_LABEL: Record<string, string> = { claude: "Anthropic (Claude)", openai: "OpenAI", gemini: "Google (Gemini)", deepseek: "DeepSeek", compat: "Compatível" };
+
+/** Uma linha por mensagem, em texto puro: é o que o botão "Copiar" leva para colar no chat. */
+function diagTexto(e: ChatDiagEntry): string {
+  const ev = Object.entries(e.events).map(([k, v]) => `${k}=${v}`).join(", ") || "—";
+  return [
+    `${fmt(e.at)} | ${PROV_LABEL[e.provider] ?? e.provider} | modelo ${e.model ?? "—"} | ${e.outcome}`,
+    `endpoint: ${e.endpoint ?? "—"} | stream: ${e.stream ? "sim" : "não"} | rodadas: ${e.rounds}`,
+    `ferramentas: ${e.toolsSent} enviadas de ${e.toolsOffered} | prompt: ${e.promptChars} caracteres | HTTP: ${e.status ?? "—"}`,
+    `eventos: ${ev} | finish_reason: ${e.finishReason ?? "—"}`,
+    `chamadas de ferramenta: ${e.toolCalls.join(", ") || "—"}`,
+    ...(e.error ? [`erro: ${e.error}`] : []),
+  ].join("\n");
+}
+
+/**
+ * Configurações → Diagnóstico do chat (REGRAS.md 11.4). Liga por 1 h (desliga sozinho); cada mensagem gera um registro
+ * sem chave, sem segredos e sem o conteúdo das mensagens. Os registros somem em 24 h ou quando o dono apaga.
+ */
+export function DiagnosticoChat() {
+  const [st, setSt] = useState<ChatDiagStatus | null>(null);
+  const [entries, setEntries] = useState<ChatDiagEntry[]>([]);
+  const [provider, setProvider] = useState("");
+  const { busy, msg, setMsg, run } = useAction();
+
+  const load = useCallback(async () => {
+    setSt(await api<ChatDiagStatus>("agent/diagnostic"));
+    setEntries(await api<ChatDiagEntry[]>(`agent/diagnostic/entries${provider ? `?provider=${encodeURIComponent(provider)}` : ""}`));
+  }, [provider]);
+  useEffect(() => { load().catch((e: Error) => setMsg({ kind: "err", text: e.message })); }, [load, setMsg]);
+
+  async function copiar() {
+    try {
+      await navigator.clipboard.writeText(entries.map(diagTexto).join("\n\n"));
+      setMsg({ kind: "ok", text: "Diagnóstico copiado." });
+    } catch {
+      setMsg({ kind: "err", text: "Não consegui copiar. Selecione o texto e copie." });
+    }
+  }
+
+  return (
+    <Card title="Diagnóstico do chat">
+      <div className="space-y-3">
+        <Notice msg={msg} onClose={() => setMsg(null)} />
+        <p className="text-xs text-muted">
+          Registra, a cada mensagem do chat, o provedor, o modelo, o endereço (sem a chave), quantas ferramentas foram enviadas, o tamanho do prompt,
+          o status HTTP, os eventos do stream, o motivo de término e o erro resumido. Nunca guarda a chave, os segredos nem o texto das mensagens.
+          Fica ligado por 1 h e desliga sozinho; os registros somem em 24 h.
+        </p>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          {st?.active ? <Badge tone="warn">ligado até {fmt(st.expiresAt ?? "")}</Badge> : <Badge tone="neutral">desligado</Badge>}
+          <Button size="sm" variant="outline" disabled={busy}
+            onClick={() => run(async () => { setSt(await api<ChatDiagStatus>("agent/diagnostic", { method: "POST" })); await load(); }, "Diagnóstico ligado por 1 h.")}>
+            {st?.active ? "Religar por 1 h" : "Ligar por 1 h"}
+          </Button>
+          {st?.active && <Button size="sm" variant="ghost" disabled={busy}
+            onClick={() => run(async () => { await api("agent/diagnostic/enabled", { method: "DELETE" }); await load(); }, "Diagnóstico desligado.")}>Desligar</Button>}
+          <select value={provider} onChange={(e) => setProvider(e.target.value)} className={`${inputCls} !w-auto text-xs`} aria-label="Filtrar por provedor">
+            <option value="">Todos os provedores</option>
+            {Object.entries(PROV_LABEL).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+          <Button size="sm" variant="outline" disabled={busy || entries.length === 0} onClick={copiar}>Copiar</Button>
+          <Button size="sm" variant="danger" disabled={busy || (st?.count ?? 0) === 0}
+            onClick={() => confirm("Apagar todos os registros do diagnóstico do chat?") && run(async () => { await api("agent/diagnostic/entries", { method: "DELETE" }); await load(); }, "Registros apagados.")}>Apagar registros</Button>
+        </div>
+        {entries.length === 0 ? <Empty>Nenhum registro{st?.active ? " ainda. Mande uma mensagem no chat." : "."}</Empty> : (
+          <ol className="space-y-2">
+            {entries.map((e, i) => (
+              <li key={`${e.at}-${i}`} className="rounded-lg border border-line p-2 text-xs">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="text-faint">{fmt(e.at)}</span>
+                  <span className="font-medium">{PROV_LABEL[e.provider] ?? e.provider}</span>
+                  <span className="font-mono">{e.model ?? "—"}</span>
+                  <Badge tone={e.outcome === "ok" ? "ok" : "danger"}>{e.outcome}</Badge>
+                  {e.status != null && <span>HTTP {e.status}</span>}
+                </div>
+                <pre className="mt-1 whitespace-pre-wrap break-all font-mono text-faint">{diagTexto(e).split("\n").slice(1).join("\n")}</pre>
+              </li>
+            ))}
+          </ol>
+        )}
       </div>
     </Card>
   );

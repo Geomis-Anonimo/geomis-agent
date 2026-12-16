@@ -1,5 +1,8 @@
 import OpenAI from "openai";
-import { classifyProviderError } from "../errors.js";
+import { classifyProviderError, PROVIDER_NAME } from "../errors.js";
+import { endpointOf, newDiag, newRound, safeText, type ChatDiag } from "../diag.js";
+import { geminiParameters, selectGeminiTools } from "../geminiSchema.js";
+import { callToMessage, collectStream, emptyReason, turnFromResponse, type Turn } from "./chatTurn.js";
 import { systemPrompt } from "../prompt.js";
 import { executeTool, toolsConfigured } from "../tools.js";
 import {
@@ -48,18 +51,68 @@ export async function runCompat(req: ChatRequest & { provider: ChatCompletionsPr
     maxRetries: 1,
     fetch: (url, init) => fetch(url, { ...init, redirect: "error" }),
   });
+  return runChatCompletions(req, client, baseURL);
+}
 
+/** Gemini: o esquema das ferramentas é limpo e o limite de ferramentas respeitado (geminiSchema.ts); a resposta vem em stream. */
+function buildTools(req: ChatRequest, provider: ChatCompletionsProvider, useTools: boolean): { tools: OpenAI.Chat.Completions.ChatCompletionTool[]; dropped: number } {
+  if (!useTools) return { tools: [], dropped: 0 };
+  if (provider === "gemini") {
+    const sel = selectGeminiTools(req.tools);
+    return {
+      tools: sel.sent.map((t) => {
+        const parameters = geminiParameters(t.inputSchema);
+        return { type: "function", function: { name: t.name, description: t.description, ...(parameters ? { parameters } : {}) } };
+      }),
+      dropped: sel.dropped,
+    };
+  }
+  return {
+    tools: req.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.inputSchema } })),
+    dropped: 0,
+  };
+}
+
+/** Status que o Gemini manda no corpo do erro (`code` numérico ou `status` em texto). */
+const GRPC_STATUS: Record<string, number> = { INVALID_ARGUMENT: 400, UNAUTHENTICATED: 401, PERMISSION_DENIED: 403, NOT_FOUND: 404, RESOURCE_EXHAUSTED: 429, INTERNAL: 500, UNAVAILABLE: 503 };
+
+/** Erro que chegou dentro do corpo/stream (HTTP 200) vira um Error com status, para o errors.ts classificar igual a um HTTP de erro. */
+function bodyError(raw: unknown): Error {
+  const o = (Array.isArray(raw) ? raw[0] : raw) as { message?: unknown; code?: unknown; status?: unknown; error?: unknown } | string | undefined;
+  const inner = typeof o === "object" && o !== null && typeof o.error === "object" && o.error !== null ? (o.error as typeof o) : o;
+  if (typeof inner === "string") return new Error(inner);
+  const msg = typeof inner?.message === "string" ? inner.message : "erro no meio da resposta";
+  const status = typeof inner?.code === "number" ? inner.code : typeof inner?.status === "string" ? GRPC_STATUS[inner.status] : undefined;
+  return Object.assign(new Error(msg), status ? { status } : {});
+}
+
+/**
+ * Laço do chat sobre Chat Completions, com o cliente já pronto (separado de runCompat para os testes apontarem
+ * para um servidor local). Nunca devolve resposta em branco: sem texto, sem ferramenta e sem erro vira aviso com o motivo.
+ */
+export async function runChatCompletions(
+  req: ChatRequest & { provider: ChatCompletionsProvider },
+  client: OpenAI,
+  baseURL: string,
+): Promise<ChatResult> {
+  const provider = req.provider;
+  const model = req.model;
   const useTools = Boolean(req.runId) && req.tools.length > 0 && toolsConfigured();
-  const tools: OpenAI.Chat.Completions.ChatCompletionTool[] = useTools
-    ? req.tools.map((t) => ({
-        type: "function",
-        function: { name: t.name, description: t.description, parameters: t.inputSchema },
-      }))
-    : [];
-  const offered = new Set(req.tools.map((t) => t.name));
+  const { tools, dropped } = buildTools(req, provider, useTools);
+  const offered = new Set(tools.map((t) => t.type === "function" ? t.function.name : ""));
+  const stream = provider === "gemini";
 
+  let host: string | undefined;
+  try {
+    host = provider === "compat" ? new URL(baseURL).host : undefined;
+  } catch { /* endereço já validado pelo backend */ }
+  const nome = host ?? PROVIDER_NAME[provider];
+
+  const system = systemPrompt(req) + (dropped > 0
+    ? "\n\nObservação: por limite do provedor, só parte das ferramentas está disponível nesta conversa. Se faltar uma, diga isso ao dono."
+    : "");
   const messages: Message[] = [
-    { role: "system", content: systemPrompt(req) },
+    { role: "system", content: system },
     ...req.history.map((m): Message => ({ role: m.role, content: m.content })),
     req.images.length > 0
       ? {
@@ -72,59 +125,120 @@ export async function runCompat(req: ChatRequest & { provider: ChatCompletionsPr
       : { role: "user", content: req.text },
   ];
 
+  const diag: ChatDiag = newDiag({
+    provider,
+    model,
+    endpoint: endpointOf(baseURL, "/chat/completions"),
+    stream,
+    toolsOffered: req.tools.length,
+    toolsSent: tools.length,
+    promptChars: system.length + req.history.reduce((n, m) => n + m.content.length, 0) + req.text.length,
+  });
+  const done = (r: ChatResult, outcome: NonNullable<ChatDiag["outcome"]>, error?: string): ChatResult => {
+    diag.outcome = outcome;
+    if (error) diag.error = error;
+    return req.diagnostic ? { ...r, diag } : r;
+  };
+
   try {
     for (let round = 0; ; round++) {
       if (req.signal?.aborted) throw new Error("cancelado");
-      const response = await client.chat.completions.create({
-        model,
+      const r = newRound();
+      diag.rounds.push(r);
+      const params = {
+        model: model!,
         messages,
         ...(tools.length > 0 ? { tools } : {}),
-        // Esforço do Gemini = reasoning_effort (o raciocínio conta na saída, então o limite sobe). DeepSeek e compat: sem esforço.
+        // Esforço do Gemini = reasoning_effort. O raciocínio conta na saída: no Gemini o limite é sempre alto,
+        // senão modelos que raciocinam gastam tudo pensando e a resposta vem vazia (finish_reason=length).
         ...(provider === "gemini" && req.effort ? { reasoning_effort: geminiEffort(req.effort) } : {}),
-        max_tokens: provider === "gemini" && req.effort ? 16000 : 4000,
-      }, { signal: req.signal });
-      const msg = response.choices[0]?.message;
-      const text = (msg?.content ?? "").trim();
-      const calls = (msg?.tool_calls ?? []).filter(
-        (c): c is OpenAI.Chat.Completions.ChatCompletionMessageFunctionToolCall => c.type === "function",
-      );
-      if (calls.length === 0 || !useTools) {
-        return { reply: text || "Sem resposta.", provider, model };
+        max_tokens: provider === "gemini" ? 16000 : 4000,
+      };
+      let turn: Turn;
+      try {
+        if (stream) {
+          const { data, response } = await client.chat.completions.create({ ...params, stream: true }, { signal: req.signal }).withResponse();
+          r.status = response.status;
+          try {
+            turn = await collectStream(data);
+          } catch (e) {
+            if (e instanceof SyntaxError) throw new Error(`resposta do provedor com trecho inválido (${e.message})`);
+            throw e;
+          }
+        } else {
+          const { data, response } = await client.chat.completions.create(params, { signal: req.signal }).withResponse();
+          r.status = response.status;
+          turn = turnFromResponse(data);
+        }
+      } catch (e) {
+        // Erro dentro do stream (HTTP 200): o SDK o lança sem status, mas o corpo traz o código
+        const inBody = e instanceof Error && (e as { status?: unknown }).status === undefined && (e as { error?: unknown }).error !== undefined;
+        const err = inBody ? bodyError((e as { error?: unknown }).error) : e;
+        r.error = safeText(err instanceof Error ? err.message : String(err), req.apiKey);
+        const st = (err as { status?: unknown } | null)?.status;
+        if (typeof st === "number" && !inBody) r.status = st;
+        throw err;
+      }
+      r.events = turn.events;
+      r.finishReason = turn.finishReason;
+      r.textChars = turn.text.length;
+      r.toolCalls = turn.calls.map((c) => c.name);
+      if (turn.streamError !== undefined) {
+        const err = bodyError(turn.streamError);
+        r.error = safeText(err.message, req.apiKey);
+        throw err;
+      }
+
+      const text = turn.text.trim();
+      turn.calls.forEach((c, i) => { if (!c.id) c.id = `call_${round}_${i}`; });
+      if (turn.calls.length === 0 || !useTools) {
+        if (!text) {
+          const motivo = emptyReason(turn, round > 0);
+          return done(
+            { reply: `O provedor ${nome} não retornou resposta (motivo: ${motivo}).`, provider, model, error: true },
+            "vazio",
+            motivo,
+          );
+        }
+        return done({ reply: text, provider, model }, "ok");
       }
       if (round >= MAX_TOOL_ROUNDS) {
-        return {
+        return done({
           reply: (text ? text + "\n\n" : "") + "⚠️ Parei: muitas rodadas de ferramenta nesta mensagem.",
           provider,
           model,
-        };
+        }, "ok");
       }
 
-      messages.push({ role: "assistant", content: msg?.content ?? null, tool_calls: calls });
-      for (const call of calls) {
+      // A chamada volta como veio, com a thought_signature (extra_content) do Gemini: sem ela o turno seguinte é recusado
+      messages.push({ role: "assistant", content: turn.text || null, tool_calls: turn.calls.map(callToMessage) });
+      for (const call of turn.calls) {
         let output: string;
-        if (!offered.has(call.function.name)) {
+        if (!offered.has(call.name)) {
           output = "Ferramenta não disponível.";
         } else {
           let args: unknown = {};
           try {
-            args = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+            args = call.arguments ? JSON.parse(call.arguments) : {};
           } catch {
             args = null;
           }
           output = args === null
             ? "Argumentos inválidos (JSON malformado)."
-            : (await executeTool(req.runId!, call.function.name, args)).text;
+            : (await executeTool(req.runId!, call.name, args)).text;
         }
-        messages.push({ role: "tool", tool_call_id: call.id, content: output });
+        messages.push({
+          role: "tool",
+          tool_call_id: call.id,
+          content: output,
+          // O Gemini identifica a resposta também pelo nome da função
+          ...(provider === "gemini" ? { name: call.name } : {}),
+        } as Message);
       }
     }
   } catch (e) {
     // Erro específico (autenticação, crédito, limite, modelo, rede ou HTTP + resumo), sem a chave (REGRAS.md 11.3)
-    let host: string | undefined;
-    try {
-      host = provider === "compat" && baseURL ? new URL(baseURL).host : undefined;
-    } catch { /* endereço já validado pelo backend */ }
     const c = classifyProviderError(provider, e, { model, name: host, apiKey: req.apiKey });
-    return { reply: c.message, provider, model, limitReached: c.limit, error: true };
+    return done({ reply: c.message, provider, model, limitReached: c.limit, error: true }, "erro", safeText(e instanceof Error ? e.message : String(e), req.apiKey));
   }
 }
