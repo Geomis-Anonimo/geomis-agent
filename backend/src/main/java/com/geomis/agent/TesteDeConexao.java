@@ -32,7 +32,7 @@ public class TesteDeConexao {
     public TesteDeConexao(GeomisProperties props) {
         SimpleClientHttpRequestFactory rf = new SimpleClientHttpRequestFactory();
         rf.setConnectTimeout(Duration.ofSeconds(3));
-        rf.setReadTimeout(Duration.ofSeconds(25));
+        rf.setReadTimeout(Duration.ofSeconds(40)); // o agente faz até 2 chamadas de 15 s (Gemini: lista + geração)
         RestClient http = RestClient.builder().baseUrl(props.agentUrl()).requestFactory(rf)
                 .defaultHeader("X-Internal-Token", props.internalToken()).build();
         this.chamada = corpo -> http.post().uri("/v1/test").contentType(MediaType.APPLICATION_JSON)
@@ -54,6 +54,9 @@ public class TesteDeConexao {
             Resultado r = chamada.testar(corpo);
             if (r == null || r.message() == null) return falha("O agente não respondeu ao teste.");
             return r;
+        } catch (org.springframework.web.client.RestClientResponseException e) {
+            org.slf4j.LoggerFactory.getLogger(TesteDeConexao.class).warn("Agente respondeu HTTP {} ao teste de conexão", e.getStatusCode().value());
+            return falha("O agente recusou o teste (HTTP " + e.getStatusCode().value() + "). Se acabou de atualizar o sistema, aguarde o agente reiniciar e tente de novo.");
         } catch (Exception e) {
             // Só o tipo do erro: a mensagem de uma exceção de HTTP poderia citar a requisição
             org.slf4j.LoggerFactory.getLogger(TesteDeConexao.class).warn("Teste de conexão sem resposta do agente ({})", e.getClass().getSimpleName());
