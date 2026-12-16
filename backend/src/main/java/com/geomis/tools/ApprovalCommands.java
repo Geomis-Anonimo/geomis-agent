@@ -62,7 +62,9 @@ public class ApprovalCommands {
                     long min = Math.max(0, Duration.between(OffsetDateTime.now(), a.getExpiresAt()).toMinutes());
                     sb.append("\n#").append(a.getId()).append(' ').append(a.getToolKey())
                       .append(" (expira em ").append(min).append(" min)\n   ")
-                      .append(ToolPolicy.summarize(a.getArgsJson(), 200));
+                      .append(ApprovalSummary.of(a.getToolKey(), a.getArgsJson()) != null
+                              ? ToolPolicy.summarize(ApprovalSummary.of(a.getToolKey(), a.getArgsJson()), 300)
+                              : ToolPolicy.summarize(a.getArgsJson(), 200));
                 }
                 return sb.append("\n\n/aprovar-acao <n> ou /recusar-acao <n>").toString();
             }

@@ -60,7 +60,7 @@ public class ToolsController {
                            String status, String provider, String model, OffsetDateTime createdAt) {}
 
     public record ApprovalDto(Long id, String conversationId, String toolKey, String args, String status,
-                              String result, OffsetDateTime createdAt, OffsetDateTime expiresAt) {}
+                              String result, OffsetDateTime createdAt, OffsetDateTime expiresAt, String summary) {}
 
     public record DecisionDto(String message) {}
 
@@ -179,7 +179,7 @@ public class ToolsController {
         approvals.pending(); // expira as vencidas antes de listar
         return approvals.recent(limit).stream().map(a -> new ApprovalDto(a.getId(), a.getConversationId(),
                 a.getToolKey(), ToolPolicy.summarize(a.getArgsJson(), 1000), a.getStatus(), a.getResultSummary(),
-                a.getCreatedAt(), a.getExpiresAt())).toList();
+                a.getCreatedAt(), a.getExpiresAt(), ApprovalSummary.of(a.getToolKey(), a.getArgsJson()))).toList();
     }
 
     @PostMapping("/approvals/{id}/approve")

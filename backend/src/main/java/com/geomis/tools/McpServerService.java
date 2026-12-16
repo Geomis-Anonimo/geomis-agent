@@ -230,6 +230,15 @@ public class McpServerService {
 
     // ---------- Azure DevOps ----------
 
+    /**
+     * Azure DevOps: confere a chamada (campos obrigatórios, tipos, valores permitidos) ANTES de pedir aprovação ao dono.
+     * Lança BusinessException com todos os problemas. Devolve true se a chamada não precisa de aprovação (validar_apenas).
+     */
+    public boolean preflight(long serverId, String remoteName, Map<String, Object> args) throws IOException {
+        McpServer s = get(serverId);
+        return AZURE.equals(s.getAuthType()) && azure(s).preflight(remoteName, args);
+    }
+
     /** "Testar conexão": lista os projetos que o PAT acessa. */
     public List<String> testAzure(long id) {
         McpServer s = get(id);

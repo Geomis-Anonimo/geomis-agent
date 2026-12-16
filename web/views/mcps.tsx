@@ -263,6 +263,7 @@ export function McpsView() {
                   <Badge tone={STATUS_TONE[a.status] ?? "neutral"}>{{ pending: "aguardando", approved: "aprovada", denied: "recusada", expired: "expirada" }[a.status] ?? a.status}</Badge>
                   <span className="ml-auto text-[11px] text-faint">{a.conversationId.startsWith("web:") ? "painel" : "WhatsApp"} · {fmt(a.createdAt)}{a.status === "pending" && ` · expira ${fmt(a.expiresAt)}`}</span>
                 </div>
+                {a.summary && <p className="mt-2 whitespace-pre-line text-xs font-medium">{a.summary}</p>}
                 <pre className="thin-scroll mt-2 max-h-40 overflow-auto rounded-lg bg-raised p-2 font-mono text-[11px]">{a.args}</pre>
                 {a.result && <p className="mt-2 text-xs text-muted">{a.result}</p>}
                 {a.status === "pending" && (

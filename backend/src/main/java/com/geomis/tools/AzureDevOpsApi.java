@@ -39,6 +39,26 @@ public class AzureDevOpsApi {
 
     public interface Sleeper { void sleep(long millis) throws InterruptedException; }
 
+    /** Uma regra violada num work item (campo + motivo), lida do corpo do 400. */
+    public record RuleError(String reference, String name, String flags, String message) {}
+
+    /** 400 de validação de regras do work item (TF401320 e similares), com todos os campos que a API informou. */
+    public static class ValidationFailure extends BusinessException {
+        private final List<RuleError> errors;
+        private final String apiMessage;
+
+        ValidationFailure(String apiMessage, List<RuleError> errors) {
+            super(HttpStatus.BAD_REQUEST, "O Azure DevOps recusou os dados: " + apiMessage);
+            this.errors = errors;
+            this.apiMessage = apiMessage;
+        }
+
+        public List<RuleError> errors() { return errors; }
+        public String apiMessage() { return apiMessage; }
+    }
+
+    private static final Pattern RULE_TEXT = Pattern.compile("TF\\d+: Rule Error for field ([^\\n]+?)\\. Error code: ([^\\n.]+(?:, [^\\n.]+)*)");
+
     /** Transporte real: sem seguir redirecionamento, resposta limitada. */
     public static final Transport HTTP = new Transport() {
         private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
@@ -97,6 +117,16 @@ public class AzureDevOpsApi {
     }
 
     public String org() { return org; }
+
+    /** Escopo do cache de metadados: organização + impressão digital do PAT (donos diferentes nunca compartilham). */
+    String cacheScope() {
+        try {
+            byte[] h = java.security.MessageDigest.getInstance("SHA-256").digest((org + "|" + pat).getBytes(StandardCharsets.UTF_8));
+            return org + "#" + java.util.HexFormat.of().formatHex(h, 0, 8);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     /** Segmento de caminho codificado (espaço = %20). */
     public static String seg(String s) {
@@ -166,6 +196,10 @@ public class AzureDevOpsApi {
                     + ". Edite o PAT no Azure DevOps (ou crie outro) e troque a credencial na tela de MCPs. " + detail(r));
         }
         if (s == 404) throw new BusinessException(HttpStatus.NOT_FOUND, "Não encontrado no Azure DevOps (projeto, repositório ou item inexistente, ou sem acesso). " + detail(r));
+        if (s == 400) {
+            ValidationFailure v = validation(r);
+            if (v != null) throw v;
+        }
         if (s < 200 || s >= 300) throw new BusinessException(HttpStatus.BAD_GATEWAY, "Azure DevOps respondeu " + s + ". " + detail(r));
         String b = r.body();
         if (b == null || b.isBlank()) return Map.of();
@@ -179,6 +213,41 @@ public class AzureDevOpsApi {
             // cai no erro abaixo
         }
         throw new BusinessException(HttpStatus.BAD_GATEWAY, "Resposta inesperada do Azure DevOps.");
+    }
+
+    /** Lê as regras violadas do 400 (customProperties.RuleValidationErrors e/ou o texto TF401320); null se não for validação. */
+    private ValidationFailure validation(Resp r) {
+        Map<String, Object> o;
+        try {
+            o = MiniJson.parseObject(r.body());
+        } catch (RuntimeException e) {
+            return null;
+        }
+        String msg = scrub(String.valueOf(o.getOrDefault("message", "")));
+        List<RuleError> errors = new java.util.ArrayList<>();
+        Object cp = o.get("customProperties");
+        if (cp instanceof Map<?, ?> m) {
+            for (Map.Entry<?, ?> e : m.entrySet()) {
+                if (!"rulevalidationerrors".equalsIgnoreCase(String.valueOf(e.getKey())) || !(e.getValue() instanceof List<?> l)) continue;
+                for (Object x : l) {
+                    if (!(x instanceof Map<?, ?> f)) continue;
+                    String ref = text(f, "fieldReferenceName", "referenceName");
+                    String name = text(f, "fieldName", "name");
+                    String flags = text(f, "fieldStatusFlags", "statusFlags");
+                    String em = text(f, "errorMessage", "message");
+                    if (!ref.isEmpty() || !name.isEmpty() || !em.isEmpty()) errors.add(new RuleError(ref, name, flags, scrub(em)));
+                }
+            }
+        }
+        var m = RULE_TEXT.matcher(msg);
+        if (errors.isEmpty() && m.find()) errors.add(new RuleError("", m.group(1).trim(), m.group(2).trim(), ""));
+        if (errors.isEmpty() && !msg.contains("TF4013")) return null;
+        return new ValidationFailure(ToolPolicy.summarize(msg, 400), errors);
+    }
+
+    private static String text(Map<?, ?> m, String... keys) {
+        for (String k : keys) if (m.get(k) != null) return String.valueOf(m.get(k));
+        return "";
     }
 
     private String detail(Resp r) {

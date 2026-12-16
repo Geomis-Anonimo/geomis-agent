@@ -58,7 +58,19 @@ public class ToolGateway {
             catalog.record(run.conversationId(), toolKey, argsJson, null, "blocked", run.provider(), run.model());
             return new Outcome("Ferramenta bloqueada pelo dono.", "blocked", true);
         }
-        if (ToolPolicy.ASK.equals(perm.getPermission())) {
+        boolean semAprovacao = false;
+        if (ToolPolicy.ASK.equals(perm.getPermission()) && !perm.isInternal() && perm.getServer() != null) {
+            // Azure DevOps: confere os dados antes de incomodar o dono (erro claro, sem criar aprovação)
+            try {
+                semAprovacao = mcp.preflight(perm.getServer().getId(), perm.getRemoteName(), args == null ? Map.of() : args);
+            } catch (BusinessException e) {
+                return preflightFailed(run, toolKey, argsJson, "Erro: " + e.getMessage());
+            } catch (Exception e) {
+                log.warn("Conferência prévia de {} falhou: {}", toolKey, McpServerService.safeMessage(e));
+                return preflightFailed(run, toolKey, argsJson, "Erro ao conferir os dados: " + McpServerService.safeMessage(e));
+            }
+        }
+        if (ToolPolicy.ASK.equals(perm.getPermission()) && !semAprovacao) {
             ToolApproval a = approvals.request(run.conversationId(), perm, argsJson, run.provider(), run.model());
             return new Outcome("Pedido de aprovação #" + a.getId() + " enviado ao dono. A ação NÃO foi executada ainda. "
                     + "Avise que está aguardando a aprovação (/aprovar-acao " + a.getId()
@@ -77,6 +89,12 @@ public class ToolGateway {
         // O resultado volta para o provedor: passa pelo gateway de segredos (REGRAS.md 21)
         String paraOModelo = cofre.abrir(run.conversationId()).ocultar(out.text());
         return new Outcome(ToolResults.data(toolKey, paraOModelo), out.status(), out.isError());
+    }
+
+    private Outcome preflightFailed(RunRegistry.Run run, String toolKey, String argsJson, String text) {
+        catalog.record(run.conversationId(), toolKey, argsJson, text, "error", run.provider(), run.model());
+        String paraOModelo = cofre.abrir(run.conversationId()).ocultar(text);
+        return new Outcome(ToolResults.data(toolKey, paraOModelo), "error", true);
     }
 
     /** Executa de fato (usado também quando o dono aprova). Devolve o texto cru. */
