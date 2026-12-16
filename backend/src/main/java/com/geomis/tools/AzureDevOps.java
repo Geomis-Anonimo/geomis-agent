@@ -339,12 +339,17 @@ public class AzureDevOps {
     /** Cache por organização+PAT+projeto+tipo (1 h): evita consultar os campos a cada criação. */
     private static final java.util.concurrent.ConcurrentHashMap<String, Meta> CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 
-    static void clearCache() { CACHE.clear(); }
+    static void clearCache() { CACHE.clear(); PATHS.clear(); }
 
     /** Campos que o Azure DevOps preenche sozinho (ou que já vêm de parâmetros próprios): nunca cobrados como "faltando". */
     private static final java.util.Set<String> AUTO_FIELDS = java.util.Set.of("system.id", "system.rev", "system.state", "system.reason",
             "system.workitemtype", "system.teamproject", "system.areapath", "system.iterationpath", "system.createddate", "system.createdby",
-            "system.changeddate", "system.changedby", "system.title");
+            "system.changeddate", "system.changedby", "system.title",
+            // ids numéricos derivados dos caminhos de área/iteração: o Azure DevOps preenche sozinho
+            "system.areaid", "system.iterationid", "system.arealevel1", "system.arealevel2", "system.arealevel3", "system.arealevel4",
+            "system.arealevel5", "system.arealevel6", "system.arealevel7", "system.iterationlevel1", "system.iterationlevel2",
+            "system.iterationlevel3", "system.iterationlevel4", "system.iterationlevel5", "system.iterationlevel6", "system.iterationlevel7",
+            "system.nodename", "system.authorizedas", "system.watermark", "system.authorizeddate", "system.persona");
 
     /** Um campo com problema, para a mensagem e para o formato estruturado. */
     record Issue(String ref, String name, String problem, String type, List<String> allowed) {}
@@ -494,10 +499,14 @@ public class AzureDevOps {
         return out;
     }
 
-    private static String isoDate(String t) {
-        try { return java.time.OffsetDateTime.parse(t).toString(); } catch (java.time.DateTimeException ignored) { /* próximo formato */ }
-        try { return java.time.LocalDateTime.parse(t).atOffset(java.time.ZoneOffset.UTC).toString(); } catch (java.time.DateTimeException ignored) { /* próximo formato */ }
-        try { return java.time.LocalDate.parse(t).atStartOfDay().atOffset(java.time.ZoneOffset.UTC).toString(); } catch (java.time.DateTimeException ignored) { /* inválida */ }
+    static final java.time.ZoneId SP = java.time.ZoneId.of("America/Sao_Paulo");
+
+    /** Data/hora para o Azure DevOps. AAAA-MM-DD e data-hora sem fuso valem em America/Sao_Paulo; com fuso (Z, -03:00) é respeitado. */
+    static String isoDate(String t) {
+        java.time.format.DateTimeFormatter f = java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME;
+        try { return java.time.OffsetDateTime.parse(t).format(f); } catch (java.time.DateTimeException ignored) { /* próximo formato */ }
+        try { return java.time.LocalDateTime.parse(t).atZone(SP).toOffsetDateTime().format(f); } catch (java.time.DateTimeException ignored) { /* próximo formato */ }
+        try { return java.time.LocalDate.parse(t).atStartOfDay(SP).toOffsetDateTime().format(f); } catch (java.time.DateTimeException ignored) { /* inválida */ }
         return null;
     }
 
@@ -580,7 +589,7 @@ public class AzureDevOps {
         return new FieldsException(text, issues);
     }
 
-    private record Plan(String project, String tipo, String titulo, Map<String, Object> fields, Long pai) {}
+    private record Plan(String project, String tipo, String titulo, Map<String, Object> fields, Long pai, List<String> notas) {}
 
     /** Monta e valida a criação (campos informados + obrigatórios do tipo). Não envia nada. Lança com TODOS os problemas. */
     private Plan plan(String project, Map<String, Object> a) throws IOException {
@@ -597,6 +606,22 @@ public class AzureDevOps {
         Map<String, Object> ex = extras(a);
         List<FieldDef> defs = fields(project, tipo, SC_WI_WRITE);
         List<Issue> issues = new ArrayList<>();
+        List<String> notas = new ArrayList<>();
+        checkPath(project, "areas", "System.AreaPath", "área", f, issues);
+        checkPath(project, "iterations", "System.IterationPath", "iteração", f, issues);
+        if (!f.containsKey("System.AreaPath")) {
+            f.put("System.AreaPath", project);
+            notas.add("Área não informada: usei a área raiz do projeto (" + project + ").");
+        }
+        if (!f.containsKey("System.IterationPath")) {
+            String cur = currentIteration(project);
+            if (cur != null) {
+                f.put("System.IterationPath", cur);
+                notas.add("Iteração não informada: usei a iteração atual do time padrão (" + cur + ").");
+            } else {
+                notas.add("Iteração não informada: o Azure DevOps usa a iteração raiz do projeto.");
+            }
+        }
         applyExtras(ex, defs, false, f, issues);
         java.util.Set<String> given = new java.util.HashSet<>();
         for (String k : f.keySet()) given.add(k.toLowerCase(Locale.ROOT));
@@ -608,7 +633,64 @@ public class AzureDevOps {
         }
         if (!issues.isEmpty()) throw fieldsError("Não criei o " + tipo + " '" + ToolPolicy.summarize(titulo, 60) + "' no projeto " + project
                 + ": " + issues.size() + " campo(s) com problema.", issues);
-        return new Plan(project, tipo, titulo, f, pai);
+        return new Plan(project, tipo, titulo, f, pai, notas);
+    }
+
+    // ---------- caminhos de área/iteração ----------
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, List<String>> PATHS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Caminhos válidos (formato do work item: "Projeto\\Sub") de áreas ou iterações; vazio se não deu para consultar. */
+    private List<String> nodePaths(String project, String group) throws IOException {
+        String key = api.cacheScope() + "|" + project.toLowerCase(Locale.ROOT) + "|" + group;
+        List<String> hit = PATHS.get(key);
+        if (hit != null) return hit;
+        List<String> out = new ArrayList<>();
+        try {
+            Map<String, Object> r = api.get(SC_WI_READ, "/" + AzureDevOpsApi.seg(project) + "/_apis/wit/classificationnodes/" + group + "?$depth=10&" + API);
+            if (!str(r.get("name")).isEmpty()) collect(r, "", out);
+        } catch (BusinessException e) {
+            if (e.status() == HttpStatus.UNAUTHORIZED || e.status() == HttpStatus.TOO_MANY_REQUESTS) throw e;
+            return out; // melhor esforço: sem lista, o Azure DevOps valida na criação
+        }
+        if (PATHS.size() > 500) PATHS.clear();
+        if (!out.isEmpty()) PATHS.put(key, out);
+        return out;
+    }
+
+    private static void collect(Map<String, Object> node, String prefix, List<String> out) {
+        String path = prefix.isEmpty() ? str(node.get("name")) : prefix + "\\" + str(node.get("name"));
+        out.add(path);
+        for (Object c : AzureDevOpsApi.list(node.get("children"))) collect(map(c), path, out);
+    }
+
+    /** Se área/iteração foi informada, confere o caminho (e usa a grafia correta); se não existe, lista os válidos. */
+    private void checkPath(String project, String group, String ref, String label, Map<String, Object> f, List<Issue> issues) throws IOException {
+        if (!f.containsKey(ref)) return;
+        String given = str(f.get(ref)).trim().replace('/', '\\');
+        while (given.startsWith("\\")) given = given.substring(1);
+        List<String> valid = nodePaths(project, group);
+        if (valid.isEmpty()) return;
+        for (String v : valid) {
+            if (v.equalsIgnoreCase(given)) { f.put(ref, v); return; }
+        }
+        issues.add(new Issue(ref, label.substring(0, 1).toUpperCase(Locale.ROOT) + label.substring(1), "caminho '" + ToolPolicy.summarize(given, 80)
+                + "' não existe no projeto " + project, "treePath", valid));
+    }
+
+    /** Iteração atual do time padrão ("<projeto> Team"); null se não houver ou não der para consultar. */
+    private String currentIteration(String project) throws IOException {
+        try {
+            Map<String, Object> r = api.get(SC_WI_READ, "/" + AzureDevOpsApi.seg(project) + "/" + AzureDevOpsApi.seg(project + " Team")
+                    + "/_apis/work/teamsettings/iterations?$timeframe=current&" + API);
+            for (Object o : AzureDevOpsApi.list(r.get("value"))) {
+                String path = str(map(o).get("path"));
+                if (!path.isEmpty()) return path;
+            }
+        } catch (BusinessException e) {
+            if (e.status() == HttpStatus.UNAUTHORIZED || e.status() == HttpStatus.TOO_MANY_REQUESTS) throw e;
+        }
+        return null;
     }
 
     private Map<String, Object> send(Plan p, boolean validateOnly) throws IOException {
@@ -679,7 +761,9 @@ public class AzureDevOps {
         boolean only = bool(a, "validar_apenas");
         Map<String, Object> wi = send(p, only);
         if (only) return validated(p);
-        return row("criado", true, "work_item", workItemRow(wi));
+        Map<String, Object> out = row("criado", true, "work_item", workItemRow(wi));
+        if (!p.notas().isEmpty()) out.put("avisos", p.notas());
+        return out;
     }
 
     private static Map<String, Object> validated(Plan p) {
@@ -796,6 +880,9 @@ public class AzureDevOps {
         }
         Map<String, Object> out = row(only ? "validados" : "criados", ok, "falhas", fail, "nao_executados", skipped, "total", plans.size(), "itens", rows);
         if (only) out.put("mensagem", "Nada foi criado (validar_apenas).");
+        java.util.Set<String> avisos = new java.util.LinkedHashSet<>();
+        for (Plan p : plans) avisos.addAll(p.notas());
+        if (!avisos.isEmpty()) out.put("avisos", new ArrayList<>(avisos));
         return new Flagged(out, fail + skipped > 0);
     }
 
