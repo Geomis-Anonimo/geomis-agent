@@ -32,7 +32,7 @@ public class TesteDeConexao {
     public TesteDeConexao(GeomisProperties props) {
         SimpleClientHttpRequestFactory rf = new SimpleClientHttpRequestFactory();
         rf.setConnectTimeout(Duration.ofSeconds(3));
-        rf.setReadTimeout(Duration.ofSeconds(40)); // o agente faz até 2 chamadas de 15 s (Gemini: lista + geração)
+        rf.setReadTimeout(Duration.ofSeconds(75)); // Gemini: lista + geração com até 3 tentativas, cada uma até 15 s
         RestClient http = RestClient.builder().baseUrl(props.agentUrl()).requestFactory(rf)
                 .defaultHeader("X-Internal-Token", props.internalToken()).build();
         this.chamada = corpo -> http.post().uri("/v1/test").contentType(MediaType.APPLICATION_JSON)

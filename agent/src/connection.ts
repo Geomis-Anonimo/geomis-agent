@@ -27,6 +27,8 @@ const TIMEOUT_MS = 15_000;
  */
 /** Modelo usado na geração mínima do Gemini quando o painel não informa o selecionado. */
 export const GEMINI_TEST_MODEL = "gemini-2.5-flash";
+/** Pausa base entre tentativas quando o Gemini responde 502/503/504 (ajustável nos testes). */
+export const GEMINI_RETRY_MS = 1500;
 
 /** Geração de 1 token no endpoint do chat. Falha se der erro HTTP, erro no corpo (mesmo com HTTP 200) ou resposta fora do formato. */
 async function geminiGeneration(apiKey: string, model?: string): Promise<TestResult> {
@@ -39,7 +41,13 @@ async function geminiGeneration(apiKey: string, model?: string): Promise<TestRes
     body: JSON.stringify({ model: usado, messages: [{ role: "user", content: "ping" }], max_tokens: 1 }),
   };
   try {
-    const res = await fetch(`${OFFICIAL_BASE_URL.gemini}/chat/completions`, init);
+    // 503/502/504 do Gemini ("alta demanda") costumam ser passageiros: até 3 tentativas, com pausa curta.
+    let res = await fetch(`${OFFICIAL_BASE_URL.gemini}/chat/completions`, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    for (let i = 0; i < 2 && [502, 503, 504].includes(res.status); i++) {
+      await res.text().catch(() => "");
+      await new Promise((r) => setTimeout(r, GEMINI_RETRY_MS * (i + 1)));
+      res = await fetch(`${OFFICIAL_BASE_URL.gemini}/chat/completions`, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    }
     const raw = (await res.text().catch(() => "")).slice(0, 4000);
     let parsed: unknown;
     try { parsed = JSON.parse(raw); } catch { /* corpo não é JSON */ }
@@ -52,7 +60,7 @@ async function geminiGeneration(apiKey: string, model?: string): Promise<TestRes
     const codigo = typeof err === "object" && typeof err?.code === "number" ? err.code : undefined;
     const status = res.ok ? codigo : res.status;
     const c = classifyProviderError("gemini", Object.assign(new Error(res.ok && !err ? `resposta sem texto gerado: ${texto}` : texto), status ? { status } : {}), { model: usado, apiKey });
-    return { ok: false, kind: c.kind, status: status ?? res.status, message: `${c.message} (a lista de modelos respondeu, mas a geração no modelo ${usado} falhou)` };
+    return { ok: false, kind: c.kind, status: status ?? res.status, message: `${c.message} (a lista de modelos respondeu, mas a geração no modelo ${usado} falhou${[502, 503, 504].includes(res.status) ? "; é instabilidade passageira do Google, tente de novo em instantes — a chave está válida" : ""})` };
   } catch (e) {
     const c = classifyProviderError("gemini", e, { model: usado, apiKey });
     return { ok: false, kind: c.kind, status: c.status, message: c.message };
