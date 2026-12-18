@@ -5,7 +5,7 @@ RUN mvn -q -B dependency:go-offline
 COPY src ./src
 RUN mvn -q -B package -DskipTests
 
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
 # Muda todo dia (build-arg do workflow): sem isso o cache do GitHub reaproveita a camada antiga do
 # "apk upgrade" enquanto a imagem base não muda, e as correções do Alpine nunca entram.
