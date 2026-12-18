@@ -29,7 +29,9 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["GET", /^agent\/conversations(\/current)?$/],
   ["POST", /^agent\/conversations$/],
   ["POST", new RegExp(`^agent/conversations/${UUID}/stop$`)],
-  ["GET", new RegExp(`^agent/conversations/${UUID}(/messages|/model|/sharing)?$`)],
+  ["GET", new RegExp(`^agent/conversations/${UUID}(/messages|/model|/sharing|/turn)?$`)],
+  // acompanhar a resposta do agente ao vivo (SSE) e, se o SSE não conectar, por polling (REGRAS.md 11.5)
+  ["GET", new RegExp(`^agent/conversations/${UUID}/stream$`)],
   ["PUT", new RegExp(`^agent/conversations/${UUID}/(model|effort|sharing)$`)],
   // chaves de IA do usuário (REGRAS.md 19.3)
   ["GET", /^agent\/credentials$/],
@@ -133,11 +135,16 @@ const MAX_BIG_BODY = 2 * 1024 * 1024;
 const ATTACHMENT = /^agent\/(attachments|images)$/;
 const MAX_ATTACHMENT_BODY = 10 * 1000 * 1000;
 
+/** Stream da resposta do agente: o backend fecha a conexão sozinho em ~4 min e o painel reconecta; aqui só passa os bytes. */
+const STREAM = new RegExp(`^agent/conversations/${UUID}/stream$`);
+const STREAM_TIMEOUT_MS = 5 * 60_000;
+
 /** Chat e ações que podem chamar MCP/GitHub demoram mais. */
 const SLOW = /^(agent\/(chat|attachments|images)|approvals\/\d+\/approve|mcp\/servers(\/\d+\/refresh)?|sites\/[a-z0-9-]{1,40}\/versao|notifications\/test|lembretes\/\d+\/testar)$/;
 
 /** Parâmetros de query aceitos (qualquer outro é descartado). */
 const QUERY: Record<string, RegExp> = {
+  after: /^\d{1,9}$/,
   limit: /^\d{1,3}$/,
   feitos: /^\d{1,3}$/,
   ativo: /^(true|false)$/,
@@ -190,12 +197,21 @@ async function handle(req: Request, method: Method, params: Promise<{ path: stri
   }
 
   try {
+    const streaming = method === "GET" && STREAM.test(joined);
     const res = await backendFetch(`/api/${joined}${buildQuery(req.url)}`, {
       method,
       body,
       token,
-      timeoutMs: SLOW.test(joined) ? 300_000 : 30_000,
+      timeoutMs: streaming ? STREAM_TIMEOUT_MS : SLOW.test(joined) ? 300_000 : 30_000,
+      // o navegador fechou a aba/conversa: solta a conexão com o backend (a geração do agente continua lá)
+      ...(streaming ? { clientSignal: req.signal } : {}),
     });
+    if (streaming && res.ok && res.body) {
+      return new Response(res.body, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" },
+      });
+    }
     if (res.status === 204) return new NextResponse(null, { status: 204 });
     if (res.status === 401) {
       // Token expirado ou inválido: limpa o cookie para o navegador voltar ao /login

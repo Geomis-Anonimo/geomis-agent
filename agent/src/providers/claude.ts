@@ -2,6 +2,7 @@ import { query, type Options, type SDKUserMessage } from "@anthropic-ai/claude-a
 import { systemPrompt } from "../prompt.js";
 import { allowedName, geomisToolServer, SERVER_NAME } from "../bridge/claudeTools.js";
 import { toolsConfigured } from "../tools.js";
+import { stepLabel } from "../steps.js";
 import { classifyProviderError } from "../errors.js";
 import { newDiag, newRound, safeText } from "../diag.js";
 import { historyAsTranscript, looksLikeLimit, nativeEffort, type ChatRequest, type ChatResult } from "../types.js";
@@ -56,6 +57,8 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
     settingSources: [],
     cwd: "/tmp",
     maxTurns: 20,
+    // Painel ouvindo: o SDK emite o texto aos pedaços (stream_event) em vez de só a mensagem pronta
+    ...(req.onEvent ? { includePartialMessages: true } : {}),
     ...(useTools ? { mcpServers: { [SERVER_NAME]: geomisToolServer(req.runId!, req.tools) } } : {}),
     ...(req.model ? { model: req.model } : {}),
     // Esforço (REGRAS.md 11.2): parâmetro nativo do Claude; o SDK ajusta sozinho se o modelo não aceitar o nível
@@ -85,6 +88,7 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
   let reply = "";
   let sessionId: string | undefined;
   let failure: string | undefined;
+  const labels = new Map<string, string>();
   // Diagnóstico: o Claude roda pelo Agent SDK (sem endereço nem HTTP nossos); registra o que o SDK emitiu
   const diag = newDiag({
     provider: "claude",
@@ -110,9 +114,28 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
       }
       const kind = message.type === "system" || message.type === "result" ? `${message.type}:${(message as { subtype?: string }).subtype ?? ""}` : message.type;
       round.events[kind] = (round.events[kind] ?? 0) + 1;
+      if (message.type === "stream_event" && req.onEvent && !message.parent_tool_use_id) {
+        const ev = message.event as { type?: string; delta?: { type?: string; text?: string } };
+        if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta" && ev.delta.text) {
+          req.onEvent({ t: "delta", text: ev.delta.text });
+        }
+      }
       if (message.type === "assistant" && Array.isArray(message.message?.content)) {
         for (const b of message.message.content) {
-          if (b.type === "tool_use" && typeof b.name === "string") round.toolCalls.push(b.name.replace(/^mcp__geomis__/, ""));
+          if (b.type === "tool_use" && typeof b.name === "string") {
+            round.toolCalls.push(b.name.replace(/^mcp__geomis__/, ""));
+            if (typeof b.id === "string") {
+              labels.set(b.id, stepLabel(b.name, b.input));
+              req.onEvent?.({ t: "step", id: b.id, label: labels.get(b.id)!, state: "start" });
+            }
+          }
+        }
+      }
+      if (message.type === "user" && req.onEvent && Array.isArray(message.message?.content)) {
+        for (const b of message.message.content as Array<{ type?: string; tool_use_id?: string; is_error?: boolean }>) {
+          if (b.type === "tool_result" && typeof b.tool_use_id === "string" && labels.has(b.tool_use_id)) {
+            req.onEvent({ t: "step", id: b.tool_use_id, label: labels.get(b.tool_use_id)!, state: b.is_error ? "erro" : "ok" });
+          }
         }
       }
       if (message.type === "result") {

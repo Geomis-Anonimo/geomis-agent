@@ -53,16 +53,22 @@ public class AgentController {
     public record AttachmentRequest(@NotBlank @Size(max = 200) String name, @NotBlank @Size(max = 10_000_000) String contentBase64) {}
     public record AttachmentDto(String id, String name, int chars, String preview) {}
     /** comment = a mensagem foi só um comentário (sem resposta do agente). */
-    public record ChatResponse(String reply, String conversation, boolean comment) {}
+    /** started = a resposta começou em segundo plano: acompanhe por /conversations/{id}/stream (ou /turn). */
+    public record ChatResponse(String reply, String conversation, boolean comment, boolean started) {}
+    /** Estado do turno para polling: status = idle | running | done | error | stopped | timeout. */
+    public record TurnDto(String status, long lastSeq, List<Map<String, Object>> events) {}
     public record MessageDto(Long id, String role, String content, String provider, String model, OffsetDateTime createdAt,
-                             String author, String authorName, boolean mine) {}
+                             String author, String authorName, boolean mine, String steps) {}
     public record ConversationDto(String id, String title, String model, OffsetDateTime createdAt, OffsetDateTime lastMessageAt,
-                                  String visibility, boolean mine, String ownerName, String channel) {}
+                                  String visibility, boolean mine, String ownerName, String channel,
+                                  boolean running, boolean unread) {}
     public record SharingDto(String visibility, List<String> emails) {}
     public record SharingRequest(@NotBlank String visibility, @Size(max = 50) List<@Size(max = 255) String> emails) {}
 
     private final ConversationService conversations;
     private final AgentClient agent;
+    private final ChatTurnService turnos;
+    private final ChatTurnStore turnosStore;
     private final AttachmentService attachments;
     private final ImageService images;
     private final CredencialService credenciais;
@@ -73,7 +79,10 @@ public class AgentController {
 
     public AgentController(ConversationService conversations, AgentClient agent, AttachmentService attachments,
                            CredencialService credenciais, UsuarioService usuarios, WhatsAppGroupRepository grupos,
-                           ModeloService modelos, ImageService images, ChatDiagStore diagnostico) {
+                           ModeloService modelos, ImageService images, ChatDiagStore diagnostico,
+                           ChatTurnService turnos, ChatTurnStore turnosStore) {
+        this.turnos = turnos;
+        this.turnosStore = turnosStore;
         this.diagnostico = diagnostico;
         this.images = images;
         this.grupos = grupos;
@@ -120,11 +129,12 @@ public class AgentController {
                                      @RequestParam(defaultValue = "100") int limit) {
         String me = owner(jwt);
         AgentConversation c = conversations.webAccessible(me, id);
+        turnosStore.markSeen(c.getConversationId(), me); // abriu a conversa: a resposta nova deixa de ser "não lida"
         List<ConversationMessage> list = conversations.recent(c.getConversationId(), limit);
         Map<String, String> nomes = usuarios.nomes(list.stream().map(ConversationMessage::getAuthor).filter(Objects::nonNull).toList());
         return list.stream()
                 .map(m -> new MessageDto(m.getId(), m.getRole(), m.getContent(), m.getProvider(), m.getModel(), m.getCreatedAt(),
-                        m.getAuthor(), m.getAuthor() == null ? null : nomes.get(m.getAuthor()), me.equals(m.getAuthor())))
+                        m.getAuthor(), m.getAuthor() == null ? null : nomes.get(m.getAuthor()), me.equals(m.getAuthor()), m.getSteps()))
                 .toList();
     }
 
@@ -201,7 +211,7 @@ public class AgentController {
         if (comentario != null) {
             if (comentario.isBlank()) throw new com.geomis.common.BusinessException("Uso: " + COMENTARIO + " <texto>");
             conversations.append(c.getConversationId(), ConversationService.COMMENT, comentario, null, null, me);
-            return new ChatResponse(null, c.publicId(), true);
+            return new ChatResponse(null, c.publicId(), true, false);
         }
 
         StringBuilder ctx = new StringBuilder();
@@ -221,8 +231,48 @@ public class AgentController {
         // Imagens: vão só para o modelo nesta mensagem (se ele lê imagem); no histórico fica a marca "🖼 nome"
         List<Image> imagens = images.owned(me, req.images());
         String text = (anexos.isEmpty() ? req.text() : req.text() + "\n" + AttachmentService.marca(anexos)) + ImageService.marca(imagens);
-        return new ChatResponse(agent.chat(c.getConversationId(), text, ctx.toString(), ToolCatalog.CHANNEL_WEB,
-                ImageService.carregar(imagens)), c.publicId(), false);
+        // A resposta roda em segundo plano (REGRAS.md 11.5): este POST volta na hora e o painel acompanha pelo stream
+        try {
+            turnos.start(me, c.getConversationId(), text, ctx.toString(), ToolCatalog.CHANNEL_WEB, ImageService.carregar(imagens));
+        } catch (ChatTurnStore.EmAndamento e) {
+            throw new com.geomis.common.BusinessException(e.getMessage());
+        }
+        return new ChatResponse(null, c.publicId(), false, true);
+    }
+
+    /** Stream SSE do turno desta conversa; `after` = último evento já recebido (reconexão sem duplicar). */
+    @GetMapping(value = "/conversations/{id}/stream", produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
+    public void stream(@AuthenticationPrincipal Jwt jwt, @PathVariable String id, @RequestParam(defaultValue = "0") long after,
+                       jakarta.servlet.http.HttpServletResponse resp) throws java.io.IOException {
+        String me = owner(jwt);
+        AgentConversation c = conversations.webAccessible(me, id);
+        resp.setStatus(200);
+        resp.setContentType("text/event-stream;charset=UTF-8");
+        resp.setHeader("Cache-Control", "no-cache, no-transform");
+        resp.setHeader("X-Accel-Buffering", "no");
+        resp.flushBuffer();
+        try {
+            TurnStreamer.pump(turnosStore, c.getConversationId(), Math.max(0, after), resp.getOutputStream(),
+                    java.time.Duration.ofSeconds(15), java.time.Duration.ofMinutes(4), () -> false, me);
+        } catch (java.io.IOException e) {
+            // o painel desconectou: a geração continua no backend
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Mesmo conteúdo do stream, para polling (último recurso quando o SSE não conecta). */
+    @GetMapping("/conversations/{id}/turn")
+    public TurnDto turn(@AuthenticationPrincipal Jwt jwt, @PathVariable String id, @RequestParam(defaultValue = "0") long after) {
+        String me = owner(jwt);
+        AgentConversation c = conversations.webAccessible(me, id);
+        var t = turnosStore.find(c.getConversationId());
+        if (t.isEmpty()) return new TurnDto("idle", 0, List.of());
+        turnosStore.viewing(t.get(), true); // consultar conta como ver (a resposta que terminar logo depois não fica "não lida")
+        turnosStore.viewing(t.get(), false);
+        var events = t.get().after(Math.max(0, after));
+        if (!t.get().running() && events.stream().anyMatch(e -> "done".equals(e.type()))) turnosStore.markSeen(c.getConversationId(), me);
+        return new TurnDto(t.get().status().wire(), t.get().lastSeq(), events.stream().map(TurnStreamer::json).toList());
     }
 
     /** Botão "Parar": interrompe a resposta em andamento desta conversa. */
@@ -362,7 +412,8 @@ public class AgentController {
             else if (jid.endsWith("@s.whatsapp.net") || jid.endsWith("@lid")) title = "WhatsApp (privado)";
         }
         return new ConversationDto(c.publicId(), title, c.getModelAlias(), c.getCreatedAt(), c.getLastMessageAt(),
-                c.getVisibilidade(), mine, ownerName, c.isWeb() ? ToolCatalog.CHANNEL_WEB : ToolCatalog.CHANNEL_WHATSAPP);
+                c.getVisibilidade(), mine, ownerName, c.isWeb() ? ToolCatalog.CHANNEL_WEB : ToolCatalog.CHANNEL_WHATSAPP,
+                turnosStore.running(c.getConversationId()), turnosStore.unread(c.getConversationId(), me));
     }
 
     private static String owner(Jwt jwt) {

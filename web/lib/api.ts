@@ -74,11 +74,15 @@ export type Conversation = {
   visibility: Visibility; mine: boolean; ownerName: string | null;
   /** "web" (criada no painel) ou "whatsapp" (começou no WhatsApp; continua aqui com a mesma conversa). */
   channel: "web" | "whatsapp";
+  /** Resposta do agente em andamento / resposta nova ainda não vista (REGRAS.md 11.5). */
+  running?: boolean; unread?: boolean;
 };
 /** role "comment": /apenas-comentario (fica na conversa, o agente não lê). author = e-mail de quem escreveu. */
 export type ChatMessage = {
   id: number; role: "user" | "assistant" | "comment"; content: string; provider: string | null; model: string | null; createdAt: string;
   author?: string | null; authorName?: string | null; mine?: boolean;
+  /** JSON com as etapas da resposta (ferramentas e textos entre elas), só em respostas do agente. */
+  steps?: string | null;
 };
 export type Pessoa = { email: string; nome: string; admin: boolean };
 export type Session = { id: string; userAgent: string | null; createdAt: string; expiresAt: string; current: boolean };

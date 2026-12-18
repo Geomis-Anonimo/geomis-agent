@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { systemPrompt } from "../prompt.js";
+import { trackStep } from "../steps.js";
 import { executeTool, toolsConfigured } from "../tools.js";
 import { classifyProviderError } from "../errors.js";
 import { endpointOf, newDiag, newRound, safeText } from "../diag.js";
@@ -77,7 +78,7 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
     provider: "openai",
     model,
     endpoint: endpointOf("https://api.openai.com/v1", "/responses"),
-    stream: false,
+    stream: Boolean(req.onEvent),
     toolsOffered: req.tools.length,
     toolsSent: tools.filter((t) => t.type === "function").length,
     promptChars: instructions.length + req.history.reduce((n, m) => n + m.content.length, 0) + req.text.length,
@@ -93,7 +94,7 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
       if (req.signal?.aborted) throw new Error("cancelado");
       const r = newRound();
       diag.rounds.push(r);
-      const response = await client.responses.create({
+      const params = {
         model,
         instructions,
         input,
@@ -102,7 +103,22 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
         // Esforço = reasoning.effort. O raciocínio conta no limite de saída, então ele sobe quando há esforço.
         ...(req.effort ? { reasoning: { effort: nativeEffort(req.effort) } } : {}),
         max_output_tokens: req.effort ? 16000 : 4000,
-      }, { signal: req.signal });
+      };
+      let response: OpenAI.Responses.Response;
+      if (req.onEvent) {
+        // Painel ouvindo: stream da Responses API; o texto vai ao painel conforme chega e a resposta final vem no response.completed
+        let final: OpenAI.Responses.Response | undefined;
+        for await (const ev of await client.responses.create({ ...params, stream: true }, { signal: req.signal })) {
+          if (ev.type === "response.output_text.delta") req.onEvent({ t: "delta", text: ev.delta });
+          else if (ev.type === "response.completed" || ev.type === "response.incomplete") final = ev.response;
+          else if (ev.type === "response.failed") throw Object.assign(new Error(ev.response.error?.message ?? "a resposta falhou"), { status: undefined });
+          else if (ev.type === "error") throw new Error(ev.message);
+        }
+        if (!final) throw new Error("o stream terminou sem a resposta completa");
+        response = final;
+      } else {
+        response = await client.responses.create(params, { signal: req.signal });
+      }
 
       const calls = response.output.filter(
         (o): o is OpenAI.Responses.ResponseFunctionToolCall => o.type === "function_call",
@@ -136,9 +152,14 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
           } catch {
             args = null;
           }
-          output = args === null
-            ? "Argumentos inválidos (JSON malformado)."
-            : (await executeTool(req.runId!, call.name, args)).text;
+          if (args === null) {
+            output = "Argumentos inválidos (JSON malformado).";
+          } else {
+            const end = trackStep(req, call.call_id, call.name, args);
+            const r = await executeTool(req.runId!, call.name, args);
+            end(!r.isError);
+            output = r.text;
+          }
         }
         input.push({ type: "function_call_output", call_id: call.call_id, output });
       }

@@ -7,6 +7,8 @@ import { Sharing, VIS_LABEL } from "./sharing";
 import { useWorkspace } from "@/lib/workspace";
 import { Markdown } from "@/lib/markdown";
 import { Icon } from "./icons";
+import { followTurn } from "@/lib/follow-turn";
+import { applyEvent, emptyTurn, parseSteps, stepIcon, type TurnItem, type TurnView } from "@/lib/turn";
 
 /** Conversa aberta, compartilhada entre os chats da página (mesa e painéis) e entre recarregamentos. */
 const ACTIVE_KEY = "geomis_chat_conversation";
@@ -139,6 +141,7 @@ function MessageBubble({ m, mine, tip, bubble, onReply }: {
   const touch = onReply ? { onTouchStart: swipe.onTouchStart, onTouchMove: swipe.onTouchMove, onTouchEnd: swipe.onTouchEnd, onTouchCancel: swipe.onTouchCancel } : {};
   return (
     <div className="group/msg relative">
+      {m.role === "assistant" && <StepsFold json={m.steps} />}
       <div ref={swipe.ref} {...touch} className="transition-transform duration-75">
         <div title={tip} className={`rounded-2xl px-3 py-2 text-sm ${bubble}`}>
           {m.role === "assistant" ? <Markdown source={m.content} /> : quote ? (
@@ -152,6 +155,58 @@ function MessageBubble({ m, mine, tip, bubble, onReply }: {
       <CopyButton text={m.content} mine={mine} />
       {onReply && <MoreMenu mine={mine} onReply={onReply} />}
     </div>
+  );
+}
+
+/** Linhas de etapa: 🔧 em andamento (atualiza ao vivo), ✅ concluída, ⚠️ com erro; o texto entre elas aparece na hora. */
+function StepLine({ item }: { item: Extract<TurnItem, { kind: "step" }> }) {
+  return (
+    <p className={`flex items-baseline gap-1.5 text-xs ${item.state === "erro" ? "text-warn" : "text-muted"}`}>
+      <span aria-hidden>{stepIcon(item.state)}</span>
+      <span className="min-w-0 break-words">{item.label || "Etapa"}</span>
+      {item.state === "start" && <span className="sr-only">em andamento</span>}
+    </p>
+  );
+}
+
+function Typing() {
+  return (
+    <span className="inline-flex gap-1" role="status" aria-label="Digitando">
+      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted" />
+      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:120ms]" />
+      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:240ms]" />
+    </span>
+  );
+}
+
+/** Resposta em andamento: etapas e texto na ordem em que chegam; os três pontinhos só enquanto não veio nada. */
+function LiveReply({ view }: { view: TurnView }) {
+  return (
+    <div className="flex">
+      <div className="min-w-0 max-w-full space-y-1.5 rounded-2xl rounded-bl-md border border-line bg-raised px-3 py-2 text-sm">
+        {view.items.length === 0 && <Typing />}
+        {view.items.map((it, n) => it.kind === "step"
+          ? <StepLine key={`s${it.id}`} item={it} />
+          : it.text.trim() ? <Markdown key={`t${n}`} source={it.text} /> : null)}
+      </div>
+    </div>
+  );
+}
+
+/** Depois de terminar: as etapas ficam recolhidas em "Ver etapas (N)" acima da resposta. */
+function StepsFold({ json }: { json: string | null | undefined }) {
+  const items = parseSteps(json);
+  const n = items.filter((i) => i.kind === "step").length;
+  if (n === 0) return null;
+  return (
+    <details className="mb-1 rounded-lg border border-line bg-panel px-2 py-1">
+      <summary className="cursor-pointer text-xs text-muted">Ver etapas ({n})</summary>
+      <div className="mt-1 space-y-1">
+        {items.map((it, i) => it.kind === "step"
+          ? <StepLine key={`s${it.id}`} item={it} />
+          : it.text.trim() ? <div key={`t${i}`} className="text-xs text-muted"><Markdown source={it.text} /></div> : null)}
+      </div>
+    </details>
   );
 }
 
@@ -235,7 +290,11 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   const [text, setText] = useState("");
   /** Conversas aguardando resposta (várias ao mesmo tempo): trocar de conversa não espera nem cancela a outra. */
   const [pending, setPending] = useState<Record<string, { typed: string }>>({});
-  const sending = conversation != null && pending[conversation] != null;
+  /** Resposta ao vivo de cada conversa (texto e etapas já recebidos). Cada conversa tem o próprio acompanhamento. */
+  const [live, setLive] = useState<Record<string, TurnView>>({});
+  const followers = useRef(new Map<string, AbortController>());
+  const typedRef = useRef(new Map<string, string>());
+  const sending = conversation != null && (pending[conversation] != null || live[conversation] != null);
   const convRef = useRef<string | null>(null);
   convRef.current = conversation;
   const [error, setError] = useState<string | null>(null);
@@ -262,6 +321,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   const [models, setModels] = useState<ModelGroup[]>([]);
   const [current, setCurrent] = useState<CurrentModel | null>(null);
   const [showRecent, setShowRecent] = useState(false);
+  const [recentTick, setRecentTick] = useState(0); // muda quando uma resposta termina: relê os Recentes
   const [recent, setRecent] = useState<Conversation[] | null>(null);
   /** Quantas conversas recentes mostrar: 10, e "Ver mais 10" a cada clique (o servidor só devolve essas). */
   const [recentLimit, setRecentLimit] = useState(10);
@@ -270,9 +330,47 @@ export function Chat({ onClose }: { onClose?: () => void }) {
 
   const contexts = all();
 
+  /**
+   * Acompanha a resposta de uma conversa (stream; reconecta sozinho; polling em último caso). Soltar o acompanhamento
+   * (trocar de conversa, fechar a aba) nunca interrompe a geração: ela é do backend.
+   */
+  const follow = useCallback((convId: string) => {
+    followers.current.get(convId)?.abort();
+    const ctl = new AbortController();
+    followers.current.set(convId, ctl);
+    setLive((l) => ({ ...l, [convId]: emptyTurn })); // reconecta do zero (after=0): o servidor reenvia tudo, nada duplica
+    let finalReply: string | null = null;
+    followTurn(convId, 0, (ev) => {
+      setLive((l) => (l[convId] ? { ...l, [convId]: applyEvent(l[convId], ev) } : l));
+      if (ev.type === "done") finalReply = ev.text ?? "";
+    }, ctl.signal).then(async (result) => {
+      if (result === "aborted" || followers.current.get(convId) !== ctl) return;
+      followers.current.delete(convId);
+      // Terminou (ou não há mais nada rodando): a resposta está no banco; relê e tira o "digitando"
+      if (convRef.current === convId) {
+        try {
+          setMessages(await api<ChatMessage[]>(`agent/conversations/${convId}/messages?limit=200`));
+        } catch {
+          if (finalReply) {
+            const content = finalReply;
+            setMessages((m) => [...m, { id: -Date.now() - 1, role: "assistant", content, provider: null, model: null, createdAt: new Date().toISOString() }]);
+          }
+        }
+        if (result === "lost") setError("Perdi a conexão com o servidor. Recarregue a página para ver a resposta.");
+        api<CurrentModel>(`agent/conversations/${convId}/model`).then((cm) => { if (convRef.current === convId) setCurrent(cm); }).catch(() => {});
+      }
+      setLive((l) => { const n = { ...l }; delete n[convId]; return n; });
+      setRecentTick((n) => n + 1);
+    });
+  }, []);
+
   /** Abre uma conversa (null = a mais recente). Id inválido ou apagado cai na mais recente. */
   const open = useCallback(async (id: string | null, announce = true) => {
     wanted.current = id;
+    // Trocar de conversa só solta o acompanhamento desta tela; a geração segue no servidor e o stream das outras não é tocado
+    followers.current.forEach((ctl) => ctl.abort());
+    followers.current.clear();
+    setLive({});
     setLoading(true);
     setError(null);
     try {
@@ -283,6 +381,8 @@ export function Chat({ onClose }: { onClose?: () => void }) {
         if (!id || !(e instanceof ApiError) || e.status !== 404) throw e;
         conv = await api<Conversation>("agent/conversations/current");
       }
+      // O turno vem antes das mensagens: se terminou, as mensagens já têm a resposta; se roda, o painel acompanha
+      const turn = await api<{ status: string; lastSeq: number }>(`agent/conversations/${conv.id}/turn`).catch(() => null);
       const [msgs, model] = await Promise.all([
         api<ChatMessage[]>(`agent/conversations/${conv.id}/messages?limit=200`),
         api<CurrentModel>(`agent/conversations/${conv.id}/model`),
@@ -296,12 +396,14 @@ export function Chat({ onClose }: { onClose?: () => void }) {
       setExcluded(new Set());
       setReply(null);
       if (announce) announceActive(conv.id);
+      // Resposta ainda em andamento (ex.: trocou de conversa e voltou): reconecta e mostra o que já foi gerado
+      if (turn?.status === "running") follow(conv.id);
     } catch (e) {
       if (wanted.current === id) setError((e as Error).message);
     } finally {
       if (wanted.current === id) setLoading(false);
     }
-  }, []);
+  }, [follow]);
 
   useEffect(() => {
     open(readActive(), false);
@@ -320,7 +422,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages, sending]);
+  }, [messages, sending, live]);
 
   function onListScroll() {
     const el = listRef.current;
@@ -345,7 +447,21 @@ export function Chat({ onClose }: { onClose?: () => void }) {
 
   useEffect(() => {
     if (showRecent) loadRecent();
-  }, [showRecent, loadRecent]);
+  }, [showRecent, loadRecent, recentTick]);
+
+  // Com a lista aberta e alguma resposta em andamento, relê a cada poucos segundos (mostra quando terminou e o que ficou "nova")
+  const anyRunning = (recent ?? []).some((c) => c.running) || Object.keys(live).length > 0;
+  useEffect(() => {
+    if (!showRecent || !anyRunning) return;
+    const t = setInterval(loadRecent, 4000);
+    return () => clearInterval(t);
+  }, [showRecent, anyRunning, loadRecent]);
+
+  // Fechar a tela só solta os acompanhamentos; as respostas seguem no servidor
+  useEffect(() => {
+    const map = followers.current;
+    return () => { map.forEach((ctl) => ctl.abort()); map.clear(); };
+  }, []);
 
   /** Anexa arquivos (TXT, PDF…): o backend extrai o texto e devolve um id que vai junto da próxima mensagem. */
   async function attach(files: FileList | File[] | null) {
@@ -442,25 +558,26 @@ export function Chat({ onClose }: { onClose?: () => void }) {
       ? { id: -Date.now(), role: "comment", content: comentario[1].trim(), provider: null, model: null, createdAt: new Date().toISOString(), mine: true }
       : { id: -Date.now(), role: "user", content: shown, provider: null, model: null, createdAt: new Date().toISOString(), mine: true };
     setMessages((m) => [...m, optimistic]);
+    typedRef.current.set(convId, typed);
     try {
       const context = contexts.filter((c) => !excluded.has(c.title));
-      const res = await api<{ reply: string | null; conversation: string; comment: boolean }>("agent/chat", {
+      const res = await api<{ reply: string | null; conversation: string; comment: boolean; started?: boolean }>("agent/chat", {
         method: "POST",
         body: JSON.stringify({ text: t, context, conversation, attachments: sent.map((a) => a.id), images: sentPics.map((p) => p.id) }),
       });
       sentPics.forEach((p) => URL.revokeObjectURL(p.url));
       if (convRef.current === convId) {
-        // Ainda nesta conversa: relê do servidor (evita duplicar se ela foi aberta durante a espera)
         setExcluded(new Set());
-        try {
-          setMessages(await api<ChatMessage[]>(`agent/conversations/${convId}/messages?limit=200`));
-        } catch {
-          if (!res.comment && res.reply != null) {
-            const reply = res.reply;
-            setMessages((m) => [...m, { id: -Date.now() - 1, role: "assistant", content: reply, provider: null, model: null, createdAt: new Date().toISOString() }]);
+        if (res.started) {
+          // A resposta roda no servidor: o painel só acompanha (texto e etapas ao vivo) e relê as mensagens no fim
+          follow(convId);
+        } else {
+          try {
+            setMessages(await api<ChatMessage[]>(`agent/conversations/${convId}/messages?limit=200`));
+          } catch {
+            // o comentário já está na tela (otimista); o próximo carregamento traz o definitivo
           }
         }
-        api<CurrentModel>(`agent/conversations/${convId}/model`).then((cm) => { if (convRef.current === convId) setCurrent(cm); }).catch(() => {});
       }
       if (showRecent) loadRecent();
     } catch (err) {
@@ -482,7 +599,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   async function stop() {
     if (!conversation || !sending) return;
     const convId = conversation;
-    const typed = pending[convId]?.typed ?? "";
+    const typed = pending[convId]?.typed ?? typedRef.current.get(convId) ?? "";
     try {
       const r = await api<{ stopped: boolean }>(`agent/conversations/${convId}/stop`, { method: "POST" });
       if (r.stopped && convRef.current === convId) setText((cur) => cur || typed);
@@ -601,7 +718,8 @@ export function Chat({ onClose }: { onClose?: () => void }) {
                     <span className="min-w-0 flex-1 truncate">{c.title ?? "Sem título"}</span>
                     {!c.mine && <span className="max-w-24 shrink-0 truncate text-[11px] text-accent" title={`Conversa de ${c.ownerName ?? "outro usuário"}`}>{c.ownerName ?? "outro"}</span>}
                     {c.mine && c.visibility !== "PRIVADO" && <span className="shrink-0 text-[11px] text-faint">{VIS_LABEL[c.visibility].toLowerCase()}</span>}
-                    {pending[c.id] && <span className="shrink-0 text-[11px] text-accent" title="Respondendo…">…</span>}
+                    {(pending[c.id] || live[c.id] || c.running) && <span className="shrink-0 animate-pulse text-[11px] text-accent" title="Resposta em andamento">respondendo…</span>}
+                    {!c.running && !live[c.id] && c.unread && c.id !== conversation && <span className="shrink-0 rounded-full bg-accent px-1.5 text-[10px] font-medium text-accent-ink" title="Resposta nova não lida">nova</span>}
                     <span className="shrink-0 text-[11px] text-faint">{when(c.lastMessageAt)}</span>
                   </button>
                   {c.mine ? (
@@ -662,14 +780,10 @@ export function Chat({ onClose }: { onClose?: () => void }) {
               </div>
             );
           })}
-          {sending && (
+          {conversation && live[conversation] ? <LiveReply view={live[conversation]} /> : sending && (
             <div className="flex">
               <div className="rounded-2xl rounded-bl-md border border-line bg-raised px-3 py-2 text-sm text-muted">
-                <span className="inline-flex gap-1">
-                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted" />
-                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:120ms]" />
-                  <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted [animation-delay:240ms]" />
-                </span>
+                <Typing />
               </div>
             </div>
           )}

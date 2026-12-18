@@ -27,6 +27,10 @@ public class ConversationMessage {
     /** E-mail de quem escreveu (mensagens "user" e "comment"). Null nas respostas do agente. */
     private String author;
 
+    /** Etapas da resposta (JSON: ferramentas usadas e textos entre elas), só nas respostas do agente no painel. */
+    @Column(columnDefinition = "TEXT")
+    private String steps;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt = OffsetDateTime.now();
 
@@ -49,4 +53,6 @@ public class ConversationMessage {
     public String getModel() { return model; }
     public OffsetDateTime getCreatedAt() { return createdAt; }
     public String getAuthor() { return author; }
+    public String getSteps() { return steps; }
+    public void setSteps(String steps) { this.steps = steps; }
 }

@@ -6,6 +6,7 @@ import { runCompat } from "./providers/compat.js";
 import { parseTools, toolsConfigured } from "./tools.js";
 import { listModels } from "./models.js";
 import { testConnection } from "./connection.js";
+import { streamChat } from "./stream.js";
 import { EFFORTS, IMAGE_MIMES, type Auth, type Channel, type ChatRequest, type ChatResult, type Effort, type HistoryMessage, type ImageInput, type Provider } from "./types.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
@@ -201,11 +202,16 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "POST" && req.url === "/v1/chat") {
-      const chat = parseChatRequest(await readJson(req));
+      const raw = await readJson(req);
+      const chat = parseChatRequest(raw);
       const controller = new AbortController();
       chat.signal = controller.signal;
       if (chat.runId) running.set(chat.runId, controller);
       try {
+        // stream: o backend lê eventos (texto e etapas) em NDJSON enquanto a execução anda (REGRAS.md 11.5)
+        if ((raw as Record<string, unknown>).stream === true) {
+          return await streamChat(res, controller, (onEvent) => runChat({ ...chat, onEvent }));
+        }
         return send(res, 200, await runChat(chat));
       } finally {
         if (chat.runId) running.delete(chat.runId);

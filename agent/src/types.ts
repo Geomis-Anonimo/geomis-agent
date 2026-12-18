@@ -60,6 +60,11 @@ export interface ToolSpec {
   inputSchema: Record<string, unknown>;
 }
 
+/** Evento ao vivo de uma execução (REGRAS.md 11.5): texto que chega aos pedaços e etapas de ferramenta. */
+export type StreamEvent =
+  | { t: "delta"; text: string }
+  | { t: "step"; id: string; label: string; state: "start" | "ok" | "erro" };
+
 export interface ChatRequest {
   text: string;
   provider: Provider;
@@ -92,6 +97,8 @@ export interface ChatRequest {
   diagnostic?: boolean;
   /** Aborta a execução quando o dono clica em parar (POST /v1/cancel). */
   signal?: AbortSignal;
+  /** Painel web: recebe o texto e as etapas enquanto são gerados. Sem ele, o comportamento é o de sempre (resposta única). */
+  onEvent?: (e: StreamEvent) => void;
 }
 
 export interface ChatResult {
