@@ -655,6 +655,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 
 ### 13.2.2 Caixa de texto e cópia no chat
 - A caixa de mensagem cresce com o texto (até 40% da altura da tela) e tem botão para ampliar (até 70%, mínimo maior).
+- **Chat expandido (desktop ≥ 768px):** botão ⤢ "Expandir" / ⤡ "Recolher" no cabeçalho do chat (mesmo padrão do de Documentos). Abre o chat centralizado (~78% da largura, máx. 1100px, ~94% da altura) com fundo escurecido; fecha por Recolher, Esc ou clique fora. É o mesmo componente reposicionado por CSS (nada remonta: conversa, rascunho, anexos, rolagem, modelo e stream seguem). Preferência salva no navegador (`geomis_chat_wide`). Escondido no celular. Só frontend (`web/components/chat.tsx`).
 - Cada mensagem tem botão "Copiar mensagem" (texto puro; aparece ao passar o mouse, sempre visível no toque).
 - **Ir para as recentes:** ao subir a conversa (mais de ~160 px do fim) aparece o botão "Recentes" no canto; no fim some. Clicar rola até a última mensagem.
 - **Responder (mensagem marcada):** em qualquer mensagem, menos comentários (`/apenas-comentario`) e as ainda não salvas: no celular, deslizar a mensagem para a direita; no desktop, três pontinhos › "Responder". Uma faixa acima da caixa mostra a marcada (× tira). Ao enviar, o texto vai como

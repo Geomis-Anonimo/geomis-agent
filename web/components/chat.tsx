@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type ChatMessage, type Conversation, type CurrentModel, type Effort, type ModelGroup } from "@/lib/api";
 import { ModelPopover } from "./model-picker";
 import { Sharing, VIS_LABEL } from "./sharing";
-import { useWorkspace } from "@/lib/workspace";
+import { loadLocal, saveLocal, useWorkspace } from "@/lib/workspace";
 import { Markdown } from "@/lib/markdown";
 import { Icon } from "./icons";
 import { followTurn } from "@/lib/follow-turn";
@@ -308,6 +308,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   const picRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const [expanded, setExpanded] = useState(false);
+  const [wide, setWide] = useState(false); // chat expandido no centro da tela (só desktop; o CSS ignora abaixo de 768px)
   const [reply, setReply] = useState<Reply | null>(null);
   const [away, setAway] = useState(false); // subiu a conversa: mostra o botão "ir para as recentes"
 
@@ -487,6 +488,18 @@ export function Chat({ onClose }: { onClose?: () => void }) {
     if (fileRef.current) fileRef.current.value = "";
   }
 
+  useEffect(() => { setWide(loadLocal("geomis_chat_wide", false)); }, []);
+  function toggleWide(v: boolean) { setWide(v); saveLocal("geomis_chat_wide", v); }
+  useEffect(() => {
+    if (!wide) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || zoomPic || !window.matchMedia("(min-width: 768px)").matches) return;
+      toggleWide(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [wide, zoomPic]);
+
   useEffect(() => {
     if (!zoomPic) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setZoomPic(null); };
@@ -656,7 +669,10 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-panel">
+    <>
+    {wide && <div className="fixed inset-0 z-[80] hidden bg-black/60 md:block" onClick={() => toggleWide(false)} aria-hidden="true" />}
+    <div className={`flex h-full min-h-0 flex-col bg-panel ${wide ? "md:fixed md:left-1/2 md:top-1/2 md:z-[81] md:h-[94vh] md:w-[78vw] md:max-w-[1100px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-xl md:border md:border-line md:shadow-2xl" : ""}`}
+      role={wide ? "dialog" : undefined} aria-label={wide ? "Chat expandido" : undefined}>
       <header className="flex items-center gap-1.5 border-b border-line px-3 py-2">
         <Icon name="chat" className="h-4 w-4 text-accent" />
         <span className="text-sm font-semibold">Geomis</span>
@@ -684,6 +700,10 @@ export function Chat({ onClose }: { onClose?: () => void }) {
           <Icon name="history" />
         </button>
         <button onClick={newConversation} className="rounded-md px-1.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink" title="Nova conversa (a resposta em andamento continua)">Nova</button>
+        <button onClick={() => toggleWide(!wide)} className="hidden rounded p-1.5 text-muted hover:bg-raised hover:text-ink md:block"
+          aria-label={wide ? "Recolher" : "Expandir"} title={wide ? "Recolher" : "Expandir"} aria-pressed={wide}>
+          {wide ? "⤡" : "⤢"}
+        </button>
         {onClose && (
           <button onClick={onClose} className="rounded-md p-1 text-muted hover:bg-raised hover:text-ink" aria-label="Fechar chat">
             <Icon name="close" />
@@ -934,5 +954,6 @@ export function Chat({ onClose }: { onClose?: () => void }) {
         <p className="mt-1 text-[10px] text-faint">Enter envia · Shift+Enter quebra linha · + ou arraste para anexar TXT/PDF · cole ou arraste imagens · ações sensíveis pedem sua aprovação</p>
       </form>
     </div>
+    </>
   );
 }

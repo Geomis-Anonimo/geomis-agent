@@ -13,7 +13,10 @@ Resposta ao vivo: a resposta do agente é gerada no backend, em segundo plano, e
 
 Causa do problema antigo: a resposta ia numa única requisição HTTP que ficava aberta até o fim do turno (até 5 minutos, passando por navegador, Next e backend). Qualquer queda ou timeout no caminho perdia a entrega, embora o backend gravasse a resposta depois; e, ao trocar de conversa, a tela só relia as mensagens se ainda estivesse na conversa de origem, então a resposta só aparecia ao recarregar. Execuções longas com muitas ferramentas estouravam o limite de 5 minutos da conexão.
 
+Chat expandido (só desktop, a partir de 768px): o botão ⤢ "Expandir" no cabeçalho (mesmo padrão do botão de Documentos) abre o chat centralizado, grande (~78% da largura, máx. 1100px, ~94% da altura) sobre fundo escurecido. Fecha por "Recolher" (⤡), Esc ou clique fora. É o mesmo componente reposicionado por CSS, então conversa, rascunho, anexos, rolagem, seletor de modelo e a resposta em andamento seguem intactos. A preferência fica lembrada no navegador. No celular o botão não aparece e nada muda.
+
 ## Histórico
+Botão Expandir/Recolher no cabeçalho do chat (desktop), com fundo escurecido, Esc e clique fora.
 Erros de limite mapeados por provedor (cota diária × por minuto, limite de uso do Claude com horário de reset, sobrecarga, crédito, erro no meio do stream) e resposta em branco sempre vira aviso ⚠️.
 Resposta do agente em segundo plano com streaming ao vivo, etapas de ferramenta, reconexão, indicadores nos Recentes e tempo limite de segurança. Reentrega depois de falha de SSH no deploy da homologação, sem mudança de comportamento.
 
