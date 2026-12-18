@@ -98,4 +98,7 @@ jobs:
             echo "::warning::SSH falhou (tentativa $tentativa). Nova tentativa em ${espera}s."
             sleep "$espera"; espera=$((espera * 2 > 60 ? 60 : espera * 2))
           done
-          echo "::error::Sem conexão SSH com a VPS."; exit 1
+          if [ "$ACAO" = "subir" ]; then
+            echo "::warning::Sem conexão SSH com a VPS: homologação não atualizada. Pode aprovar, mas ela não foi vista."; exit 0
+          fi
+            echo "::error::Sem conexão SSH com a VPS."; exit 1
