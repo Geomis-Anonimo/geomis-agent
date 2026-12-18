@@ -13,6 +13,9 @@ RUN npm run build
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
+# Muda todo dia (build-arg do workflow): sem isso o cache do GitHub reaproveita a camada antiga do
+# "apk upgrade" enquanto a imagem base não muda, e as correções do Alpine nunca entram.
+ARG APK_UPGRADE_DATE
 # Em produção só roda "node": tira npm/npx/corepack/yarn da imagem base (as CVEs que o Trivy acha estão neles)
 RUN apk upgrade --no-cache && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
            /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*

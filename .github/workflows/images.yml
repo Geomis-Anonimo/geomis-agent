@@ -35,10 +35,13 @@ jobs:
         run: |
           echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/geomis-${{ matrix.app }}" >> "$GITHUB_OUTPUT"
           echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.app }}
           load: true
+          pull: true # sempre a versão mais nova da imagem base (node:22-alpine, temurin...)
+          build-args: APK_UPGRADE_DATE=${{ steps.img.outputs.date }}
           tags: |
             ${{ steps.img.outputs.name }}:${{ steps.img.outputs.tag }}
             ${{ steps.img.outputs.name }}:latest
