@@ -1122,5 +1122,5 @@ Detalhes, fórmulas e limitações em [`docs/metricas-regras.md`](docs/metricas-
 8. **Avisos**: evento **Métricas** em Configurações → Notificações (Discord, WhatsApp, Push do dono).
 9. **Retenção** (configurável): bruto 7 dias, agregado por minuto 30 dias, agregado por hora 1 ano. O uso de IA é agregado só por hora.
 10. **Claude Code** (admin, estimativa): soma os tokens dos registros locais (`~/.claude/projects` ou `CLAUDE_CODE_LOGS_DIR`); sessão de 5 h (reset = primeira mensagem + 5 h), semana e Opus com limites e reset semanal informados pelo dono; sem acesso à pasta, "sem dados" com o motivo.
-11. **Gráficos** em SVG/CSS próprios, sem biblioteca; animação respeita `prefers-reduced-motion`. Dados no banco: tabelas `metrica_*` (migração V27).
+11. **Gráficos** em SVG/CSS próprios, sem biblioteca; animação respeita `prefers-reduced-motion`. Visual segue a referência aprovada (blocos de ícone, trilhas de circuito, abas segmentadas) só com as variáveis de tema: saudável = acento, lento = âmbar, erro = vermelho, nunca verde (detalhe em `docs/metricas-regras.md` seção 7). Dados no banco: tabelas `metrica_*` (migração V27).
 12. **Teste**: coleta, custo, faixa/anomalia, isolamento, retenção e SQL em `backend/src/test/.../metricas/**` (o de banco usa Postgres via Docker e é pulado sem Docker) e `agent/test/usage.test.ts`.
