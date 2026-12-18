@@ -12,7 +12,7 @@ Resposta ao vivo: a resposta do agente é gerada no backend, em segundo plano, e
 Causa do problema antigo: a resposta ia numa única requisição HTTP que ficava aberta até o fim do turno (até 5 minutos, passando por navegador, Next e backend). Qualquer queda ou timeout no caminho perdia a entrega, embora o backend gravasse a resposta depois; e, ao trocar de conversa, a tela só relia as mensagens se ainda estivesse na conversa de origem, então a resposta só aparecia ao recarregar. Execuções longas com muitas ferramentas estouravam o limite de 5 minutos da conexão.
 
 ## Histórico
-Resposta do agente em segundo plano com streaming ao vivo, etapas de ferramenta, reconexão, indicadores nos Recentes e tempo limite de segurança.
+Resposta do agente em segundo plano com streaming ao vivo, etapas de ferramenta, reconexão, indicadores nos Recentes e tempo limite de segurança. Reentrega depois de falha de SSH no deploy da homologação, sem mudança de comportamento.
 
 ## Regras
 Uma resposta por vez em cada conversa; conversas diferentes respondem em paralelo. A geração é do backend: fechar a aba ou trocar de conversa não a interrompe (só o botão Parar). Reconectar usa o último evento recebido, sem duplicar nem pular trechos.
