@@ -5,7 +5,7 @@ import { toolsConfigured } from "../tools.js";
 import { stepLabel } from "../steps.js";
 import { classifyProviderError, emptyReplyMessage } from "../errors.js";
 import { newDiag, newRound, safeText } from "../diag.js";
-import { historyAsTranscript, looksLikeLimit, nativeEffort, type ChatRequest, type ChatResult } from "../types.js";
+import { addUsage, historyAsTranscript, looksLikeLimit, nativeEffort, type ChatRequest, type ChatResult, type Usage } from "../types.js";
 
 /**
  * Ferramentas embutidas liberadas: só pesquisa na web (sem Bash, sem escrita em disco).
@@ -107,10 +107,13 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
   });
   const round = newRound();
   diag.rounds.push(round);
+  // Uso da mensagem (o SDK informa no result: tokens e o custo equivalente da API)
+  const usage: Usage = { inputTokens: 0, outputTokens: 0 };
   const withDiag = (r: ChatResult): ChatResult => {
     diag.outcome = r.error ? "erro" : "ok";
     round.textChars = r.error ? 0 : r.reply.length;
-    return req.diagnostic ? { ...r, diag } : r;
+    const comUso = { ...r, usage };
+    return req.diagnostic ? { ...comUso, diag } : comUso;
   };
 
   try {
@@ -164,6 +167,12 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
         }
       }
       if (message.type === "result") {
+        const u = message.usage as { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number } | undefined;
+        addUsage(usage, {
+          inputTokens: (u?.input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0),
+          outputTokens: u?.output_tokens ?? 0,
+          costUsd: message.total_cost_usd,
+        });
         round.finishReason = message.subtype;
         stopReason = message.stop_reason;
         if (message.subtype === "success" && !message.is_error && !sdkError) {

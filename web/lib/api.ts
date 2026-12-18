@@ -147,7 +147,7 @@ export type Site = { id: number; slug: string; titulo: string; acesso: Acesso; u
 export type SiteFileInfo = { path: string; size: number; updatedAt: string };
 
 // ---------- notificações ----------
-export type NotifyRule = { event: "LEMBRETE" | "ALERTA" | "APROVACAO" | "EVOLUCAO"; channel: "DISCORD" | "WHATSAPP" | "PUSH"; enabled: boolean };
+export type NotifyRule = { event: "LEMBRETE" | "ALERTA" | "APROVACAO" | "EVOLUCAO" | "METRICAS"; channel: "DISCORD" | "WHATSAPP" | "PUSH"; enabled: boolean };
 export type NotifySettings = { rules: NotifyRule[]; discordHint: string | null; whatsappReady: boolean; pushDevices: number };
 export type PushDevice = { id: number; label: string | null; service: string; createdAt: string };
 

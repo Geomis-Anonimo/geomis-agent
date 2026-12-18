@@ -2,6 +2,8 @@ package com.geomis.agent;
 
 import com.geomis.config.GeomisProperties;
 import com.geomis.docagente.DocAgenteService;
+import com.geomis.metricas.MetricasColetor;
+import com.geomis.metricas.Origem;
 import com.geomis.segredos.CofreDeSegredos;
 import com.geomis.tools.RunRegistry;
 import com.geomis.tools.ToolCatalog;
@@ -40,7 +42,8 @@ public class AgentClient {
     private static final Logger log = LoggerFactory.getLogger(AgentClient.class);
 
     public record ChatResponse(String reply, String provider, String model, String sessionId,
-                               Boolean limitReached, Boolean error, Map<String, Object> diag) {
+                               Boolean limitReached, Boolean error, Map<String, Object> diag,
+                               Map<String, Object> usage) {
         boolean failed() { return Boolean.TRUE.equals(error); }
         boolean limit() { return Boolean.TRUE.equals(limitReached); }
     }
@@ -65,11 +68,13 @@ public class AgentClient {
     private final CofreDeSegredos cofre;
     private final DocAgenteService docAgente;
     private final ChatDiagStore diagnostico;
+    private final MetricasColetor metricas;
 
     public AgentClient(GeomisProperties props, ConversationService conversations, ToolCatalog tools, RunRegistry runs,
                        CredencialService credenciais, UsuarioService usuarios, CofreDeSegredos cofre,
-                       DocAgenteService docAgente, ChatDiagStore diagnostico) {
+                       DocAgenteService docAgente, ChatDiagStore diagnostico, MetricasColetor metricas) {
         this.diagnostico = diagnostico;
+        this.metricas = metricas;
         this.cofre = cofre;
         this.docAgente = docAgente;
         this.conversations = conversations;
@@ -279,6 +284,7 @@ public class AgentClient {
         String workState = tools.workState(conv.getConversationId(), conv.getContextSince());
         if (!workState.isEmpty()) body.put("workState", mascara.ocultar(workState));
 
+        long t0 = System.nanoTime();
         try {
             if (events != null) body.put("stream", true);
             ChatResponse res = events != null ? postStream(body, events)
@@ -288,18 +294,45 @@ public class AgentClient {
                     .retrieve().body(ChatResponse.class);
             if (res == null || res.reply() == null) {
                 if (diagnosticar) diagnostico.record(actor, conv.getProvider(), model, Map.of("error", "o agente respondeu sem texto"), acesso.apiKey());
+                registrarUso(actor, conv, model, acesso, channel, null, "erro", t0);
                 return new ChatResponse("O agente não retornou resposta.", conv.getProvider(), model,
-                        null, false, true, null);
+                        null, false, true, null, null);
             }
             if (diagnosticar) diagnostico.record(actor, conv.getProvider(), model, res.diag(), acesso.apiKey());
+            registrarUso(actor, conv, model, acesso, channel, res, null, t0);
             return res;
         } catch (Exception e) {
             log.error("Agente indisponível: {}", e.getClass().getSimpleName());
+            registrarUso(actor, conv, model, acesso, channel, null,
+                    e.getCause() instanceof java.net.SocketTimeoutException || e instanceof java.net.SocketTimeoutException ? "timeout" : "erro", t0);
             if (diagnosticar) diagnostico.record(actor, conv.getProvider(), model, Map.of("error", "agente indisponível (" + e.getClass().getSimpleName() + ")"), acesso.apiKey());
             return new ChatResponse("Não consegui falar com o agente agora.", conv.getProvider(), model,
-                    null, false, true, null);
+                    null, false, true, null, null);
         } finally {
             runs.close(run.id());
+        }
+    }
+
+    /**
+     * Métricas (REGRAS.md 22.2): um registro por chamada ao modelo, só com contagens e metadados (nunca texto nem chave).
+     * Falha aqui nunca atrapalha o chat: o coletor trabalha em outra thread e engole o erro.
+     */
+    private void registrarUso(String actor, AgentConversation conv, String model, CredencialService.Acesso acesso, String channel,
+                              ChatResponse res, String statusForcado, long t0) {
+        try {
+            long ms = (System.nanoTime() - t0) / 1_000_000;
+            String status = statusForcado != null ? statusForcado
+                    : res == null || !res.failed() ? "ok" : res.limit() ? "429" : "erro";
+            Map<String, Object> u = res == null ? null : res.usage();
+            long tin = u != null && u.get("inputTokens") instanceof Number n ? n.longValue() : 0;
+            long tout = u != null && u.get("outputTokens") instanceof Number n ? n.longValue() : 0;
+            Double custo = u != null && u.get("costUsd") instanceof Number n ? n.doubleValue() : null;
+            // Claude com a configuração do servidor (assinatura): o custo é "equivalente" ao da API
+            boolean eq = "owner".equals(acesso.auth()) && "claude".equals(conv.getProvider());
+            metricas.registrar(actor, conv.getProvider(), res != null && res.model() != null ? res.model() : model,
+                    Origem.de(conv.getConversationId(), channel), tin, tout, ms, status, custo, eq);
+        } catch (RuntimeException e) {
+            log.warn("Métricas: não registrei o uso de IA ({})", e.getClass().getSimpleName());
         }
     }
 
@@ -335,7 +368,8 @@ public class AgentClient {
                         result = new ChatResponse(m.get("reply") instanceof String r ? r : null,
                                 m.get("provider") instanceof String p ? p : null, m.get("model") instanceof String mo ? mo : null,
                                 m.get("sessionId") instanceof String sid ? sid : null,
-                                m.get("limitReached") instanceof Boolean b ? b : null, m.get("error") instanceof Boolean e ? e : null, diag);
+                                m.get("limitReached") instanceof Boolean b ? b : null, m.get("error") instanceof Boolean e ? e : null, diag,
+                                m.get("usage") instanceof Map<?, ?> us ? (Map<String, Object>) us : null);
                     }
                     default -> { } // ping (keep-alive)
                 }

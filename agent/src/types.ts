@@ -101,6 +101,20 @@ export interface ChatRequest {
   onEvent?: (e: StreamEvent) => void;
 }
 
+/** Uso de IA desta mensagem (só contagens, REGRAS.md 22): o backend registra em Métricas. costUsd só quando o provedor informa. */
+export interface Usage {
+  inputTokens: number;
+  outputTokens: number;
+  costUsd?: number;
+}
+
+export function addUsage(into: Usage, add: Partial<Usage> | undefined): void {
+  if (!add) return;
+  into.inputTokens += Number.isFinite(add.inputTokens) ? Math.max(0, add.inputTokens as number) : 0;
+  into.outputTokens += Number.isFinite(add.outputTokens) ? Math.max(0, add.outputTokens as number) : 0;
+  if (typeof add.costUsd === "number" && Number.isFinite(add.costUsd) && add.costUsd >= 0) into.costUsd = (into.costUsd ?? 0) + add.costUsd;
+}
+
 export interface ChatResult {
   reply: string;
   provider: Provider;
@@ -111,6 +125,8 @@ export interface ChatResult {
   error?: boolean;
   /** Resumo seguro da mensagem, só quando `diagnostic` veio ligado. */
   diag?: ChatDiag;
+  /** Tokens (e custo, se o provedor informou) gastos nesta mensagem, somando todas as rodadas. */
+  usage?: Usage;
 }
 
 const LIMIT_HINTS = /(rate.?limit|usage.?limit|quota|credit|insufficient|429|529|limit reached|hit your limit|exceeded|overloaded|resource_exhausted)/i;

@@ -625,7 +625,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 ### 13.1 Mesa e módulos
 - **Mesa**: tela dividida como o dono quiser (até 3 colunas × 3 painéis), cada painel com um módulo.
   Arrastar as divisórias redimensiona; o layout fica salvo no navegador.
-- Módulos na barra lateral: Documentos, Lembretes, Tarefas, Sites, WhatsApp, MCPs, Sugestões, Configurações
+- Módulos na barra lateral: Documentos, Lembretes, Tarefas, Sites, WhatsApp, MCPs, Métricas, Sugestões, Configurações
   (mais Evoluções e Usuários para o admin).
   Cada módulo também tem página própria, com o chat ao lado (botão "Chat", igual à Mesa).
 - No celular: abas (um módulo por vez) e barra inferior com atalhos (Mesa, Lembretes, Tarefas, Documentos) e um botão "+" central que abre uma folha com todos os módulos em grade (mais Tema e Sair). PWA instalável. O botão "Módulos" ao lado das abas deixa escolher
@@ -871,7 +871,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 
 ## 16. Notificações
 
-- Eventos: **Lembretes**, **Monitoramentos** (alertas), **Aprovações**, **Evoluções** (fim de cada rodada do agente de código: pronto, respondeu ou falhou; e, ao aprovar, o resultado da atualização da documentação do agente, seção 15.3; padrão só push). Canais: **WhatsApp**, **Discord**, **Push (PWA)**.
+- Eventos: **Lembretes**, **Monitoramentos** (alertas), **Aprovações**, **Evoluções** (fim de cada rodada do agente de código: pronto, respondeu ou falhou; e, ao aprovar, o resultado da atualização da documentação do agente, seção 15.3; padrão só push), **Métricas** (anomalia detectada, seção 22; padrão só push; vai para cada admin). Canais: **WhatsApp**, **Discord**, **Push (PWA)**.
   O dono liga/desliga cada combinação em Configurações.
 - Cada usuário tem as próprias regras, o próprio webhook do Discord e os próprios aparelhos de push (seção 19.2).
 - Discord: só `https://discord.com/api/webhooks/...`; URL criptografada no banco (mesma chave dos MCPs);
@@ -1107,3 +1107,20 @@ Limites (o que o gateway **não** cobre):
 - Dado sensível sem formato reconhecível (ex.: "a senha do wifi é batata123") passa como texto comum.
 - A Evolução de código (seção 18) roda no GitHub Actions, fora deste caminho.
 - O banco do Geomis guarda a mensagem original (é o espaço do usuário); só o provedor de IA recebe o texto trocado.
+
+## 22. Métricas (observabilidade)
+
+Detalhes, fórmulas e limitações em [`docs/metricas-regras.md`](docs/metricas-regras.md). Resumo das regras:
+
+1. **Módulo Métricas** (barra lateral, Mesa e aba "Métricas" na barra inferior do celular): *Fluxo ao vivo* (Cliente → Proxy/TLS → API → IA, WhatsApp, MCP, Banco), *Consumo de IA*, *Anomalias* e *Ajustes*. Código em `backend/.../metricas/**` e `web/views/metricas.tsx`.
+2. **Ponto único de registro**: toda chamada ao modelo passa por `AgentClient.call`, que entrega a `MetricasColetor` o dono, provedor, modelo, tokens (o agente devolve `usage` no resultado), origem (`chat`, `whatsapp`, `evolucoes`), latência, status (`ok`, `erro`, `429`, `timeout`) e custo. O registro roda em outra thread com fila curta; se falhar, só vai para o log e a chamada segue.
+3. **Privacidade**: só contagens e metadados; nunca texto de mensagem, prompt, resposta, chave ou segredo. Nenhum dado vai para fora do servidor (sem telemetria externa).
+4. **Isolamento**: o consumo de IA é de cada usuário (a consulta filtra pelo dono logado). Infraestrutura, anomalias, Claude Code, preços e parâmetros: só admin, conferido em cada endpoint (`/api/metricas/**`, `ROLE_ADMIN`).
+5. **Provedores**: os de Configurações → Chaves de IA (`CredencialService.PROVEDORES`) mais qualquer um que apareça no uso; sem chave aparece esmaecido com atalho "Cadastrar chave". Saldo, cota e limite só aparecem quando o provedor expõe (hoje: "—"); nunca se inventa valor.
+6. **Custo**: `tokens ÷ 1.000.000 × preço` por modelo (prefixo mais longo), tabela editável pelo admin (começa vazia); o custo real do provedor vale no lugar; assinatura do Claude é marcada "eq.".
+7. **Anomalia**: valor fora de média ± 3 desvios (mesmo dia da semana e hora, últimas 4 semanas) por 3 minutos seguidos; com menos de 7 dias de histórico valem só limites fixos e a tela avisa. Severidade informação/atenção/erro; estado em aberto → observando → resolvida; intervalo mínimo de 30 min entre avisos da mesma anomalia; "Silenciar 1 h" e "Criar tarefa" (board de Tarefas). Todos os parâmetros são configuráveis em Ajustes.
+8. **Avisos**: evento **Métricas** em Configurações → Notificações (Discord, WhatsApp, Push do dono).
+9. **Retenção** (configurável): bruto 7 dias, agregado por minuto 30 dias, agregado por hora 1 ano. O uso de IA é agregado só por hora.
+10. **Claude Code** (admin, estimativa): soma os tokens dos registros locais (`~/.claude/projects` ou `CLAUDE_CODE_LOGS_DIR`); sessão de 5 h (reset = primeira mensagem + 5 h), semana e Opus com limites e reset semanal informados pelo dono; sem acesso à pasta, "sem dados" com o motivo.
+11. **Gráficos** em SVG/CSS próprios, sem biblioteca; animação respeita `prefers-reduced-motion`. Dados no banco: tabelas `metrica_*` (migração V27).
+12. **Teste**: coleta, custo, faixa/anomalia, isolamento, retenção e SQL em `backend/src/test/.../metricas/**` (o de banco usa Postgres via Docker e é pulado sem Docker) e `agent/test/usage.test.ts`.

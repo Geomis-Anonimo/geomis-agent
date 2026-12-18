@@ -15,7 +15,7 @@ import { MODULES, visibleModules } from "./modules";
 function nav(admin: boolean) {
   return [{ href: "/", label: "Mesa", icon: "mesa" }, ...visibleModules(admin).map((id) => ({ href: MODULES[id].href, label: MODULES[id].label, icon: MODULES[id].icon }))];
 }
-const MOBILE = ["/", "/lembretes", "/tarefas", "/docs"];
+const MOBILE = ["/", "/lembretes", "/tarefas", "/docs", "/metricas"];
 
 export function Shell({ children, sitesDomain, sitesScheme }: { children: React.ReactNode; sitesDomain: string; sitesScheme: string }) {
   const pathname = usePathname();
