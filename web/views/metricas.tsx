@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, fmt } from "@/lib/api";
 import { useMe } from "@/lib/me";
 import { useShareContext } from "@/lib/workspace";
-import { Badge, Button, Card, Empty, Field, Modal, Notice, ViewHeader, inputCls, useAction } from "@/components/ui";
+import { Badge, Button, Card, Empty, Field, Notice, inputCls, useAction } from "@/components/ui";
+import { Icon } from "@/components/icons";
 
 /** Módulo Métricas (REGRAS.md 22): fluxo ao vivo, consumo de IA e anomalias. Infraestrutura só para o admin (o backend também confere). */
 
@@ -33,13 +34,21 @@ type Janela = { ativa?: boolean; inicio?: string; reset?: string; tokens?: numbe
 type ClaudeCode = { semDados: boolean; motivo?: string; sessao?: Janela; semana?: Janela; opus?: Janela };
 
 const PROV_NOME: Record<string, string> = { anthropic: "Anthropic (Claude)", openai: "OpenAI", gemini: "Google Gemini", deepseek: "DeepSeek", compat: "Compatível / OpenRouter" };
+const PROV_ICONE: Record<string, string> = { anthropic: "terminal", openai: "brain", gemini: "sites", deepseek: "brain", compat: "route" };
 const ORIGEM_NOME: Record<string, string> = { chat: "Chat do painel", whatsapp: "WhatsApp", evolucoes: "Evoluções de código" };
 const nomeProv = (p: string) => PROV_NOME[p] ?? p;
-/** Cores por provedor (a legenda sempre traz o nome: a cor não é a única pista). */
-const CORES = ["#3db4e2", "#e2a34b", "#4cc26a", "#b88be0", "#ee7468", "#8aa0b8"];
+/** Tons do empilhado: só as variáveis de tema (a legenda sempre traz o nome: a cor não é a única pista). */
+const TONS = [
+  "var(--color-accent)", "var(--color-muted)", "var(--color-faint)",
+  "color-mix(in srgb, var(--color-accent) 50%, var(--color-ink))", "color-mix(in srgb, var(--color-accent) 45%, var(--color-panel))", "color-mix(in srgb, var(--color-muted) 50%, var(--color-panel))",
+];
 
-const ESTADO_COR: Record<Estado, string> = { saudavel: "var(--color-ok)", lento: "var(--color-warn)", erro: "var(--color-danger)", sem_dados: "var(--color-faint)" };
+/** Saudável = acento, lento = âmbar (aviso), erro = vermelho (perigo). */
+const ESTADO_COR: Record<Estado, string> = { saudavel: "var(--color-accent)", lento: "var(--color-warn)", erro: "var(--color-danger)", sem_dados: "var(--color-faint)" };
 const ESTADO_TXT: Record<Estado, string> = { saudavel: "Saudável", lento: "Lento", erro: "Erro", sem_dados: "Sem dados" };
+const estadoSuave = (e: Estado) => (e === "saudavel" ? "var(--color-accent-soft)" : e === "sem_dados" ? "var(--color-raised)" : `color-mix(in srgb, ${ESTADO_COR[e]} 14%, var(--color-panel))`);
+const NO_ICONE: Record<string, string> = { cliente: "user", proxy: "shield", api: "server", ia: "robot", whatsapp: "whatsapp", mcp: "mcps", banco: "database", lembretes: "lembretes", evolucoes: "git" };
+const SEV_COR = { info: "var(--color-accent)", atencao: "var(--color-warn)", erro: "var(--color-danger)" } as const;
 const SEV_TOM = { info: "neutral", atencao: "warn", erro: "danger" } as const;
 const SEV_TXT = { info: "Informação", atencao: "Atenção", erro: "Erro" } as const;
 const EST_TXT = { aberta: "Em aberto", observando: "Observando", resolvida: "Resolvida" } as const;
@@ -56,7 +65,19 @@ function valor(v: number | null | undefined, unidade: string): string {
   if (v === null || v === undefined || v < 0) return "—";
   return `${v >= 100 ? Math.round(v).toLocaleString("pt-BR") : nf.format(v)} ${unidade}`;
 }
+const ms = (v: number | null | undefined) => (v === null || v === undefined || v < 0 ? "—" : v >= 1000 ? `${nf.format(v / 1000)} s` : `${Math.round(v)} ms`);
 const hm = (iso?: string) => (iso ? new Date(iso).toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }) : "—");
+function emFaltam(iso?: string): string {
+  if (!iso) return "";
+  const min = Math.round((new Date(iso).getTime() - Date.now()) / 60000);
+  if (min <= 0) return "";
+  if (min >= 1440) return `em ${Math.floor(min / 1440)} d ${Math.floor((min % 1440) / 60)} h`;
+  return min >= 60 ? `em ${Math.floor(min / 60)} h ${min % 60} min` : `em ${min} min`;
+}
+function amostra(v: number[], n: number): number[] {
+  if (v.length <= n) return v;
+  return Array.from({ length: n }, (_, i) => v[Math.round((i * (v.length - 1)) / (n - 1))]);
+}
 
 function usePrefersReducedMotion(): boolean {
   const [r, setR] = useState(false);
@@ -83,79 +104,192 @@ function useWidth() {
   return { ref, w };
 }
 
-// ---------- gráfico de linha com a faixa normal (SVG próprio) ----------
-function Linha({ serie }: { serie: Serie }) {
-  const W = 640, H = 170, PAD = 28;
-  const pts = serie.pontos.map((p) => ({ t: new Date(p.ts).getTime(), v: p.v }));
-  const banda = serie.banda.map((b) => ({ t: new Date(b.ts).getTime(), min: b.min, max: b.max }));
-  if (pts.length < 2) return <p className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-xs text-faint">Sem dados neste período.</p>;
-  const t0 = pts[0].t, t1 = pts[pts.length - 1].t || t0 + 1;
-  const ys = [...pts.map((p) => p.v), ...banda.flatMap((b) => [b.min, b.max]), ...(serie.limiteFixo !== null && !banda.length ? [serie.limiteFixo] : [])];
-  const lo = Math.min(0, ...ys), hi = Math.max(...ys, 1);
-  const x = (t: number) => PAD + ((t - t0) / Math.max(1, t1 - t0)) * (W - PAD - 8);
-  const y = (v: number) => H - 22 - ((v - lo) / Math.max(1e-9, hi - lo)) * (H - 22 - 10);
-  const linha = pts.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join(" ");
-  const area = banda.length > 1
-    ? `${banda.map((b, i) => `${i ? "L" : "M"}${x(b.t).toFixed(1)},${y(b.max).toFixed(1)}`).join(" ")} ${[...banda].reverse().map((b) => `L${x(b.t).toFixed(1)},${y(b.min).toFixed(1)}`).join(" ")}Z`
-    : "";
-  const ultimo = pts[pts.length - 1];
+// ---------- peças visuais comuns ----------
+const rotuloCls = "text-[11px] font-semibold uppercase leading-none tracking-[0.07em] text-muted";
+
+/** Controle segmentado: fundo elevado, opção ativa no tom do painel. */
+function Seg<T extends string | number>({ opcoes, valor: atual, onChange, rotulo, aba = false }: { opcoes: readonly (readonly [T, string])[]; valor: T; onChange: (v: T) => void; rotulo: string; aba?: boolean }) {
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`${serie.rotulo}: ${pts.length} pontos${banda.length ? ", com a faixa normal" : ""}`}>
-      <line x1={PAD} y1={H - 22} x2={W - 8} y2={H - 22} stroke="var(--color-line)" />
-      <text x={PAD - 4} y={y(hi) + 4} textAnchor="end" fontSize="10" fill="var(--color-faint)">{nf.format(hi)}</text>
-      <text x={PAD - 4} y={y(lo)} textAnchor="end" fontSize="10" fill="var(--color-faint)">{nf.format(lo)}</text>
-      <text x={PAD} y={H - 6} fontSize="10" fill="var(--color-faint)">{hm(new Date(t0).toISOString())}</text>
-      <text x={W - 8} y={H - 6} textAnchor="end" fontSize="10" fill="var(--color-faint)">{hm(new Date(t1).toISOString())}</text>
-      {area && <path d={area} fill="var(--color-accent-soft)" opacity="0.9" />}
-      {!banda.length && serie.limiteFixo !== null && (
-        <line x1={PAD} x2={W - 8} y1={y(serie.limiteFixo)} y2={y(serie.limiteFixo)} stroke="var(--color-warn)" strokeDasharray="4 4" />
-      )}
-      <path d={linha} fill="none" stroke="var(--color-accent)" strokeWidth="2" strokeLinejoin="round" />
-      <circle cx={x(ultimo.t)} cy={y(ultimo.v)} r="3.5" fill="var(--color-accent)" />
+    <div role={aba ? "tablist" : "group"} aria-label={rotulo} className="inline-flex max-w-full overflow-x-auto rounded-lg border border-line bg-raised p-[3px]">
+      {opcoes.map(([v, l]) => (
+        <button key={String(v)} type="button" role={aba ? "tab" : undefined} aria-selected={aba ? atual === v : undefined} aria-pressed={aba ? undefined : atual === v}
+          onClick={() => onChange(v)}
+          className={`whitespace-nowrap rounded-md px-2.5 py-1 text-[12.5px] ${atual === v ? "bg-panel text-ink shadow-sm" : "text-muted hover:text-ink"}`}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+function Painel({ titulo, direita, children, className = "" }: { titulo: React.ReactNode; direita?: React.ReactNode; children: React.ReactNode; className?: string }) {
+  return (
+    <section className={`flex min-w-0 flex-col rounded-xl border border-line bg-raised px-4 py-3.5 ${className}`}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1"><h4 className={rotuloCls}>{titulo}</h4>{direita}</div>
+      {children}
+    </section>
+  );
+}
+
+function Spark({ pontos }: { pontos: number[] }) {
+  const v = amostra(pontos, 24);
+  if (v.length < 2) return null;
+  const lo = Math.min(...v), hi = Math.max(...v), r = Math.max(1e-9, hi - lo);
+  const d = v.map((p, i) => `${i ? "L" : "M"}${(2 + (i * 88) / (v.length - 1)).toFixed(1)} ${(36 - ((p - lo) / r) * 32).toFixed(1)}`).join(" ");
+  return (
+    <svg width="92" height="40" viewBox="0 0 92 40" fill="none" aria-hidden className="flex-none">
+      <path d={d} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
 
+/** Indicador com sparkline (acento; âmbar quando ruim). */
+function Kpi({ rotulo, valor: v, nota, pontos, ruim }: { rotulo: string; valor: string; nota?: string; pontos?: number[]; ruim?: boolean }) {
+  return (
+    <div className="flex min-h-[92px] items-end justify-between gap-2 rounded-xl border border-line bg-raised px-4 py-3.5" style={{ color: ruim ? "var(--color-warn)" : "var(--color-accent)" }}>
+      <div className="flex min-w-0 flex-col gap-[7px]">
+        <span className={rotuloCls}>{rotulo}</span>
+        <span className="font-display text-[28px] font-semibold leading-none text-ink">{v}</span>
+        {nota && <span className="truncate font-mono text-[11px] leading-none" title={nota}>{nota}</span>}
+      </div>
+      {pontos && <Spark pontos={pontos} />}
+    </div>
+  );
+}
+
+// ---------- gráfico de linha com a faixa normal (SVG próprio) ----------
+function Linha({ serie }: { serie: Serie }) {
+  const pts = serie.pontos.map((p) => ({ t: new Date(p.ts).getTime(), v: p.v }));
+  const banda = serie.banda.map((b) => ({ t: new Date(b.ts).getTime(), min: b.min, max: b.max }));
+  if (pts.length < 2) return <p className="mt-3 rounded-lg border border-dashed border-line px-3 py-6 text-center text-xs text-faint">Sem dados neste período.</p>;
+  const W = 640, H = 170;
+  const t0 = pts[0].t, t1 = pts[pts.length - 1].t || t0 + 1;
+  const ys = [...pts.map((p) => p.v), ...banda.flatMap((b) => [b.min, b.max]), ...(serie.limiteFixo !== null && !banda.length ? [serie.limiteFixo] : [])];
+  const lo = Math.min(0, ...ys), hi = Math.max(...ys, 1);
+  const x = (t: number) => ((t - t0) / Math.max(1, t1 - t0)) * W;
+  const y = (v: number) => 8 + (1 - (v - lo) / Math.max(1e-9, hi - lo)) * (H - 16);
+  const linha = pts.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join(" ");
+  const area = banda.length > 1
+    ? `${banda.map((b, i) => `${i ? "L" : "M"}${x(b.t).toFixed(1)},${y(b.max).toFixed(1)}`).join(" ")} ${[...banda].reverse().map((b) => `L${x(b.t).toFixed(1)},${y(b.min).toFixed(1)}`).join(" ")}Z`
+    : "";
+  const pico = pts.reduce((a, p) => (p.v > a.v ? p : a), pts[0]);
+  const bandaPico = banda.length ? banda.reduce((a, b) => (Math.abs(b.t - pico.t) < Math.abs(a.t - pico.t) ? b : a), banda[0]) : null;
+  const foraDaFaixa = bandaPico ? pico.v > bandaPico.max : serie.limiteFixo !== null && pico.v > serie.limiteFixo;
+  const px = (x(pico.t) / W) * 100, py = (y(pico.v) / H) * 100;
+  return (
+    <>
+      <div className="relative mt-2.5 h-[170px] min-h-0 flex-1">
+        <svg width="100%" height="100%" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="block" role="img" aria-label={`${serie.rotulo}: ${pts.length} pontos${banda.length ? ", com a faixa normal" : ""}`}>
+          <path d={`M0 1H${W}M0 ${H / 3}H${W}M0 ${(2 * H) / 3}H${W}M0 ${H - 1}H${W}`} style={{ stroke: "var(--color-line)", strokeWidth: 1 }} vectorEffect="non-scaling-stroke" />
+          {area && <path d={area} style={{ fill: "var(--color-accent-soft)", opacity: 0.8 }} />}
+          {!banda.length && serie.limiteFixo !== null && (
+            <path d={`M0 ${y(serie.limiteFixo)}H${W}`} style={{ stroke: "var(--color-warn)", strokeDasharray: "4 4", strokeWidth: 1.5 }} fill="none" vectorEffect="non-scaling-stroke" />
+          )}
+          <path d={linha} fill="none" style={{ stroke: "var(--color-accent)", strokeWidth: 2 }} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        </svg>
+        <span aria-hidden className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full" style={{ left: `${px}%`, top: `${py}%`, background: foraDaFaixa ? "var(--color-danger)" : "var(--color-accent)" }} />
+        <span className="absolute rounded-md border border-line bg-panel px-2 py-1 font-mono text-[11px] leading-none" style={{ left: `${Math.min(px, 70)}%`, top: 2, marginLeft: 14, color: foraDaFaixa ? "var(--color-danger)" : "var(--color-muted)" }}>
+          pico {valor(pico.v, serie.unidade)} · {hm(new Date(pico.t).toISOString())}
+        </span>
+      </div>
+      <div className="mt-2 flex justify-between font-mono text-[11px] leading-none text-faint"><span>{hm(new Date(t0).toISOString())}</span><span>agora</span></div>
+    </>
+  );
+}
+
+// ---------- cobertura monitorada ----------
+const AREAS: { nome: string; icone: string; desc: string; no: string }[] = [
+  { nome: "Servidor", icone: "server", desc: "CPU · RAM · disco · rede", no: "api" },
+  { nome: "Aplicação", icone: "codigo", desc: "req/min · latência · erros 5xx", no: "cliente" },
+  { nome: "Provedores de IA", icone: "robot", desc: "tokens · custo · erros por provedor", no: "ia" },
+  { nome: "WhatsApp", icone: "whatsapp", desc: "mensagens do agente · falhas de envio", no: "whatsapp" },
+  { nome: "Servidores MCP", icone: "mcps", desc: "chamadas · erros · aprovações", no: "mcp" },
+  { nome: "Banco de dados", icone: "database", desc: "conexões · queries lentas · tamanho", no: "banco" },
+  { nome: "Lembretes e agenda", icone: "lembretes", desc: "disparos · falhas", no: "lembretes" },
+  { nome: "Evoluções de código", icone: "git", desc: "pedidos em andamento · falhas", no: "evolucoes" },
+];
+
+function Cobertura({ nos }: { nos: Record<string, No> }) {
+  return (
+    <Painel titulo={`O que está sendo monitorado · ${AREAS.length} áreas`}>
+      <div className="mt-3 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+        {AREAS.map((a) => {
+          const e = nos[a.no]?.estado ?? "sem_dados";
+          return (
+            <div key={a.nome} className="flex flex-col gap-2 rounded-[10px] border border-line bg-panel p-3">
+              <div className="flex items-center gap-2 text-[12.5px] font-semibold">
+                <span style={{ color: ESTADO_COR[e] }}><Icon name={a.icone} className="h-[15px] w-[15px]" /></span>
+                {a.nome}
+                <span className="ml-auto h-2 w-2 rounded-full" style={{ background: ESTADO_COR[e] }} role="img" aria-label={ESTADO_TXT[e]} title={ESTADO_TXT[e]} />
+              </div>
+              <span className="font-mono text-[11px] leading-normal text-muted">{a.desc}</span>
+            </div>
+          );
+        })}
+      </div>
+    </Painel>
+  );
+}
+
 // ---------- detalhe do nó ----------
-function DetalheNo({ id, nome, admin, onClose, onChanged }: { id: string; nome: string; admin: boolean; onClose: () => void; onChanged: () => void }) {
-  const [horas, setHoras] = useState(24);
+function DetalheNo({ id, nome, nos, onBack, onChanged }: { id: string; nome: string; nos: Record<string, No>; onBack: () => void; onChanged: () => void }) {
+  const [horas, setHoras] = useState(6);
   const [d, setD] = useState<Detalhe | null>(null);
+  const [serieId, setSerieId] = useState<string | null>(null);
   const { busy, msg, setMsg, run } = useAction();
   const load = useCallback(async () => setD(await api<Detalhe>(`metricas/no/${id}?horas=${horas}`)), [id, horas]);
   useEffect(() => { load().catch((e: Error) => setMsg({ kind: "err", text: e.message })); }, [load, setMsg]);
+  const abertas = d?.anomalias.filter((a) => a.estado !== "resolvida").length ?? 0;
+  const principal = d ? d.series.find((s) => s.id === serieId) ?? d.series.find((s) => s.banda.length) ?? d.series[0] : undefined;
   return (
-    <Modal title={`${nome}`} onClose={onClose} wide>
-      <Notice msg={msg} onClose={() => setMsg(null)} />
-      <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Período">
-        {[[1, "1 h"], [6, "6 h"], [24, "24 h"], [168, "7 dias"]].map(([h, l]) => (
-          <Button key={h} size="sm" variant={horas === h ? "primary" : "outline"} onClick={() => setHoras(h as number)}>{l}</Button>
-        ))}
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" onClick={onBack} className="font-mono text-[11px] text-accent hover:underline">← Fluxo ao vivo</button>
+        <h1 className="font-display text-xl font-semibold leading-none">{nome}</h1>
+        {abertas > 0 && <Badge tone="warn">{abertas} {abertas === 1 ? "anomalia" : "anomalias"}</Badge>}
+        <Seg rotulo="Período" valor={horas} onChange={setHoras} opcoes={[[1, "1 h"], [6, "6 h"], [24, "24 h"], [168, "7 dias"]] as const} />
       </div>
+      <Notice msg={msg} onClose={() => setMsg(null)} />
       {!d ? <p className="text-sm text-faint">Carregando…</p> : (
-        <div className="space-y-4">
-          {d.series.map((s) => (
-            <div key={s.id} className="rounded-lg border border-line p-3">
-              <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
-                <span className="text-sm font-medium">{s.rotulo}</span>
-                <span className="font-mono text-sm">{valor(s.ultimo, s.unidade)}</span>
-              </div>
-              <Linha serie={s} />
-              <p className="mt-1 text-[11px] text-faint">
-                {s.aprendendo
-                  ? `Faixa normal em aprendizado (menos de 7 dias de histórico): vale só o limite fixo${s.limiteFixo !== null ? ` de ${nf.format(s.limiteFixo)} ${s.unidade}` : " (esta série não tem limite fixo)"}.`
-                  : "Área azul = faixa normal (média ± 3 desvios no mesmo dia da semana e hora)."}
-              </p>
+        <>
+          {d.series.length > 0 && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {d.series.slice(0, 4).map((s) => {
+                const vs = s.pontos.map((p) => p.v);
+                const pico = vs.length ? Math.max(...vs) : null;
+                return (
+                  <Kpi key={s.id} rotulo={s.rotulo} valor={valor(s.ultimo, s.unidade)} nota={pico !== null ? `pico ${valor(pico, s.unidade)}` : undefined} pontos={vs}
+                    ruim={d.anomalias.some((a) => a.serie === s.id && a.estado === "aberta")} />
+                );
+              })}
             </div>
-          ))}
-          <div>
-            <h3 className="mb-2 text-sm font-semibold">Anomalias deste serviço</h3>
-            {d.anomalias.length === 0 ? <Empty>Nenhuma anomalia registrada neste serviço.</Empty> : (
-              <ListaAnomalias itens={d.anomalias} admin={admin} busy={busy} run={run} onChanged={async () => { await load(); onChanged(); }} />
+          )}
+          <div className="grid gap-3 lg:grid-cols-[1.6fr_1fr]">
+            {principal && (
+              <Painel titulo={`${principal.rotulo} · contra a faixa normal`}
+                direita={d.series.length > 1 ? (
+                  <select aria-label="Série do gráfico" className={`${inputCls} !w-auto !py-1 text-xs`} value={principal.id} onChange={(e) => setSerieId(e.target.value)}>
+                    {d.series.map((s) => <option key={s.id} value={s.id}>{s.rotulo}</option>)}
+                  </select>
+                ) : undefined}>
+                <Linha serie={principal} />
+                <p className="mt-2 text-[11px] text-faint">
+                  {principal.aprendendo
+                    ? `Faixa normal em aprendizado (menos de 7 dias de histórico): vale só o limite fixo${principal.limiteFixo !== null ? ` de ${nf.format(principal.limiteFixo)} ${principal.unidade}` : " (esta série não tem limite fixo)"}.`
+                    : "Área azul = faixa normal (média ± 3 desvios no mesmo dia da semana e hora)."}
+                </p>
+              </Painel>
             )}
+            <Painel titulo="Anomalias detectadas" direita={<span className="font-mono text-[11px] leading-none text-faint">deste serviço</span>} className="gap-2.5">
+              <div className="mt-2.5">
+                {d.anomalias.length === 0 ? <Empty>Nenhuma anomalia registrada neste serviço.</Empty> : (
+                  <ListaAnomalias itens={d.anomalias} admin busy={busy} run={run} onChanged={async () => { await load(); onChanged(); }} />
+                )}
+              </div>
+            </Painel>
           </div>
-        </div>
+          <Cobertura nos={nos} />
+        </>
       )}
-    </Modal>
+    </div>
   );
 }
 
@@ -164,38 +298,41 @@ function ListaAnomalias({ itens, admin, busy, run, onChanged }: {
   itens: Anomalia[]; admin: boolean; busy: boolean; run: <T>(fn: () => Promise<T>, ok?: string) => Promise<T | undefined>; onChanged: () => void;
 }) {
   return (
-    <ul className="space-y-2">
+    <ul className="space-y-2.5">
       {itens.map((a) => (
-        <li key={a.id} className="rounded-lg border border-line p-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={SEV_TOM[a.severidade]}>{SEV_TXT[a.severidade]}</Badge>
-            <Badge tone={a.estado === "aberta" ? "danger" : a.estado === "observando" ? "warn" : "ok"}>{EST_TXT[a.estado]}</Badge>
-            <span className="text-sm font-medium">{a.rotulo}</span>
-            <span className="ml-auto text-xs text-faint">desde {fmt(a.inicio)}</span>
-          </div>
-          <p className="mt-1.5 text-sm">
-            <span className="font-mono">{valor(a.valor, a.unidade)}</span> · {a.comparacao}
-            <span className="text-faint">{a.base === "limite" ? " (limite fixo: a faixa ainda está sendo aprendida)" : ""}</span>
-          </p>
-          {a.causa && <p className="mt-0.5 text-xs text-muted">Possível causa: {a.causa}.</p>}
-          {a.silenciadaAte && new Date(a.silenciadaAte) > new Date() && <p className="mt-0.5 text-xs text-faint">Avisos silenciados até {hm(a.silenciadaAte)}.</p>}
-          {admin && a.estado !== "resolvida" && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => run(async () => { await api(`metricas/anomalias/${a.id}/silenciar`, { method: "POST" }); onChanged(); }, "Avisos silenciados por 1 hora.")}>Silenciar 1 h</Button>
-              {a.tarefaId ? (
-                <Link href="/tarefas" className="inline-flex items-center rounded-lg border border-line px-2.5 py-1 text-xs text-accent hover:border-accent">Ver tarefa #{a.tarefaId}</Link>
-              ) : (
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => run(async () => { await api(`metricas/anomalias/${a.id}/tarefa`, { method: "POST" }); onChanged(); }, "Tarefa criada no board de Tarefas.")}>Criar tarefa</Button>
-              )}
+        <li key={a.id} className="flex gap-3 rounded-[10px] border border-line bg-panel p-3">
+          <span aria-hidden className="w-[3px] flex-none rounded-sm" style={{ background: SEV_COR[a.severidade] }} />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={SEV_TOM[a.severidade]}>{SEV_TXT[a.severidade]}</Badge>
+              <Badge tone={a.estado === "aberta" ? "danger" : a.estado === "observando" ? "warn" : "accent"}>{EST_TXT[a.estado]}</Badge>
+              <span className="text-[13px] font-semibold">{a.rotulo}</span>
+              <span className="ml-auto font-mono text-[11px] text-faint">desde {fmt(a.inicio)}</span>
             </div>
-          )}
+            <p className="mt-1.5 text-[12.5px] leading-snug text-muted">
+              <span className="font-mono text-ink">{valor(a.valor, a.unidade)}</span> · {a.comparacao}
+              <span className="text-faint">{a.base === "limite" ? " (limite fixo: a faixa ainda está sendo aprendida)" : ""}</span>
+            </p>
+            {a.causa && <p className="mt-0.5 text-xs text-muted">Possível causa: {a.causa}.</p>}
+            {a.silenciadaAte && new Date(a.silenciadaAte) > new Date() && <p className="mt-0.5 text-xs text-faint">Avisos silenciados até {hm(a.silenciadaAte)}.</p>}
+            {admin && a.estado !== "resolvida" && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => run(async () => { await api(`metricas/anomalias/${a.id}/silenciar`, { method: "POST" }); onChanged(); }, "Avisos silenciados por 1 hora.")}>Silenciar 1 h</Button>
+                {a.tarefaId ? (
+                  <Link href="/tarefas" className="inline-flex items-center rounded-lg border border-line px-2.5 py-1 text-xs text-accent hover:border-accent">Ver tarefa #{a.tarefaId}</Link>
+                ) : (
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => run(async () => { await api(`metricas/anomalias/${a.id}/tarefa`, { method: "POST" }); onChanged(); }, "Tarefa criada no board de Tarefas.")}>Criar tarefa</Button>
+                )}
+              </div>
+            )}
+          </div>
         </li>
       ))}
     </ul>
   );
 }
 
-function AbaAnomalias({ fluxo, onChanged }: { fluxo: Fluxo | null; onChanged: () => void }) {
+function AbaAnomalias({ fluxo, nos, onChanged }: { fluxo: Fluxo | null; nos: Record<string, No>; onChanged: () => void }) {
   const [filtro, setFiltro] = useState<"ativas" | "resolvidas">("ativas");
   const [itens, setItens] = useState<Anomalia[] | null>(null);
   const { busy, msg, setMsg, run } = useAction();
@@ -205,177 +342,296 @@ function AbaAnomalias({ fluxo, onChanged }: { fluxo: Fluxo | null; onChanged: ()
     <div className="space-y-3">
       <Notice msg={msg} onClose={() => setMsg(null)} />
       {fluxo?.aprendendo && <Aprendendo />}
-      <div className="flex gap-1.5" role="group" aria-label="Filtro">
-        <Button size="sm" variant={filtro === "ativas" ? "primary" : "outline"} onClick={() => setFiltro("ativas")}>Ativas</Button>
-        <Button size="sm" variant={filtro === "resolvidas" ? "primary" : "outline"} onClick={() => setFiltro("resolvidas")}>Resolvidas</Button>
-      </div>
-      {!itens ? <p className="text-sm text-faint">Carregando…</p> : itens.length === 0
-        ? <Empty>{filtro === "ativas" ? "Nenhuma anomalia ativa. Tudo dentro do normal." : "Nenhuma anomalia resolvida ainda."}</Empty>
-        : <ListaAnomalias itens={itens} admin busy={busy} run={run} onChanged={async () => { await load(); onChanged(); }} />}
+      <Seg rotulo="Filtro" valor={filtro} onChange={setFiltro} opcoes={[["ativas", "Ativas"], ["resolvidas", "Resolvidas"]] as const} />
+      <Painel titulo="Anomalias detectadas">
+        <div className="mt-3">
+          {!itens ? <p className="text-sm text-faint">Carregando…</p> : itens.length === 0
+            ? <Empty>{filtro === "ativas" ? "Nenhuma anomalia ativa. Tudo dentro do normal." : "Nenhuma anomalia resolvida ainda."}</Empty>
+            : <ListaAnomalias itens={itens} admin busy={busy} run={run} onChanged={async () => { await load(); onChanged(); }} />}
+        </div>
+      </Painel>
+      <Cobertura nos={nos} />
     </div>
   );
 }
 
 function Aprendendo() {
   return (
-    <p className="rounded-lg border border-line bg-accent-soft px-3 py-2 text-xs text-ink">
+    <p className="rounded-xl bg-accent-soft px-3.5 py-2.5 text-xs leading-snug text-ink">
       Faixa normal em aprendizado: com menos de 7 dias de histórico, só os limites fixos geram anomalia. Depois disso, o sistema passa a comparar cada métrica com o que é normal para o mesmo dia da semana e hora.
     </p>
   );
 }
 
 // ---------- fluxo ao vivo ----------
-type Pos = { x: number; y: number };
-const POS: Record<string, Pos> = {
-  cliente: { x: 80, y: 190 }, proxy: { x: 270, y: 190 }, api: { x: 480, y: 190 },
-  ia: { x: 800, y: 60 }, whatsapp: { x: 800, y: 160 }, mcp: { x: 800, y: 260 }, banco: { x: 800, y: 360 },
-};
-const LIGACOES: [string, string][] = [["cliente", "proxy"], ["proxy", "api"], ["api", "ia"], ["api", "whatsapp"], ["api", "mcp"], ["api", "banco"]];
-const NW = 150, NH = 64;
+// Medidas do diagrama de referência (px): área interna 1096 × 322, deslocada 32 px.
+const INTERNA_W = 1096, ALTURA = 322, DESLOC = 32;
+const TRILHAS: { id: string; d: string; alvo: string; dur: number; atraso: number }[] = [
+  { id: "w1", d: "M136 161 H264", alvo: "proxy", dur: 1.6, atraso: 0 },
+  { id: "w2", d: "M336 161 H488", alvo: "api", dur: 2, atraso: 0 },
+  { id: "w3", d: "M592 161 H700 Q710 161 710 151 V54 Q710 44 720 44 H866", alvo: "ia", dur: 2.6, atraso: 0 },
+  { id: "w4", d: "M592 161 H700 Q710 161 710 151 V132 Q710 122 720 122 H866", alvo: "whatsapp", dur: 2.2, atraso: 0.5 },
+  { id: "w5", d: "M592 161 H700 Q710 161 710 171 V190 Q710 200 720 200 H866", alvo: "mcp", dur: 3.4, atraso: 0 },
+  { id: "w6", d: "M592 161 H700 Q710 161 710 171 V268 Q710 278 720 278 H866", alvo: "banco", dur: 2, atraso: 0.3 },
+];
+const PONTOS_SOLDA: [number, number, number][] = [[136, 161, 4], [264, 161, 4], [336, 161, 4], [488, 161, 4], [592, 161, 4], [710, 161, 5], [866, 44, 4], [866, 122, 4], [866, 200, 4], [866, 278, 4]];
+const SERVICOS: { id: string; top: number; lat: number }[] = [
+  { id: "ia", top: 14, lat: 26 }, { id: "whatsapp", top: 92, lat: 104 }, { id: "mcp", top: 170, lat: 182 }, { id: "banco", top: 248, lat: 260 },
+];
 
-/** Trilha em ângulos retos com cantos arredondados, como num circuito. */
-function trilha(a: Pos, b: Pos): string {
-  const x1 = a.x + NW / 2, x2 = b.x - NW / 2;
-  if (Math.abs(a.y - b.y) < 1) return `M${x1},${a.y} L${x2},${b.y}`;
-  const mx = (x1 + x2) / 2, r = 10, dir = b.y > a.y ? 1 : -1;
-  return `M${x1},${a.y} L${mx - r},${a.y} Q${mx},${a.y} ${mx},${a.y + dir * r} L${mx},${b.y - dir * r} Q${mx},${b.y} ${mx + r},${b.y} L${x2},${b.y}`;
+function resumo(n: No | undefined): string {
+  if (!n) return "—";
+  return n.temValor ? valor(n.metrica.valor, n.metrica.unidade) : "Sem dados";
 }
 
-function FluxoSvg({ nos, onOpen, reduzido }: { nos: Record<string, No>; onOpen: (id: string) => void; reduzido: boolean }) {
+function Bloco({ n, grande, left, top, onOpen }: { n: No | undefined; grande?: boolean; left: number; top: number; onOpen: (id: string) => void }) {
+  if (!n) return null;
+  const cor = ESTADO_COR[n.estado];
+  const lado = grande ? 104 : 72;
   return (
-    <svg viewBox="0 0 900 430" className="w-full" role="group" aria-label="Fluxo de uma requisição: cliente, proxy, servidor e serviços">
-      {LIGACOES.map(([a, b], i) => {
-        const alvo = nos[b];
-        const cor = ESTADO_COR[alvo?.estado ?? "sem_dados"];
-        const d = trilha(POS[a], POS[b]);
-        return (
-          <g key={`${a}-${b}`}>
-            <path d={d} fill="none" stroke="var(--color-line)" strokeWidth="3" />
-            <path id={`trilha-${i}`} d={d} fill="none" stroke={cor} strokeWidth="2" className="metricas-trilha" opacity="0.9" />
-            {!reduzido && alvo?.estado !== "sem_dados" && (
-              <circle r="3.5" fill={cor}>
-                <animateMotion dur={`${2.2 + (i % 3) * 0.5}s`} repeatCount="indefinite" begin={`${i * 0.3}s`}>
-                  <mpath href={`#trilha-${i}`} />
-                </animateMotion>
-              </circle>
-            )}
-          </g>
-        );
-      })}
-      {Object.values(nos).filter((n) => POS[n.id]).map((n) => {
-        const p = POS[n.id];
-        const cor = ESTADO_COR[n.estado];
-        return (
-          <g key={n.id} role="button" tabIndex={0} aria-label={`${n.rotulo}: ${ESTADO_TXT[n.estado]}. Abrir detalhe`} style={{ cursor: "pointer" }}
-            onClick={() => onOpen(n.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(n.id); } }}>
-            <rect x={p.x - NW / 2} y={p.y - NH / 2} width={NW} height={NH} rx="12" fill="var(--color-panel)" stroke={cor} strokeWidth="2" />
-            <circle cx={p.x - NW / 2 + 14} cy={p.y - NH / 2 + 15} r="4" fill={cor} />
-            <text x={p.x - NW / 2 + 24} y={p.y - NH / 2 + 19} fontSize="12" fontWeight="600" fill="var(--color-ink)">{n.rotulo}</text>
-            <text x={p.x - NW / 2 + 14} y={p.y + 10} fontSize="15" fontFamily="var(--font-mono)" fill="var(--color-ink)">{n.temValor ? valor(n.metrica.valor, n.metrica.unidade) : "—"}</text>
-            <text x={p.x - NW / 2 + 14} y={p.y + 25} fontSize="10" fill="var(--color-faint)">{ESTADO_TXT[n.estado]}</text>
-          </g>
-        );
-      })}
-    </svg>
+    <button type="button" onClick={() => onOpen(n.id)} aria-label={`${n.rotulo}: ${ESTADO_TXT[n.estado]}. Abrir detalhe`}
+      className="absolute flex w-[160px] flex-col items-center gap-2 text-center" style={{ left, top }}>
+      <span className="grid place-items-center border"
+        style={{
+          width: lado, height: lado, borderRadius: grande ? 28 : 20, color: cor,
+          borderColor: grande ? "var(--color-accent)" : "var(--color-line)",
+          background: grande ? "color-mix(in srgb, var(--color-accent) 12%, var(--color-raised))" : "var(--color-raised)",
+          boxShadow: grande
+            ? "0 0 36px color-mix(in srgb, var(--color-accent) 38%, transparent), 0 0 0 8px color-mix(in srgb, var(--color-accent) 8%, transparent)"
+            : "0 0 0 6px color-mix(in srgb, var(--color-accent) 7%, transparent)",
+        }}>
+        <Icon name={NO_ICONE[n.id]} className={grande ? "h-11 w-11" : "h-[30px] w-[30px]"} />
+      </span>
+      <span className="font-semibold leading-none text-ink" style={{ fontSize: grande ? 14 : 13 }}>{n.rotulo}</span>
+      <span className="font-mono text-[11px] leading-none text-faint">{resumo(n)}</span>
+    </button>
   );
 }
 
-/** Celular: o mesmo fluxo na vertical. */
-function FluxoVertical({ nos, onOpen }: { nos: Record<string, No>; onOpen: (id: string) => void }) {
-  const ordem = ["cliente", "proxy", "api", "ia", "whatsapp", "mcp", "banco"];
+type Extras = { reqMin: Serie | undefined; p95: Serie | undefined; err5xx: Serie | undefined; iaLat: Serie | undefined; tokens: Consumo | null };
+
+function FluxoSvg({ nos, extras, onOpen, reduzido, largura }: { nos: Record<string, No>; extras: Extras; onOpen: (id: string) => void; reduzido: boolean; largura: number }) {
+  const s = Math.min(1, Math.max(0.5, (largura - 2) / (INTERNA_W + 2 * DESLOC)));
+  const ver = (id: string) => nos[id]?.estado ?? "sem_dados";
   return (
-    <ol className="mx-auto max-w-sm">
-      {ordem.filter((id) => nos[id]).map((id, i, arr) => {
-        const n = nos[id];
-        return (
-          <li key={id} className="flex flex-col items-center">
-            <button onClick={() => onOpen(id)} className="w-full rounded-xl border-2 bg-panel px-3 py-2 text-left" style={{ borderColor: ESTADO_COR[n.estado] }} aria-label={`${n.rotulo}: ${ESTADO_TXT[n.estado]}. Abrir detalhe`}>
-              <span className="flex items-center gap-2 text-sm font-semibold"><span className="inline-block h-2 w-2 rounded-full" style={{ background: ESTADO_COR[n.estado] }} />{n.rotulo}</span>
-              <span className="mt-0.5 block font-mono text-base">{n.temValor ? valor(n.metrica.valor, n.metrica.unidade) : "—"}</span>
-              <span className="text-[11px] text-faint">{ESTADO_TXT[n.estado]}</span>
-            </button>
-            {i < arr.length - 1 && <span aria-hidden className="metricas-trilha-v my-0.5 h-5 border-l-2 border-dashed" style={{ borderColor: ESTADO_COR[nos[arr[i + 1]].estado] }} />}
-          </li>
-        );
-      })}
-    </ol>
+    <div className="relative mx-0 overflow-hidden rounded-[14px] border border-line bg-ground"
+      style={{ height: ALTURA * s, backgroundImage: "radial-gradient(var(--color-line) 1px, transparent 1.2px)", backgroundSize: "22px 22px" }}>
+      <span className="absolute left-4 top-3.5 font-mono text-[11px] leading-none tracking-[0.07em] text-faint">FLUXO DA REQUISIÇÃO · ÚLTIMOS 60 S</span>
+      <div className="absolute right-4 top-3.5 flex gap-3.5 font-mono text-[11px] leading-none text-faint">
+        <span className="inline-flex items-center gap-1.5"><i className="h-[7px] w-[7px] rounded-full" style={{ background: "var(--color-accent)" }} />saudável</span>
+        <span className="inline-flex items-center gap-1.5"><i className="h-[7px] w-[7px] rounded-full" style={{ background: "var(--color-warn)" }} />lento</span>
+      </div>
+      <div className="absolute top-0" style={{ left: DESLOC * s, width: INTERNA_W, height: ALTURA, transform: `scale(${s})`, transformOrigin: "0 0" }}>
+        <svg width={INTERNA_W} height={ALTURA} viewBox={`0 0 ${INTERNA_W} ${ALTURA}`} className="absolute left-0 top-0" role="group" aria-label="Fluxo de uma requisição: cliente, proxy, servidor e serviços">
+          <defs>
+            <filter id="metricas-brilho" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
+          </defs>
+          {TRILHAS.map((t) => <path key={`b-${t.id}`} d={t.d} fill="none" stroke="var(--color-line)" strokeWidth="3" strokeLinecap="round" />)}
+          {TRILHAS.map((t) => {
+            const e = ver(t.alvo);
+            return <path key={t.id} id={`metricas-${t.id}`} d={t.d} fill="none" stroke={ESTADO_COR[e]} strokeOpacity={e === "sem_dados" ? 0.4 : 0.7} strokeWidth="2" strokeLinecap="round" className="metricas-trilha" />;
+          })}
+          {PONTOS_SOLDA.map(([cx, cy, r]) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} fill="var(--color-panel)" stroke="var(--color-accent)" strokeWidth="2" />)}
+          {!reduzido && (
+            <g filter="url(#metricas-brilho)">
+              {TRILHAS.filter((t) => ver(t.alvo) !== "sem_dados").flatMap((t) => (t.id === "w1" || t.id === "w2" ? [0, t.dur / 2] : [t.atraso]).map((b) => (
+                <circle key={`${t.id}-${b}`} r="4" fill={ESTADO_COR[ver(t.alvo)]}>
+                  <animateMotion dur={`${t.dur}s`} begin={`${b}s`} repeatCount="indefinite"><mpath href={`#metricas-${t.id}`} /></animateMotion>
+                </circle>
+              )))}
+            </g>
+          )}
+        </svg>
+        <Bloco n={nos.cliente} left={20} top={125} onOpen={onOpen} />
+        <Bloco n={nos.proxy} left={220} top={125} onOpen={onOpen} />
+        <Bloco n={nos.api} grande left={460} top={109} onOpen={onOpen} />
+        <span className="absolute whitespace-nowrap rounded-md border border-line bg-panel px-2 py-1 font-mono text-[11px] leading-none text-muted" style={{ left: 152, top: 130 }}>HTTPS · {resumo(nos.cliente)}</span>
+        <span className="absolute whitespace-nowrap rounded-md border border-line bg-panel px-2 py-1 font-mono text-[11px] leading-none text-muted" style={{ left: 362, top: 130 }}>proxy · {resumo(nos.proxy)}</span>
+        {SERVICOS.map(({ id, lat }) => (
+          <span key={`lat-${id}`} className="absolute font-mono text-[11px] leading-none" style={{ left: 728, top: lat, color: ver(id) === "lento" ? "var(--color-warn)" : ver(id) === "erro" ? "var(--color-danger)" : "var(--color-faint)" }}>
+            {id === "ia" ? ms(extras.iaLat?.ultimo) : resumo(nos[id])}
+          </span>
+        ))}
+        {SERVICOS.map(({ id, top }) => <CartaoServico key={id} n={nos[id]} style={{ left: 866, top, width: 208, height: 60 }} onOpen={onOpen} />)}
+      </div>
+    </div>
   );
 }
 
-function AbaFluxo({ fluxo, erro, onChanged }: { fluxo: Fluxo | null; erro: string | null; onChanged: () => void }) {
+/** Cartão de serviço: bloco de ícone, nome, métrica em mono e ponto de saúde com brilho. */
+function CartaoServico({ n, style, onOpen, className = "" }: { n: No | undefined; style?: React.CSSProperties; onOpen: (id: string) => void; className?: string }) {
+  if (!n) return null;
+  const cor = ESTADO_COR[n.estado];
+  return (
+    <button type="button" onClick={() => onOpen(n.id)} aria-label={`${n.rotulo}: ${ESTADO_TXT[n.estado]}. Abrir detalhe`} style={style}
+      className={`flex items-center gap-2.5 rounded-xl border border-line bg-raised py-0 pl-3 pr-3.5 text-left ${style ? "absolute" : ""} ${className}`}>
+      <span className="grid h-9 w-9 flex-none place-items-center rounded-[10px]" style={{ background: estadoSuave(n.estado), color: cor }}><Icon name={NO_ICONE[n.id]} className="h-[18px] w-[18px]" /></span>
+      <span className="flex min-w-0 flex-1 flex-col gap-[5px]">
+        <span className="truncate text-[13px] font-semibold leading-none text-ink">{n.rotulo}</span>
+        <span className="truncate font-mono text-[11px] leading-none text-muted" title={`${n.metrica.rotulo}: ${resumo(n)}`}>{resumo(n)}</span>
+      </span>
+      <span className="h-2 w-2 flex-none rounded-full" style={{ background: cor, boxShadow: n.estado === "sem_dados" ? undefined : `0 0 8px ${cor}` }} role="img" aria-label={ESTADO_TXT[n.estado]} />
+    </button>
+  );
+}
+
+/** Celular: o mesmo fluxo na vertical (trilha à esquerda, cartões à direita). */
+function FluxoVertical({ nos, onOpen, reduzido }: { nos: Record<string, No>; onOpen: (id: string) => void; reduzido: boolean }) {
+  const ordem = ["cliente", "proxy", "api", "ia", "whatsapp", "mcp", "banco"].filter((id) => nos[id]);
+  return (
+    <div className="relative">
+      <div aria-hidden className="absolute bottom-[26px] left-[18px] top-[26px] w-1">
+        <svg width="4" height="100%" className="absolute inset-0"><line x1="2" y1="0" x2="2" y2="100%" stroke="var(--color-line)" strokeWidth="3" strokeLinecap="round" /><line x1="2" y1="0" x2="2" y2="100%" stroke="var(--color-accent)" strokeOpacity="0.7" strokeWidth="2" className="metricas-trilha" /></svg>
+        {!reduzido && <span className="metricas-pkt-v absolute -left-[2px] h-2 w-2 rounded-full bg-accent" style={{ boxShadow: "0 0 8px var(--color-accent)" }} />}
+      </div>
+      <ol className="flex flex-col gap-2.5">
+        {ordem.map((id) => {
+          const n = nos[id];
+          const cor = ESTADO_COR[n.estado];
+          return (
+            <li key={id} className="relative h-[52px]">
+              <span aria-hidden className="absolute left-5 top-1/2 h-[3px] w-7 -translate-y-1/2 bg-line" />
+              <span aria-hidden className="absolute left-5 top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-accent bg-panel" />
+              <button type="button" onClick={() => onOpen(id)} aria-label={`${n.rotulo}: ${ESTADO_TXT[n.estado]}. Abrir detalhe`}
+                className="absolute inset-y-0 left-12 right-0 flex items-center gap-2.5 rounded-xl border border-line bg-raised px-3 text-left"
+                style={id === "api" ? { borderColor: "var(--color-accent)", boxShadow: "0 0 22px color-mix(in srgb, var(--color-accent) 28%, transparent)" } : undefined}>
+                <span className="grid h-[34px] w-[34px] flex-none place-items-center rounded-[10px]" style={{ background: estadoSuave(n.estado), color: cor }}><Icon name={NO_ICONE[id]} className="h-[17px] w-[17px]" /></span>
+                <span className="flex min-w-0 flex-1 flex-col gap-[5px]">
+                  <span className="truncate text-[13px] font-semibold leading-none text-ink">{n.rotulo}</span>
+                  <span className="truncate font-mono text-[11px] leading-none text-muted">{resumo(n)}</span>
+                </span>
+                <span className="h-2 w-2 flex-none rounded-full" style={{ background: cor, boxShadow: n.estado === "sem_dados" ? undefined : `0 0 8px ${cor}` }} role="img" aria-label={ESTADO_TXT[n.estado]} />
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+/** Requisições por minuto (área + linha) e latência por etapa. */
+function GraficosFluxo({ extras }: { extras: Extras }) {
+  const req = extras.reqMin;
+  const vs = req?.pontos.map((p) => p.v) ?? [];
+  const pico = req && req.pontos.length ? req.pontos.reduce((a, p) => (p.v > a.v ? p : a), req.pontos[0]) : null;
+  const W = 640, H = 150;
+  let linha = "";
+  if (req && req.pontos.length > 1) {
+    const t0 = new Date(req.pontos[0].ts).getTime(), t1 = new Date(req.pontos[req.pontos.length - 1].ts).getTime();
+    const hi = Math.max(...vs, 1);
+    linha = req.pontos.map((p, i) => `${i ? "L" : "M"}${(((new Date(p.ts).getTime() - t0) / Math.max(1, t1 - t0)) * W).toFixed(1)} ${(6 + (1 - p.v / hi) * (H - 12)).toFixed(1)}`).join(" ");
+  }
+  const etapas: { nome: string; ms: number | null | undefined; atencao?: boolean }[] = [
+    { nome: "Proxy / TLS", ms: null }, { nome: "Banco", ms: null }, { nome: "Geomis API", ms: extras.p95?.ultimo },
+    { nome: "WhatsApp", ms: null }, { nome: "MCPs", ms: null }, { nome: "Provedores IA", ms: extras.iaLat?.ultimo },
+  ];
+  const maximo = Math.max(1, ...etapas.map((e) => (e.ms && e.ms > 0 ? e.ms : 0)));
+  return (
+    <div className="grid gap-3 lg:grid-cols-[1.5fr_1fr]">
+      <Painel titulo="Requisições por minuto" direita={pico ? <span className="font-mono text-[11px] leading-none text-faint">pico {nf.format(pico.v)}/min às {hm(pico.ts)}</span> : undefined}>
+        <div className="mt-2.5 h-[150px]">
+          {linha ? (
+            <svg width="100%" height="100%" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="block" role="img" aria-label="Requisições por minuto na última hora">
+              <defs><linearGradient id="metricas-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="var(--color-accent)" stopOpacity=".35" /><stop offset="1" stopColor="var(--color-accent)" stopOpacity="0" /></linearGradient></defs>
+              <path d={`M0 1H${W}M0 50H${W}M0 100H${W}M0 ${H - 1}H${W}`} style={{ stroke: "var(--color-line)", strokeWidth: 1 }} vectorEffect="non-scaling-stroke" />
+              <path d={`${linha} V${H} H0 Z`} fill="url(#metricas-area)" />
+              <path d={linha} fill="none" style={{ stroke: "var(--color-accent)", strokeWidth: 2 }} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+            </svg>
+          ) : <p className="grid h-full place-items-center rounded-lg border border-dashed border-line text-xs text-faint">Sem dados neste período.</p>}
+        </div>
+        <div className="mt-2 flex justify-between font-mono text-[11px] leading-none text-faint"><span>−60 min</span><span>−45</span><span>−30</span><span>−15</span><span>agora</span></div>
+      </Painel>
+      <Painel titulo="Latência por etapa · atual">
+        <div className="mt-4 flex flex-1 flex-col justify-center gap-[13px]">
+          {etapas.map((e) => (
+            <div key={e.nome} className="grid grid-cols-[92px_1fr_56px] items-center gap-2.5 text-[12.5px] text-muted">
+              <span>{e.nome}</span>
+              <i className="relative block h-2 rounded bg-line"><u className="absolute inset-y-0 left-0 rounded no-underline" style={{ width: `${e.ms && e.ms > 0 ? Math.max(3, (e.ms / maximo) * 100) : 0}%`, background: "var(--color-accent)" }} /></i>
+              <b className="text-right font-mono text-[11px] font-medium text-ink" title={e.ms === null ? "Esta etapa ainda não é medida" : undefined}>{ms(e.ms)}</b>
+            </div>
+          ))}
+        </div>
+      </Painel>
+    </div>
+  );
+}
+
+function AbaFluxo({ fluxo, nos, erro, onOpen }: { fluxo: Fluxo | null; nos: Record<string, No>; erro: string | null; onOpen: (id: string) => void }) {
   const { ref, w } = useWidth();
   const reduzido = usePrefersReducedMotion();
-  const [aberto, setAberto] = useState<string | null>(null);
-  const nos = useMemo(() => Object.fromEntries((fluxo?.nos ?? []).map((n) => [n.id, n])), [fluxo]);
-  const nome = aberto ? nos[aberto]?.rotulo ?? aberto : "";
-  const extras = ["lembretes", "evolucoes"].filter((id) => nos[id]);
+  const [det, setDet] = useState<Record<string, Detalhe>>({});
+  const [tokens, setTokens] = useState<Consumo | null>(null);
+  // Séries curtas (última hora) que alimentam os indicadores e gráficos; atualizam a cada 15 s com a janela visível
+  useEffect(() => {
+    let vivo = true;
+    const carregar = async () => {
+      if (document.hidden) return;
+      const [a, i, c] = await Promise.all([
+        api<Detalhe>("metricas/no/cliente?horas=1").catch(() => null),
+        api<Detalhe>("metricas/no/api?horas=1").catch(() => null),
+        api<Detalhe>("metricas/no/ia?horas=1").catch(() => null),
+      ]);
+      const consumo = await api<Consumo>("metricas/ia?periodo=hoje").catch(() => null);
+      if (!vivo) return;
+      setDet({ ...(a ? { cliente: a } : {}), ...(i ? { api: i } : {}), ...(c ? { ia: c } : {}) });
+      setTokens(consumo);
+    };
+    carregar();
+    const t = setInterval(carregar, 15000);
+    return () => { vivo = false; clearInterval(t); };
+  }, []);
+  const serie = (no: string, id: string) => det[no]?.series.find((s) => s.id === id);
+  const extras: Extras = { reqMin: serie("cliente", "app.req_min"), p95: serie("api", "app.p95_ms"), err5xx: serie("api", "app.erros_5xx"), iaLat: serie("ia", "ia.latencia_ms"), tokens };
+  const pts = (s?: Serie) => s?.pontos.map((p) => p.v);
+  const horasTok = tokens?.horas.map((h) => Object.values(h.tokensPorProvedor).reduce((a, b) => a + b, 0));
+  const extra = ["lembretes", "evolucoes"].filter((id) => nos[id]);
   return (
     <div className="space-y-3" ref={ref}>
       {erro && <p className="text-sm text-danger">{erro}</p>}
       {fluxo?.aprendendo && <Aprendendo />}
       {!fluxo ? <p className="text-sm text-faint">Carregando…</p> : (
-        <Card title="Fluxo de uma requisição" actions={<span className="text-[11px] text-faint">Atualiza a cada 5 s{reduzido ? " · animação desligada" : ""}</span>}>
-          {w < 640 ? <FluxoVertical nos={nos} onOpen={setAberto} /> : <FluxoSvg nos={nos} onOpen={setAberto} reduzido={reduzido} />}
-          <p className="mt-2 text-[11px] text-faint">O Proxy/TLS é medido pelas requisições que chegam com os cabeçalhos do proxy (X-Forwarded-*): o sistema não enxerga o proxy por dentro.</p>
-        </Card>
+        <>
+          {w < 640 ? <FluxoVertical nos={nos} onOpen={onOpen} reduzido={reduzido} /> : <FluxoSvg nos={nos} extras={extras} onOpen={onOpen} reduzido={reduzido} largura={w} />}
+          <p className="text-[11px] leading-snug text-faint">O Proxy/TLS é medido pelas requisições que chegam com os cabeçalhos do proxy (X-Forwarded-*): o sistema não enxerga o proxy por dentro.</p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <Kpi rotulo="Requisições / min" valor={valor(extras.reqMin?.ultimo, "")} nota={pts(extras.reqMin)?.length ? `pico ${nf.format(Math.max(...pts(extras.reqMin)!))}/min na última hora` : "sem dados"} pontos={pts(extras.reqMin)} />
+            <Kpi rotulo="Latência p95" valor={ms(extras.p95?.ultimo)} nota="Geomis API · agora" pontos={pts(extras.p95)} />
+            <Kpi rotulo="Tokens hoje" valor={tokens ? tok(tokens.tokens) : "—"} nota={tokens ? `${tokens.chamadas} chamadas` : undefined} pontos={horasTok} />
+            <Kpi rotulo="Erros 5xx / min" valor={valor(extras.err5xx?.ultimo, "")} nota={extras.err5xx ? "Geomis API · agora" : "sem dados"} pontos={pts(extras.err5xx)} ruim={(extras.err5xx?.ultimo ?? 0) > 0} />
+          </div>
+          <GraficosFluxo extras={extras} />
+          {extra.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {extra.map((id) => <CartaoServico key={id} n={nos[id]} onOpen={onOpen} className="h-[60px] w-full" />)}
+            </div>
+          )}
+        </>
       )}
-      {extras.length > 0 && (
-        <div className="grid gap-2 sm:grid-cols-2">
-          {extras.map((id) => (
-            <button key={id} onClick={() => setAberto(id)} className="rounded-xl border-2 bg-panel px-3 py-2 text-left" style={{ borderColor: ESTADO_COR[nos[id].estado] }}>
-              <span className="text-sm font-semibold">{nos[id].rotulo}</span>
-              <span className="block font-mono text-base">{nos[id].temValor ? valor(nos[id].metrica.valor, nos[id].metrica.unidade) : "—"}</span>
-              <span className="text-[11px] text-faint">{nos[id].metrica.rotulo} · {ESTADO_TXT[nos[id].estado]}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {aberto && <DetalheNo id={aberto} nome={nome} admin onClose={() => setAberto(null)} onChanged={onChanged} />}
     </div>
   );
 }
 
 // ---------- consumo de IA ----------
-function Kpi({ rotulo, valor: v, nota }: { rotulo: string; valor: string; nota?: string }) {
-  return (
-    <div className="rounded-xl border border-line bg-panel p-3">
-      <p className="text-[11px] uppercase tracking-wide text-faint">{rotulo}</p>
-      <p className="mt-1 font-display text-2xl font-semibold">{v}</p>
-      {nota && <p className="text-[11px] text-faint">{nota}</p>}
-    </div>
-  );
-}
-
 function Empilhado({ horas, provedores }: { horas: Consumo["horas"]; provedores: string[] }) {
   if (horas.length === 0) return <Empty>Sem dados neste período.</Empty>;
-  const W = 640, H = 180, PAD = 34;
   const totais = horas.map((h) => Object.values(h.tokensPorProvedor).reduce((a, b) => a + b, 0));
   const max = Math.max(1, ...totais);
-  const bw = Math.max(2, Math.min(24, (W - PAD - 8) / horas.length - 2));
-  const passo = (W - PAD - 8) / horas.length;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`Tokens por hora, empilhados por provedor: ${horas.length} horas`}>
-      <line x1={PAD} y1={H - 22} x2={W - 8} y2={H - 22} stroke="var(--color-line)" />
-      <text x={PAD - 4} y={14} textAnchor="end" fontSize="10" fill="var(--color-faint)">{tok(max)}</text>
-      {horas.map((h, i) => {
-        let base = H - 22;
-        const x = PAD + i * passo;
-        return (
-          <g key={h.hora}>
-            <title>{`${fmt(h.hora)}: ${tok(totais[i])} tokens`}</title>
+    <>
+      <div className="mt-3 flex h-[150px] items-end gap-px border-b border-line sm:gap-1" role="img" aria-label={`Tokens por hora, empilhados por provedor: ${horas.length} horas. Máximo ${tok(max)} por hora.`}>
+        {horas.map((h, i) => (
+          <div key={h.hora} title={`${fmt(h.hora)}: ${tok(totais[i])} tokens`} className="flex h-full min-w-px flex-1 flex-col-reverse gap-px"
+            style={i === horas.length - 1 ? { filter: "drop-shadow(0 0 6px var(--color-accent))" } : undefined}>
             {provedores.map((p, k) => {
               const v = h.tokensPorProvedor[p] ?? 0;
-              if (!v) return null;
-              const alt = (v / max) * (H - 22 - 16);
-              base -= alt;
-              return <rect key={p} x={x} y={base} width={bw} height={alt} fill={CORES[k % CORES.length]} rx="1" />;
+              return v ? <span key={p} className="block" style={{ height: `${(v / max) * 100}%`, background: TONS[k % TONS.length] }} /> : null;
             })}
-          </g>
-        );
-      })}
-      <text x={PAD} y={H - 6} fontSize="10" fill="var(--color-faint)">{fmt(horas[0].hora)}</text>
-      <text x={W - 8} y={H - 6} textAnchor="end" fontSize="10" fill="var(--color-faint)">{fmt(horas[horas.length - 1].hora)}</text>
-    </svg>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 flex justify-between font-mono text-[11px] leading-none text-faint"><span>{fmt(horas[0].hora)}</span><span>máx. {tok(max)}/h</span><span>{fmt(horas[horas.length - 1].hora)}</span></div>
+    </>
   );
 }
 
@@ -385,34 +641,38 @@ function CartaoClaudeCode() {
   useEffect(() => { api<ClaudeCode>("metricas/claude-code").then(setC).catch((e: Error) => setErro(e.message)); }, []);
   const barra = (j: Janela | undefined, rotulo: string, extra?: string) => {
     const pct = typeof j?.pct === "number" ? Math.min(100, j.pct) : null;
+    const cor = pct !== null && pct >= 90 ? "var(--color-danger)" : pct !== null && pct >= 70 ? "var(--color-warn)" : "var(--color-accent)";
     return (
-      <div className="min-w-0">
-        <div className="flex items-baseline justify-between gap-2 text-xs"><span className="font-medium">{rotulo}</span><span className="font-mono">{pct === null ? "— (defina o limite em Ajustes)" : `${Math.round(pct)}%`}</span></div>
-        <div className="mt-1 h-2 overflow-hidden rounded-full bg-raised" role="progressbar" aria-valuenow={pct ?? undefined} aria-valuemin={0} aria-valuemax={100} aria-label={rotulo}>
-          <div className="h-full rounded-full" style={{ width: `${pct ?? 0}%`, background: pct !== null && pct >= 90 ? "var(--color-danger)" : pct !== null && pct >= 70 ? "var(--color-warn)" : "var(--color-accent)" }} />
+      <div className="flex min-w-0 flex-col gap-2">
+        <div className="flex items-baseline justify-between gap-2 text-[12.5px] text-muted"><span>{rotulo}</span><b className="font-display text-[22px] font-semibold leading-none text-ink">{pct === null ? "—" : `${Math.round(pct)}%`}</b></div>
+        <div className="relative h-2 rounded bg-line" role="progressbar" aria-valuenow={pct ?? undefined} aria-valuemin={0} aria-valuemax={100} aria-label={rotulo}>
+          <div className="absolute inset-y-0 left-0 rounded" style={{ width: `${pct ?? 0}%`, background: cor, boxShadow: `0 0 8px color-mix(in srgb, ${cor} 50%, transparent)` }} />
         </div>
-        <p className="mt-1 text-[11px] text-faint">{tok(j?.tokens ?? 0)} tokens{extra ? ` · ${extra}` : ""}</p>
+        <span className="font-mono text-[11px] leading-snug text-faint">{pct === null ? "defina o limite em Ajustes · " : ""}{tok(j?.tokens ?? 0)} tokens{extra ? ` · ${extra}` : ""}</span>
       </div>
     );
   };
+  const reset = (j?: Janela) => (j?.reset ? `${j.ativa === false ? "encerrou" : "reseta"} às ${hm(j.reset)}${emFaltam(j.reset) ? ` · ${emFaltam(j.reset)}` : ""}` : undefined);
   return (
-    <Card title="Claude Code (assinatura)" actions={<Badge tone="warn">estimativa</Badge>}>
-      {erro ? <p className="text-sm text-danger">{erro}</p> : !c ? <p className="text-sm text-faint">Carregando…</p> : c.semDados ? (
-        <Empty>Sem dados do Claude Code. {c.motivo}</Empty>
+    <Painel titulo="Claude Code · limites" direita={<span className="font-mono text-[11px] leading-none text-faint">estimativa</span>}>
+      {erro ? <p className="mt-3 text-sm text-danger">{erro}</p> : !c ? <p className="mt-3 text-sm text-faint">Carregando…</p> : c.semDados ? (
+        <div className="mt-3"><Empty>Sem dados do Claude Code. {c.motivo}</Empty></div>
       ) : (
-        <div className="space-y-3">
-          <div className="grid gap-4 sm:grid-cols-3">
-            {barra(c.sessao, "Sessão de 5 h", c.sessao?.reset ? `${c.sessao.ativa ? "reset" : "encerrou"} às ${hm(c.sessao.reset)}` : undefined)}
-            {barra(c.semana, "Semana", c.semana?.reset ? `reset ${fmt(c.semana.reset)}` : undefined)}
-            {barra(c.opus, "Opus (semana)")}
+        <>
+          <div className="mt-3 flex flex-1 flex-col justify-center gap-4">
+            {barra(c.sessao, "Sessão de 5 h", reset(c.sessao))}
+            {barra(c.semana, "Semana · todos os modelos", c.semana?.reset ? `reseta ${fmt(c.semana.reset)}` : undefined)}
+            {barra(c.opus, "Semana · Opus", c.opus ? "mesmo reset da semana" : undefined)}
           </div>
-          {c.sessao?.aviso && <p className="rounded-lg border border-line bg-raised px-3 py-2 text-xs text-warn">⚠ {c.sessao.aviso}</p>}
-          <p className="text-[11px] text-faint">Estimativa: o servidor soma os tokens dos registros locais do Claude Code. A Anthropic não tem API oficial para a cota; os limites e o reset semanal são os que você informou em Ajustes. O reset da sessão vem da primeira mensagem da janela de 5 h.</p>
-        </div>
+          {c.sessao?.aviso && <p className="mt-3 rounded-lg px-2.5 py-2 text-[11px] leading-snug" style={{ background: "color-mix(in srgb, var(--color-warn) 14%, var(--color-panel))", color: "var(--color-warn)" }}>{c.sessao.aviso}</p>}
+          <p className="mt-2 text-[11px] leading-snug text-faint">Estimativa: o servidor soma os tokens dos registros locais do Claude Code. A Anthropic não tem API oficial para a cota; os limites e o reset semanal são os que você informou em Ajustes. O reset da sessão vem da primeira mensagem da janela de 5 h.</p>
+        </>
       )}
-    </Card>
+    </Painel>
   );
 }
+
+const COLS_TABELA = "grid-cols-[minmax(150px,1fr)_100px_70px_100px_44px_130px]";
 
 function AbaConsumo({ admin }: { admin: boolean }) {
   const [periodo, setPeriodo] = useState<"hoje" | "7d" | "30d">("hoje");
@@ -424,72 +684,82 @@ function AbaConsumo({ admin }: { admin: boolean }) {
   }, [periodo, provedor, setMsg]);
   const nomes = c?.provedores.map((p) => p.provedor) ?? [];
   useShareContext("Métricas: consumo de IA", c ? `Período ${periodo}: ${tok(c.tokens)} tokens, ${c.chamadas} chamadas, ${c.erros} com erro.` : "");
+  const totais = c?.horas.map((h) => Object.values(h.tokensPorProvedor).reduce((a, b) => a + b, 0));
+  const maiorOrigem = Math.max(1, ...(c?.origens.map((o) => o.tokens) ?? [1]));
+  const rotuloPeriodo = periodo === "hoje" ? "hoje" : periodo === "7d" ? "7 dias" : "30 dias";
   return (
     <div className="space-y-3">
       <Notice msg={msg} onClose={() => setMsg(null)} />
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex gap-1.5" role="group" aria-label="Período">
-          {([["hoje", "Hoje"], ["7d", "7 dias"], ["30d", "30 dias"]] as const).map(([v, l]) => (
-            <Button key={v} size="sm" variant={periodo === v ? "primary" : "outline"} onClick={() => setPeriodo(v)}>{l}</Button>
-          ))}
-        </div>
+        <Seg rotulo="Período" valor={periodo} onChange={setPeriodo} opcoes={[["hoje", "Hoje"], ["7d", "7 dias"], ["30d", "30 dias"]] as const} />
         <select aria-label="Provedor" className={`${inputCls} !w-auto`} value={provedor} onChange={(e) => setProvedor(e.target.value)}>
           <option value="">Todos os provedores</option>
           {nomes.map((p) => <option key={p} value={p}>{nomeProv(p)}</option>)}
         </select>
+        <span className="flex-1" />
+        <Link href="/configuracoes" className="inline-flex h-7 items-center rounded-lg border border-line px-3 text-xs font-medium text-ink hover:border-accent">Chaves de IA</Link>
       </div>
       {!c ? <p className="text-sm text-faint">Carregando…</p> : (
         <>
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-            <Kpi rotulo="Tokens" valor={tok(c.tokens)} nota={`${tok(c.tokensIn)} entrada · ${tok(c.tokensOut)} saída`} />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <Kpi rotulo={`Tokens ${rotuloPeriodo}`} valor={tok(c.tokens)} nota={`${tok(c.tokensIn)} entrada · ${tok(c.tokensOut)} saída`} pontos={totais} />
             <Kpi rotulo="Custo estimado" valor={c.custoUsd > 0 || !c.custoParcial ? usd(c.custoUsd) : "—"} nota={c.custoParcial ? "há modelos sem preço (veja Ajustes)" : "calculado com a tabela de preços"} />
-            <Kpi rotulo="Provedores ativos" valor={String(c.provedoresAtivos)} nota={`de ${c.provedores.length} cadastrados`} />
-            <Kpi rotulo="Chamadas com erro" valor={String(c.erros)} nota={`de ${c.chamadas} chamadas`} />
+            <Kpi rotulo="Provedores ativos" valor={`${c.provedoresAtivos} de ${c.provedores.length}`} nota={`${c.provedores.filter((p) => p.estado === "sem_chave").length} sem chave cadastrada`} />
+            <Kpi rotulo="Chamadas com erro" valor={`${c.erros} / ${c.chamadas}`} nota={c.erros ? "veja a coluna Erros" : "nenhuma falha no período"} ruim={c.erros > 0} />
           </div>
-          <Card title="Por provedor">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[560px] text-left text-sm">
-                <thead className="text-[11px] uppercase text-faint"><tr><th className="py-1 pr-2">Provedor</th><th className="pr-2">Estado</th><th className="pr-2 text-right">Tokens</th><th className="pr-2 text-right">Custo</th><th className="pr-2 text-right">Erros</th><th className="text-right">Limite / saldo</th></tr></thead>
-                <tbody>
-                  {c.provedores.map((p) => (
-                    <tr key={p.provedor} className={`border-t border-line ${p.estado === "sem_chave" ? "opacity-50" : ""}`}>
-                      <td className="py-1.5 pr-2 font-medium">{nomeProv(p.provedor)}</td>
-                      <td className="pr-2">
-                        {p.estado === "sem_chave" ? (<span className="flex items-center gap-2"><Badge>Sem chave</Badge><Link className="text-xs text-accent underline" href="/configuracoes">Cadastrar chave</Link></span>)
-                          : <Badge tone={p.estado === "ativo" ? "ok" : "neutral"}>{p.estado === "ativo" ? "Ativo" : "Sem uso no período"}</Badge>}
-                      </td>
-                      <td className="pr-2 text-right font-mono">{tok(p.tokensIn + p.tokensOut)}</td>
-                      <td className="pr-2 text-right font-mono">{p.tokensIn + p.tokensOut === 0 ? "—" : p.custoParcial && p.custoUsd === 0 ? "—" : `${usd(p.custoUsd)}${p.custoEq ? " eq." : ""}`}</td>
-                      <td className="pr-2 text-right font-mono">{p.erros}</td>
-                      <td className="text-right font-mono text-faint" title="Só aparece quando o provedor expõe o dado. Nunca é estimado.">—</td>
-                    </tr>
+          <div className={`grid gap-3 ${admin ? "lg:grid-cols-[1.75fr_1fr]" : ""}`}>
+            <Painel titulo={`Por provedor · ${rotuloPeriodo}`} direita={<span className="font-mono text-[11px] leading-none text-faint">somente provedores configurados em Chaves de IA</span>}>
+              <div className="mt-2 overflow-x-auto">
+                <div className="min-w-[600px]">
+                  <div className={`mt-2 grid ${COLS_TABELA} items-center gap-2.5 px-1 py-2 text-[10px] font-semibold uppercase leading-none tracking-[0.07em] text-faint`}>
+                    <span>Provedor</span><span>Estado</span><span className="text-right">Tokens</span><span className="text-right">Custo</span><span className="text-right">Erros</span><span>Limite / saldo</span>
+                  </div>
+                  {c.provedores.map((p) => {
+                    const sem = p.estado === "sem_chave";
+                    return (
+                      <div key={p.provedor} className={`grid ${COLS_TABELA} h-11 items-center gap-2.5 border-t border-line px-1 text-[12.5px] text-muted ${sem ? "opacity-55" : ""}`}>
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <span className={`grid h-7 w-7 flex-none place-items-center rounded-lg ${sem ? "border border-dashed border-line bg-raised text-faint" : "bg-accent-soft text-accent"}`}><Icon name={PROV_ICONE[p.provedor] ?? "key"} className="h-[15px] w-[15px]" /></span>
+                          <span className="flex min-w-0 flex-col gap-1"><b className="truncate text-[13px] font-semibold leading-none text-ink">{nomeProv(p.provedor)}</b><span className="truncate font-mono text-[10.5px] leading-none text-faint">{sem ? "sem chave" : `${p.chamadas} chamadas`}</span></span>
+                        </span>
+                        <span>{sem ? <Badge>Sem chave</Badge> : <Badge tone={p.estado === "ativo" ? "accent" : "neutral"}>{p.estado === "ativo" ? "Ativo" : "Sem uso no período"}</Badge>}</span>
+                        <span className="text-right font-mono text-xs text-ink">{sem ? "—" : tok(p.tokensIn + p.tokensOut)}</span>
+                        <span className="text-right font-mono text-xs text-ink">{sem || p.tokensIn + p.tokensOut === 0 ? "—" : p.custoParcial && p.custoUsd === 0 ? "—" : `${usd(p.custoUsd)}${p.custoEq ? " eq." : ""}`}</span>
+                        <span className="text-right font-mono text-xs text-ink">{sem ? "—" : p.erros}</span>
+                        {sem ? <Link className="font-mono text-[11px] text-accent hover:underline" href="/configuracoes">Cadastrar chave</Link>
+                          : <span className="font-mono text-[11px] text-muted" title="Só aparece quando o provedor expõe o dado. Nunca é estimado.">—</span>}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+              <p className="mt-2 text-[11px] leading-snug text-faint">&quot;eq.&quot; = custo equivalente de uma assinatura (o que custaria na API). Saldo, cota e limite só aparecem quando o provedor expõe o dado; hoje nenhum provedor é consultado, por isso &quot;—&quot;.</p>
+            </Painel>
+            {admin && <CartaoClaudeCode />}
+          </div>
+          <div className="grid gap-3 lg:grid-cols-[1.75fr_1fr]">
+            <Painel titulo="Tokens por hora · por provedor" direita={
+              <div className="flex flex-wrap gap-3.5 font-mono text-[11px] leading-none text-faint">{nomes.filter((n) => c.horas.some((h) => h.tokensPorProvedor[n])).map((n) => (
+                <span key={n} className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-sm" style={{ background: TONS[nomes.indexOf(n) % TONS.length] }} />{nomeProv(n)}</span>
+              ))}</div>}>
+              <Empilhado horas={c.horas} provedores={nomes} />
+            </Painel>
+            <Painel titulo="Consumo por origem">
+              {c.origens.length === 0 ? <div className="mt-3"><Empty>Sem dados neste período.</Empty></div> : (
+                <div className="mt-4 flex flex-1 flex-col justify-center gap-3">
+                  {c.origens.map((o) => (
+                    <div key={o.origem} className="grid grid-cols-[110px_1fr_auto] items-center gap-2.5 text-[12.5px] text-muted" title={`${o.chamadas} chamadas`}>
+                      <span className="truncate">{ORIGEM_NOME[o.origem] ?? o.origem}</span>
+                      <i className="relative block h-2 rounded bg-line"><u className="absolute inset-y-0 left-0 rounded no-underline" style={{ width: `${(o.tokens / maiorOrigem) * 100}%`, background: "var(--color-accent)" }} /></i>
+                      <b className="text-right font-mono text-[11px] font-medium text-ink">{tok(o.tokens)}</b>
+                    </div>
                   ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="mt-2 text-[11px] text-faint">&quot;eq.&quot; = custo equivalente de uma assinatura (o que custaria na API). Saldo, cota e limite só aparecem quando o provedor expõe o dado; hoje nenhum provedor é consultado, por isso &quot;—&quot;.</p>
-          </Card>
-          <Card title="Tokens por hora" actions={
-            <div className="flex flex-wrap gap-2 text-[11px]">{nomes.filter((n) => c.horas.some((h) => h.tokensPorProvedor[n])).map((n) => (
-              <span key={n} className="flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: CORES[nomes.indexOf(n) % CORES.length] }} />{nomeProv(n)}</span>
-            ))}</div>}>
-            <Empilhado horas={c.horas} provedores={nomes} />
-          </Card>
-          <Card title="Consumo por origem">
-            {c.origens.length === 0 ? <Empty>Sem dados neste período.</Empty> : (
-              <ul className="space-y-2">
-                {c.origens.map((o) => (
-                  <li key={o.origem}>
-                    <div className="flex justify-between text-xs"><span>{ORIGEM_NOME[o.origem] ?? o.origem}</span><span className="font-mono">{tok(o.tokens)} · {o.chamadas} chamadas</span></div>
-                    <div className="mt-1 h-2 rounded-full bg-raised"><div className="h-full rounded-full bg-accent" style={{ width: `${(o.tokens / Math.max(1, c.origens[0].tokens)) * 100}%` }} /></div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
+                </div>
+              )}
+            </Painel>
+          </div>
         </>
       )}
-      {admin && <CartaoClaudeCode />}
     </div>
   );
 }
@@ -574,9 +844,11 @@ type Aba = "fluxo" | "consumo" | "anomalias" | "ajustes";
 export function MetricasView() {
   const me = useMe();
   const admin = me?.admin ?? false;
+  const reduzido = usePrefersReducedMotion();
   const [aba, setAba] = useState<Aba>("consumo");
   const [fluxo, setFluxo] = useState<Fluxo | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [aberto, setAberto] = useState<string | null>(null);
   const escolhida = useRef(false);
 
   const carregarFluxo = useCallback(async () => {
@@ -590,7 +862,7 @@ export function MetricasView() {
 
   // O admin abre no fluxo; os demais, no consumo de IA
   useEffect(() => { if (admin && !escolhida.current) setAba("fluxo"); }, [admin]);
-  // Atualiza a cada 5 s só enquanto a aba aberta usa o fluxo e a janela está visível
+  // Atualiza a cada 5 s só enquanto a janela está visível
   useEffect(() => {
     if (!admin) return;
     carregarFluxo();
@@ -598,29 +870,42 @@ export function MetricasView() {
     return () => clearInterval(t);
   }, [admin, carregarFluxo]);
 
-  const abas: [Aba, string][] = admin
+  const nos = useMemo(() => Object.fromEntries((fluxo?.nos ?? []).map((n) => [n.id, n])) as Record<string, No>, [fluxo]);
+  const abas = (admin
     ? [["fluxo", "Fluxo ao vivo"], ["consumo", "Consumo de IA"], ["anomalias", "Anomalias"], ["ajustes", "Ajustes"]]
-    : [["consumo", "Consumo de IA"]];
+    : [["consumo", "Consumo de IA"]]) as readonly (readonly [Aba, string])[];
   useShareContext("Métricas", fluxo ? `Anomalias abertas: ${fluxo.anomaliasAbertas}. ${fluxo.nos.map((n) => `${n.rotulo}: ${ESTADO_TXT[n.estado]}`).join("; ")}` : "");
+
+  if (admin && aberto) {
+    return <DetalheNo id={aberto} nome={nos[aberto]?.rotulo ?? aberto} nos={nos} onBack={() => setAberto(null)} onChanged={carregarFluxo} />;
+  }
 
   return (
     <div>
-      <ViewHeader title="Métricas" subtitle={admin ? "Fluxo do sistema, consumo de IA e anomalias" : "Seu consumo de IA"} />
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <h1 className="font-display text-xl font-semibold leading-none tracking-tight">Métricas</h1>
+        {abas.length > 1 && <Seg aba rotulo="Seções das métricas" valor={aba} onChange={(a) => { escolhida.current = true; setAba(a); }} opcoes={abas} />}
+        <span className="flex-1" />
+        {admin && aba === "fluxo" && (
+          <span className="inline-flex items-center gap-2 rounded-full bg-accent-soft px-2.5 py-1.5 text-[11px] font-semibold uppercase leading-none tracking-[0.06em] text-accent">
+            <i className="metricas-live-dot h-[7px] w-[7px] rounded-full bg-accent" />Ao vivo · atualiza a cada 5 s{reduzido ? " · animação desligada" : ""}
+          </span>
+        )}
+      </div>
       {admin && fluxo && fluxo.anomaliasAbertas > 0 && (
-        <button onClick={() => { escolhida.current = true; setAba("anomalias"); }} className="mb-3 flex w-full items-center gap-2 rounded-lg border border-danger bg-panel px-3 py-2 text-left text-sm text-danger">
-          <span aria-hidden>⚠</span> {fluxo.anomaliasAbertas} {fluxo.anomaliasAbertas === 1 ? "anomalia em aberto" : "anomalias em aberto"}. Toque para ver.
+        <button onClick={() => { escolhida.current = true; setAba("anomalias"); }} className="mb-3 flex w-full items-center gap-2.5 rounded-xl border px-3 py-3 text-left"
+          style={{ background: "color-mix(in srgb, var(--color-warn) 14%, var(--color-panel))", borderColor: "color-mix(in srgb, var(--color-warn) 40%, transparent)" }}>
+          <span style={{ color: "var(--color-warn)" }}><Icon name="alert" className="h-5 w-5" /></span>
+          <span className="flex-1">
+            <span className="block text-[13px] font-semibold leading-snug" style={{ color: "var(--color-warn)" }}>{fluxo.anomaliasAbertas} {fluxo.anomaliasAbertas === 1 ? "anomalia em aberto" : "anomalias em aberto"}</span>
+            <span className="block text-[12.5px] leading-snug text-muted">Toque para ver.</span>
+          </span>
+          <span className="font-mono text-[11px]" style={{ color: "var(--color-warn)" }}>ver</span>
         </button>
       )}
-      {abas.length > 1 && (
-        <div className="mb-4 flex gap-1.5 overflow-x-auto" role="tablist" aria-label="Seções das métricas">
-          {abas.map(([id, l]) => (
-            <Button key={id} role="tab" aria-selected={aba === id} size="sm" variant={aba === id ? "primary" : "outline"} onClick={() => { escolhida.current = true; setAba(id); }}>{l}</Button>
-          ))}
-        </div>
-      )}
-      {aba === "fluxo" && admin && <AbaFluxo fluxo={fluxo} erro={erro} onChanged={carregarFluxo} />}
+      {aba === "fluxo" && admin && <AbaFluxo fluxo={fluxo} nos={nos} erro={erro} onOpen={setAberto} />}
       {aba === "consumo" && <AbaConsumo admin={admin} />}
-      {aba === "anomalias" && admin && <AbaAnomalias fluxo={fluxo} onChanged={carregarFluxo} />}
+      {aba === "anomalias" && admin && <AbaAnomalias fluxo={fluxo} nos={nos} onChanged={carregarFluxo} />}
       {aba === "ajustes" && admin && <AbaAjustes />}
     </div>
   );

@@ -177,7 +177,15 @@ body {
 
 /* Métricas: trilhas do fluxo ao vivo (REGRAS.md 22.7). Sem animação para quem pede movimento reduzido. */
 @keyframes metricas-dash { to { stroke-dashoffset: -24; } }
-.metricas-trilha { stroke-dasharray: 6 6; animation: metricas-dash 1.2s linear infinite; }
+@keyframes metricas-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent) 60%, transparent); }
+  50% { box-shadow: 0 0 0 6px transparent; }
+}
+@keyframes metricas-pkt-v { from { top: 0; opacity: 0; } 10%, 90% { opacity: 1; } to { top: 100%; opacity: 0; } }
+.metricas-trilha { stroke-dasharray: 4 8; animation: metricas-dash 1s linear infinite; }
+.metricas-live-dot { animation: metricas-pulse 1.6s ease-in-out infinite; }
+.metricas-pkt-v { animation: metricas-pkt-v 3s linear infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .metricas-trilha { animation: none; }
+  .metricas-trilha, .metricas-live-dot, .metricas-pkt-v { animation: none; }
+  .metricas-pkt-v { display: none; }
 }

@@ -91,8 +91,13 @@ O filtro de requisições só conta; nunca altera a resposta. A coleta de infrae
 
 - Admin: abas Fluxo ao vivo, Consumo de IA, Anomalias e Ajustes. Demais usuários: só Consumo de IA.
 - Fluxo: Cliente → Proxy/TLS → Geomis API → IA, WhatsApp, MCP e Banco (mais Lembretes e Evoluções em cartões). Atualiza a cada 5 s com a janela visível.
-  Trilhas com tracejado em movimento e "pacotes"; com `prefers-reduced-motion` ficam só o estado e os números. Estado do nó: saudável (verde),
-  lento (âmbar, anomalia de atenção/informação em aberto), erro (vermelho, anomalia de erro em aberto), sem dados.
+  Visual (referência aprovada): nós como blocos de ícone (Cliente e Proxy 72×72, API 104×104 com brilho), serviços em cartões 208×60 com ponto de saúde,
+  fundo com grade de pontos, trilhas de circuito em SVG (base de 3 px, fio de acento tracejado, pontos de solda e "pacotes" em `animateMotion`);
+  com `prefers-reduced-motion` ficam só o estado e os números. Estado do nó: saudável (cor de acento), lento (âmbar, anomalia de atenção/informação em aberto),
+  erro (vermelho, anomalia de erro em aberto), sem dados (apagado). Nunca verde. Abaixo: 4 indicadores com sparkline, requisições por minuto e latência por etapa
+  (só Geomis API e IA são medidas hoje; as demais mostram "—").
+- Clicar num nó abre o detalhe na própria tela (indicadores do nó, gráfico contra a faixa normal com o pico marcado, anomalias e cobertura das 8 áreas monitoradas).
+- Abas em controle segmentado (fundo elevado, aba ativa no tom do painel).
 - Painel estreito (celular ou painel pequeno da Mesa): fluxo na vertical; banner de anomalias no topo; aba "Métricas" na barra inferior.
 - Gráficos em SVG/CSS próprios, sem biblioteca.
 
