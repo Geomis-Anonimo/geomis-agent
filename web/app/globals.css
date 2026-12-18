@@ -174,3 +174,10 @@ body {
   .print-area pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .print-area h1, .print-area h2, .print-area h3 { break-after: avoid; }
 }
+
+/* Métricas: trilhas do fluxo ao vivo (REGRAS.md 22.7). Sem animação para quem pede movimento reduzido. */
+@keyframes metricas-dash { to { stroke-dashoffset: -24; } }
+.metricas-trilha { stroke-dasharray: 6 6; animation: metricas-dash 1.2s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .metricas-trilha { animation: none; }
+}

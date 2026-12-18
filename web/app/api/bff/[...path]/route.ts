@@ -125,6 +125,12 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["GET", /^notifications\/push\/(key|devices)$/],
   ["POST", /^notifications\/push\/(subscribe|unsubscribe)$/],
   ["DELETE", new RegExp(`^notifications/push/devices/${ID}$`)],
+  // métricas (REGRAS.md 22): consumo de IA é de cada usuário; o resto o backend só entrega ao admin
+  ["GET", /^metricas\/(ia|ia\/precos|fluxo|anomalias|config|claude-code)$/],
+  ["GET", /^metricas\/no\/[a-z]{3,12}$/],
+  ["PUT", /^metricas\/(ia\/precos|config)$/],
+  ["POST", /^metricas\/ia\/precos\/remover$/],
+  ["POST", new RegExp(`^metricas/anomalias/${ID}/(silenciar|tarefa)$`)],
 ];
 
 /** Corpo maior só onde precisa (arquivos de docs e sites, importação de pasta). */
@@ -157,6 +163,11 @@ const QUERY: Record<string, RegExp> = {
   busca: /^[^\u0000-\u001f]{1,100}$/,
   q: /^[^\u0000-\u001f]{1,100}$/,
   path: /^[^\u0000-\u001f]{1,500}$/,
+  // métricas
+  periodo: /^(hoje|7d|30d)$/,
+  provedor: /^[a-z0-9-]{1,20}$/,
+  filtro: /^(ativas|resolvidas|todas)$/,
+  horas: /^(1|6|24|168)$/,
 };
 
 // Sem ".", "/" ou "%": nada de path traversal. "_" e maiúsculas por causa das chaves de ferramenta.

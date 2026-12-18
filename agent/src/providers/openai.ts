@@ -4,7 +4,7 @@ import { trackStep } from "../steps.js";
 import { executeTool, toolsConfigured } from "../tools.js";
 import { classifyProviderError, emptyReplyMessage } from "../errors.js";
 import { endpointOf, newDiag, newRound, safeText } from "../diag.js";
-import { dataUrl, nativeEffort, type ChatRequest, type ChatResult } from "../types.js";
+import { addUsage, dataUrl, nativeEffort, type ChatRequest, type ChatResult, type Usage } from "../types.js";
 
 const apiKey = process.env.OPENAI_API_KEY;
 /** Cliente com a chave do servidor (mensagens do admin, ou de quem o admin emprestou a chave). */
@@ -90,10 +90,12 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
     toolsSent: tools.filter((t) => t.type === "function").length,
     promptChars: instructions.length + req.history.reduce((n, m) => n + m.content.length, 0) + req.text.length,
   });
+  const usage: Usage = { inputTokens: 0, outputTokens: 0 };
   const fin = (r: ChatResult, error?: string): ChatResult => {
     diag.outcome = r.error ? "erro" : "ok";
     if (error) diag.error = error;
-    return req.diagnostic ? { ...r, diag } : r;
+    const comUso = { ...r, usage };
+    return req.diagnostic ? { ...comUso, diag } : comUso;
   };
 
   try {
@@ -129,6 +131,7 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
 
       // Resposta sem stream que voltou com status "failed" (HTTP 200): vira erro classificado, não resposta vazia
       if (response.status === "failed") throw failedResponse(response.error);
+      addUsage(usage, { inputTokens: response.usage?.input_tokens, outputTokens: response.usage?.output_tokens });
       const calls = response.output.filter(
         (o): o is OpenAI.Responses.ResponseFunctionToolCall => o.type === "function_call",
       );

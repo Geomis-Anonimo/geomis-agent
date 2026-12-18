@@ -17,6 +17,15 @@ export interface Turn {
   events: Record<string, number>;
   /** Erro que veio no corpo/stream mesmo com HTTP 200. */
   streamError?: unknown;
+  /** Tokens da rodada, quando o provedor informa (no stream, só com stream_options.include_usage). `cost` = custo real (OpenRouter). */
+  usage?: { inputTokens?: number; outputTokens?: number; costUsd?: number };
+}
+
+/** Lê o campo `usage` de uma resposta ou chunk da Chat Completions (só números). */
+export function readUsage(raw: unknown): Turn["usage"] {
+  if (!isObj(raw)) return undefined;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+  return { inputTokens: num(raw.prompt_tokens), outputTokens: num(raw.completion_tokens), costUsd: num(raw.cost) };
 }
 
 type Obj = Record<string, unknown>;
@@ -53,6 +62,7 @@ export async function collectStream(stream: AsyncIterable<unknown>, onText?: (te
     if (!isObj(raw)) { count("invalido"); continue; }
     if (raw.error !== undefined) { count("erro"); turn.streamError = raw.error; break; }
     count("chunk");
+    if (isObj(raw.usage)) turn.usage = readUsage(raw.usage);
     const choice = Array.isArray(raw.choices) ? raw.choices[0] : undefined;
     if (!isObj(choice)) { count("sem_choices"); continue; }
     const delta = isObj(choice.delta) ? choice.delta : {};
@@ -93,6 +103,7 @@ export function turnFromResponse(response: unknown): Turn {
   const turn: Turn = { text: "", calls: [], finishReason: null, events: {} };
   if (!isObj(response)) { turn.streamError = "resposta fora do formato"; return turn; }
   if (response.error !== undefined) { turn.streamError = response.error; turn.events.erro = 1; return turn; }
+  if (isObj(response.usage)) turn.usage = readUsage(response.usage);
   const choice = Array.isArray(response.choices) ? response.choices[0] : undefined;
   if (!isObj(choice)) { turn.events.sem_choices = 1; return turn; }
   const msg = isObj(choice.message) ? choice.message : {};

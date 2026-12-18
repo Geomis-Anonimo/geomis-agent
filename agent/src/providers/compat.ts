@@ -7,12 +7,14 @@ import { systemPrompt } from "../prompt.js";
 import { trackStep } from "../steps.js";
 import { executeTool, toolsConfigured } from "../tools.js";
 import {
+  addUsage,
   dataUrl,
   geminiEffort,
   OFFICIAL_BASE_URL,
   type ChatCompletionsProvider,
   type ChatRequest,
   type ChatResult,
+  type Usage,
 } from "../types.js";
 
 /** Rodadas de ferramenta por mensagem (o backend também limita em 25 chamadas). */
@@ -139,10 +141,12 @@ export async function runChatCompletions(
     toolsSent: tools.length,
     promptChars: system.length + req.history.reduce((n, m) => n + m.content.length, 0) + req.text.length,
   });
+  const usage: Usage = { inputTokens: 0, outputTokens: 0 };
   const done = (r: ChatResult, outcome: NonNullable<ChatDiag["outcome"]>, error?: string): ChatResult => {
     diag.outcome = outcome;
     if (error) diag.error = error;
-    return req.diagnostic ? { ...r, diag } : r;
+    const comUso = { ...r, usage };
+    return req.diagnostic ? { ...comUso, diag } : comUso;
   };
 
   try {
@@ -158,6 +162,8 @@ export async function runChatCompletions(
         // senão modelos que raciocinam gastam tudo pensando e a resposta vem vazia (finish_reason=length).
         ...(provider === "gemini" && req.effort ? { reasoning_effort: geminiEffort(req.effort) } : {}),
         max_tokens: provider === "gemini" ? 16000 : 4000,
+        // No stream, o uso só vem se pedido (Métricas, REGRAS.md 22)
+        ...(stream ? { stream_options: { include_usage: true } } : {}),
       };
       let turn: Turn;
       try {
@@ -184,6 +190,7 @@ export async function runChatCompletions(
         if (typeof st === "number" && !inBody) r.status = st;
         throw err;
       }
+      addUsage(usage, turn.usage);
       r.events = turn.events;
       r.finishReason = turn.finishReason;
       r.textChars = turn.text.length;

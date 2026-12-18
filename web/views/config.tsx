@@ -16,6 +16,7 @@ const EVENTS: { id: NotifyRule["event"]; label: string; desc: string }[] = [
   { id: "ALERTA", label: "Monitoramentos", desc: "Palavra-chave ou menção num grupo monitorado" },
   { id: "APROVACAO", label: "Aprovações", desc: "O agente pediu para executar algo sensível" },
   { id: "EVOLUCAO", label: "Evoluções", desc: "Fim de cada rodada de um pedido de evolução e a atualização da documentação do agente" },
+  { id: "METRICAS", label: "Métricas", desc: "Anomalia detectada no sistema (só para o admin)" },
 ];
 const CHANNELS: { id: NotifyRule["channel"]; label: string }[] = [
   { id: "WHATSAPP", label: "WhatsApp" },
