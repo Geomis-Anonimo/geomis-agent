@@ -36,7 +36,7 @@ jobs:
           echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/geomis-${{ matrix.app }}" >> "$GITHUB_OUTPUT"
           echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.app }}
           load: true
