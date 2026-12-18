@@ -10,7 +10,7 @@ Anomalias (admin): a cada 30 s o sistema lê CPU, memória, disco, rede, requisi
 Claude Code (admin, estimativa): soma os tokens dos registros locais e mostra sessão de 5 h, semana e Opus, com o reset da sessão e o aviso de ritmo ("100% às 19:52, reset às 20:20"). Limites e reset semanal são informados pelo dono; sem acesso aos registros, o cartão diz "sem dados" e o motivo.
 
 ## Histórico
-Visual refeito conforme a referência aprovada (blocos de ícone, trilhas de circuito, abas segmentadas, detalhe do nó na própria tela), sem mudar dados nem regras.
+Visual refeito conforme a referência aprovada (blocos de ícone, trilhas de circuito, abas segmentadas, detalhe do nó na própria tela), sem mudar dados nem regras. Corrigida a rota do detalhe do nó "ia" (Provedores de IA), que o BFF recusava com "Rota não permitida".
 
 ## Regras
 Só contagens e metadados, nada sai do servidor. Consumo de IA isolado por dono; infraestrutura só para o admin. Retenção: bruto 7 dias, por minuto 30 dias, por hora 1 ano (configurável). Se o registro falhar, a chamada de IA segue normalmente. Detalhes e fórmulas em docs/metricas-regras.md e REGRAS.md seção 22.
