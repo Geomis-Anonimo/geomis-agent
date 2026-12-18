@@ -126,3 +126,20 @@ test("outros provedores seguem sem stream e com o esquema original", async (t) =
   const sent = f.bodies[0]!.tools as { function: { parameters: unknown } }[];
   assert.deepEqual(sent[0]!.function.parameters, { type: "object", additionalProperties: false, properties: {} });
 });
+
+test("painel ouvindo (onEvent): DeepSeek também vai em stream; texto e etapas chegam antes do fim", async (t) => {
+  const f = await fake((_body, n) => n === 1
+    ? { sse: [sse({ choices: [{ delta: { content: "Vou ver. " } }] }), sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "listar_tarefas", arguments: "{}" } }] } }] }), sse({ choices: [{ delta: {}, finish_reason: "tool_calls" }] }), "[DONE]"] }
+    : { sse: [sse({ choices: [{ delta: { content: "Você tem " } }] }), sse({ choices: [{ delta: { content: "3 tarefas." } }] }), sse({ choices: [{ delta: {}, finish_reason: "stop" }] }), "[DONE]"] });
+  t.after(f.close);
+  const events: unknown[] = [];
+  const r = await run(f.url, { provider: "deepseek", model: "deepseek-chat", onEvent: (e: unknown) => events.push(e) });
+  assert.equal(r.reply, "Você tem 3 tarefas.");
+  assert.equal(f.bodies[0]!.stream, true);
+  // (o estado final da etapa depende do servidor de ferramentas deste arquivo; aqui importa a ordem e que haja um fim)
+  const ev = events as { t: string; text?: string; id?: string; state?: string }[];
+  assert.deepEqual(ev.slice(0, 2), [{ t: "delta", text: "Vou ver. " }, { t: "step", id: "c1", label: "listar tarefas", state: "start" }]);
+  assert.equal(ev[2]!.t, "step");
+  assert.ok(ev[2]!.state === "ok" || ev[2]!.state === "erro");
+  assert.deepEqual(ev.slice(3), [{ t: "delta", text: "Você tem " }, { t: "delta", text: "3 tarefas." }]);
+});

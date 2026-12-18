@@ -7,8 +7,16 @@ Gemini: o chat usa o endpoint compatível com a OpenAI, em stream. O esquema das
 
 Diagnóstico do chat (Configurações → Diagnóstico do chat): desligado por padrão; o dono liga por 1 hora (desliga sozinho ou no botão). Cada chamada ao provedor gera um registro com data/hora, provedor, modelo, endereço sem chave, ferramentas enviadas, tamanho do prompt, status HTTP, eventos do stream, finish_reason, nomes das ferramentas e o erro resumido. Nunca guarda chave, segredos nem o texto das mensagens. Os registros ficam só em memória, somem em 24 h ou no botão "Apagar registros", só o dono vê os próprios, e a tela filtra por provedor e copia tudo para colar no chat. Vale para todos os provedores.
 
+Resposta ao vivo: a resposta do agente é gerada no backend, em segundo plano, e não depende da aba aberta. O painel acompanha por stream (SSE): o texto aparece enquanto é gerado, em todos os provedores (Claude, OpenAI, Gemini e DeepSeek, além do compatível), e cada ferramenta chamada vira uma linha de status atualizada ao vivo (🔧 em andamento, ✅ concluída, ⚠️ com erro), com o texto escrito entre as ferramentas aparecendo na hora. Ao terminar, as etapas ficam recolhidas em "Ver etapas (N)" acima da resposta, e ficam gravadas na conversa. Cada conversa tem o próprio turno: dá para trocar de conversa ou abrir outra sem cancelar nem misturar nada; ao voltar, o painel mostra o que já foi gerado e continua ao vivo, sem duplicar, ou mostra a resposta final se já terminou. Se a conexão cair, o painel reconecta sozinho (com espera crescente) e, em último caso, consulta a cada poucos segundos. Nos Recentes, a conversa respondendo mostra "respondendo…" e a que terminou sem ser vista mostra "nova". Sem nenhum texto ou etapa por 5 minutos, o turno é encerrado com "⚠️ O agente não respondeu a tempo." (nunca os três pontinhos para sempre).
+
+Causa do problema antigo: a resposta ia numa única requisição HTTP que ficava aberta até o fim do turno (até 5 minutos, passando por navegador, Next e backend). Qualquer queda ou timeout no caminho perdia a entrega, embora o backend gravasse a resposta depois; e, ao trocar de conversa, a tela só relia as mensagens se ainda estivesse na conversa de origem, então a resposta só aparecia ao recarregar. Execuções longas com muitas ferramentas estouravam o limite de 5 minutos da conexão.
+
 ## Histórico
-O aviso "Conexão com o provedor … não foi estabelecida" (ex.: Gemini) passou a informar o motivo curto da falha de rede.
+Resposta do agente em segundo plano com streaming ao vivo, etapas de ferramenta, reconexão, indicadores nos Recentes e tempo limite de segurança. Reentrega depois de falha de SSH no deploy da homologação, sem mudança de comportamento.
+
+## Regras
+Uma resposta por vez em cada conversa; conversas diferentes respondem em paralelo. A geração é do backend: fechar a aba ou trocar de conversa não a interrompe (só o botão Parar). Reconectar usa o último evento recebido, sem duplicar nem pular trechos.
 
 ## Limitações conhecidas
+O texto parcial e as etapas ficam só na memória do backend até o fim do turno (1 hora depois, some da memória): se o backend reiniciar no meio de uma resposta, ela se perde. O indicador "nova" também some num reinício. Durante o stream, o texto mostra marcadores de segredo (<secret_n>) como o modelo escreveu; a resposta final já vem com os valores. DeepSeek e provedor compatível só usam stream quando o painel está acompanhando (no WhatsApp seguem sem stream).
 Painel de uso por provedor (tokens, custo, requisições, limites) ainda não existe.

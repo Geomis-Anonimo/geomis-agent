@@ -4,6 +4,7 @@ import { endpointOf, newDiag, newRound, safeText, type ChatDiag } from "../diag.
 import { geminiParameters, selectGeminiTools } from "../geminiSchema.js";
 import { callToMessage, collectStream, emptyReason, turnFromResponse, type Turn } from "./chatTurn.js";
 import { systemPrompt } from "../prompt.js";
+import { trackStep } from "../steps.js";
 import { executeTool, toolsConfigured } from "../tools.js";
 import {
   dataUrl,
@@ -100,7 +101,8 @@ export async function runChatCompletions(
   const useTools = Boolean(req.runId) && req.tools.length > 0 && toolsConfigured();
   const { tools, dropped } = buildTools(req, provider, useTools);
   const offered = new Set(tools.map((t) => t.type === "function" ? t.function.name : ""));
-  const stream = provider === "gemini";
+  // Gemini sempre em stream; com o painel ouvindo (onEvent), todos os provedores: o texto aparece enquanto é gerado
+  const stream = provider === "gemini" || Boolean(req.onEvent);
 
   let host: string | undefined;
   try {
@@ -160,7 +162,7 @@ export async function runChatCompletions(
           const { data, response } = await client.chat.completions.create({ ...params, stream: true }, { signal: req.signal }).withResponse();
           r.status = response.status;
           try {
-            turn = await collectStream(data);
+            turn = await collectStream(data, req.onEvent ? (text) => req.onEvent!({ t: "delta", text }) : undefined);
           } catch (e) {
             if (e instanceof SyntaxError) throw new Error(`resposta do provedor com trecho inválido (${e.message})`);
             throw e;
@@ -223,9 +225,14 @@ export async function runChatCompletions(
           } catch {
             args = null;
           }
-          output = args === null
-            ? "Argumentos inválidos (JSON malformado)."
-            : (await executeTool(req.runId!, call.name, args)).text;
+          if (args === null) {
+            output = "Argumentos inválidos (JSON malformado).";
+          } else {
+            const end = trackStep(req, call.id, call.name, args);
+            const r = await executeTool(req.runId!, call.name, args);
+            end(!r.isError);
+            output = r.text;
+          }
         }
         messages.push({
           role: "tool",

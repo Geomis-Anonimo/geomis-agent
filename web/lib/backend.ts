@@ -9,10 +9,11 @@ const SERVICE_TOKEN = process.env.SERVICE_TOKEN ?? "";
  */
 export async function backendFetch(
   path: string,
-  init: RequestInit & { token?: string; userAgent?: string | null; timeoutMs?: number } = {},
+  init: RequestInit & { token?: string; userAgent?: string | null; timeoutMs?: number; clientSignal?: AbortSignal } = {},
 ) {
   if (SERVICE_TOKEN.length < 32) throw new Error("SERVICE_TOKEN ausente ou curto");
-  const { token, userAgent, headers, timeoutMs, ...rest } = init;
+  const { token, userAgent, headers, timeoutMs, clientSignal, ...rest } = init;
+  const timeout = AbortSignal.timeout(timeoutMs ?? 30_000);
   return fetch(`${BACKEND_URL}${path}`, {
     ...rest,
     cache: "no-store",
@@ -23,7 +24,7 @@ export async function backendFetch(
       ...(userAgent ? { "User-Agent": userAgent.slice(0, 250) } : {}),
       ...headers,
     },
-    signal: AbortSignal.timeout(timeoutMs ?? 30_000),
+    signal: clientSignal ? AbortSignal.any([timeout, clientSignal]) : timeout,
   });
 }
 

@@ -45,7 +45,7 @@ function mergeExtra(into: Record<string, unknown> | undefined, add: Record<strin
  * Junta os pedaços do stream. Cuidados com o Gemini: várias chamadas chegam com o mesmo `index`, o id pode vir vazio e a
  * thought_signature vem em `extra_content`. Erro dentro do stream (chunk com `error`) é devolvido em `streamError`.
  */
-export async function collectStream(stream: AsyncIterable<unknown>): Promise<Turn> {
+export async function collectStream(stream: AsyncIterable<unknown>, onText?: (text: string) => void): Promise<Turn> {
   const turn: Turn = { text: "", calls: [], finishReason: null, events: {} };
   const slots = new Map<number, TurnCall>();
   const count = (k: string) => { turn.events[k] = (turn.events[k] ?? 0) + 1; };
@@ -56,7 +56,7 @@ export async function collectStream(stream: AsyncIterable<unknown>): Promise<Tur
     const choice = Array.isArray(raw.choices) ? raw.choices[0] : undefined;
     if (!isObj(choice)) { count("sem_choices"); continue; }
     const delta = isObj(choice.delta) ? choice.delta : {};
-    if (typeof delta.content === "string" && delta.content) { turn.text += delta.content; count("texto"); }
+    if (typeof delta.content === "string" && delta.content) { turn.text += delta.content; count("texto"); onText?.(delta.content); }
     if (Array.isArray(delta.tool_calls)) {
       for (const d of delta.tool_calls) {
         if (!isObj(d)) continue;

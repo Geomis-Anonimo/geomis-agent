@@ -7,6 +7,7 @@ import com.geomis.tools.RunRegistry;
 import com.geomis.tools.ToolCatalog;
 import com.geomis.usuarios.Atual;
 import com.geomis.usuarios.UsuarioService;
+import tools.jackson.databind.json.JsonMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
@@ -14,6 +15,9 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -40,6 +44,15 @@ public class AgentClient {
         boolean failed() { return Boolean.TRUE.equals(error); }
         boolean limit() { return Boolean.TRUE.equals(limitReached); }
     }
+
+    /** Quem acompanha uma execução ao vivo (painel): texto aos pedaços e etapas de ferramenta (REGRAS.md 11.5). */
+    public interface Events {
+        void delta(String text);
+        /** state: start | ok | erro */
+        void step(String id, String label, String state);
+    }
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     /** Conversas em que o dono clicou em "Parar" e a execução ainda não terminou. */
     private final Set<String> parando = ConcurrentHashMap.newKeySet();
@@ -100,6 +113,12 @@ public class AgentClient {
      *               Nunca entram no histórico (só a marca no texto) nem em mensagens anteriores.
      */
     public String chat(String conversationId, String text, String context, String channel, List<ImageService.Loaded> images) {
+        return chat(conversationId, text, context, channel, images, null);
+    }
+
+    /** @param events quando não é null, o agente responde em stream e cada pedaço de texto e cada etapa chegam aqui na hora. */
+    public String chat(String conversationId, String text, String context, String channel, List<ImageService.Loaded> images,
+                       Events events) {
         String actor = Atual.email();
         String nome = usuarios.nome(actor);
         AgentConversation conv = conversations.getOrCreate(conversationId);
@@ -118,14 +137,15 @@ public class AgentClient {
         String prompt = mascara.ocultar(prompt0);
 
         parando.remove(conversationId);
-        ChatResponse res = call(conv, acesso.get(), actor, nome, prompt, history, mascara, true, channel, images);
-        if (parando.remove(conversationId)) return interrompida(conversationId);
+        abortadas.remove(conversationId);
+        ChatResponse res = call(conv, acesso.get(), actor, nome, prompt, history, mascara, true, channel, images, events);
+        { String cut = cortada(conversationId); if (cut != null) return cut; }
 
         // Sessão do Claude perdida (ex.: volume apagado): tenta de novo só com o histórico do Postgres
         if (res.failed() && !res.limit() && "claude".equals(conv.getProvider()) && conv.getClaudeSessionId() != null) {
             log.info("Retomada da sessão do Claude falhou; usando o histórico do Geomis");
-            res = call(conv, acesso.get(), actor, nome, prompt, history, mascara, false, channel, images);
-            if (parando.remove(conversationId)) return interrompida(conversationId);
+            res = call(conv, acesso.get(), actor, nome, prompt, history, mascara, false, channel, images, events);
+            { String cut = cortada(conversationId); if (cut != null) return cut; }
         }
 
         String notice = "";
@@ -136,8 +156,8 @@ public class AgentClient {
             if (fb.isPresent() && fbAcesso.isPresent()) {
                 String from = conv.getModelAlias();
                 AgentConversation switched = conversations.setModel(conversationId, fb.get().alias());
-                res = call(switched, fbAcesso.get(), actor, nome, prompt, history, mascara, false, channel, images);
-                if (parando.remove(conversationId)) return interrompida(conversationId);
+                res = call(switched, fbAcesso.get(), actor, nome, prompt, history, mascara, false, channel, images, events);
+                { String cut = cortada(conversationId); if (cut != null) return cut; }
                 notice = "⚠️ Limite do " + from + " atingido. Continuei com " + fb.get().alias()
                         + " (a conversa foi junto). Para voltar: /definir-modelo " + from + "\n\n";
             }
@@ -155,6 +175,18 @@ public class AgentClient {
         String reply = cofre.abrir(conversationId).revelar(res.reply());
         conversations.append(conversationId, "assistant", reply, res.provider(), res.model());
         return notice + reply;
+    }
+
+    /** Execuções encerradas por tempo limite (abortar): o chat devolve o aviso sem gravar nada e sem tentar de novo. */
+    private final Set<String> abortadas = ConcurrentHashMap.newKeySet();
+    static final String ABORTADA = "⚠️ O agente não respondeu a tempo.";
+
+    /** Null = a execução seguiu normal; senão, o texto de quem a cortou ("Parar" do dono grava o aviso; tempo limite, não). */
+    private String cortada(String conversationId) {
+        boolean abort = abortadas.remove(conversationId);
+        boolean stop = parando.remove(conversationId);
+        if (abort) return ABORTADA;
+        return stop ? interrompida(conversationId) : null;
     }
 
     static final String INTERROMPIDA = "⏹ Interrompido a pedido do usuário.";
@@ -198,7 +230,7 @@ public class AgentClient {
     private ChatResponse call(AgentConversation conv, CredencialService.Acesso acesso, String actor, String nome,
                               String text, List<ConversationService.HistoryItem> history,
                               CofreDeSegredos.Mascara mascara, boolean resumeSession, String channel,
-                              List<ImageService.Loaded> images) {
+                              List<ImageService.Loaded> images, Events events) {
         Map<String, Object> body = new HashMap<>();
         body.put("text", text);
         body.put("provider", conv.getProvider());
@@ -242,7 +274,9 @@ public class AgentClient {
         if (!workState.isEmpty()) body.put("workState", mascara.ocultar(workState));
 
         try {
-            ChatResponse res = http.post().uri("/v1/chat")
+            if (events != null) body.put("stream", true);
+            ChatResponse res = events != null ? postStream(body, events)
+                    : http.post().uri("/v1/chat")
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(body)
                     .retrieve().body(ChatResponse.class);
@@ -261,5 +295,63 @@ public class AgentClient {
         } finally {
             runs.close(run.id());
         }
+    }
+
+    /** Chat em stream: o agente manda uma linha JSON por evento (delta, step, ping) e, no fim, o result. */
+    private ChatResponse postStream(Map<String, Object> body, Events events) {
+        return http.post().uri("/v1/chat").contentType(MediaType.APPLICATION_JSON).body(body).exchange((rq, rs) -> {
+            if (rs.getStatusCode().isError()) throw new IllegalStateException("agente respondeu HTTP " + rs.getStatusCode().value());
+            return lerStream(new BufferedReader(new InputStreamReader(rs.getBody(), StandardCharsets.UTF_8)), events);
+        });
+    }
+
+    /** Lê as linhas do stream do agente; devolve o result (null se a conexão acabou antes dele). */
+    static ChatResponse lerStream(BufferedReader in, Events events) throws java.io.IOException {
+        ChatResponse result = null;
+        try (in) {
+            for (String line; (line = in.readLine()) != null; ) {
+                if (line.isBlank()) continue;
+                Map<?, ?> m;
+                try {
+                    m = JSON.readValue(line, Map.class);
+                } catch (RuntimeException e) {
+                    continue; // linha que não é JSON: ignora, o resto do stream segue
+                }
+                switch (String.valueOf(m.get("t"))) {
+                    case "delta" -> { if (m.get("text") instanceof String t) events.delta(t); }
+                    case "step" -> {
+                        if (m.get("id") instanceof String id) {
+                            events.step(id, m.get("label") instanceof String l ? l : "", m.get("state") instanceof String st ? st : "start");
+                        }
+                    }
+                    case "result" -> {
+                        @SuppressWarnings("unchecked") Map<String, Object> diag = m.get("diag") instanceof Map<?, ?> d ? (Map<String, Object>) d : null;
+                        result = new ChatResponse(m.get("reply") instanceof String r ? r : null,
+                                m.get("provider") instanceof String p ? p : null, m.get("model") instanceof String mo ? mo : null,
+                                m.get("sessionId") instanceof String sid ? sid : null,
+                                m.get("limitReached") instanceof Boolean b ? b : null, m.get("error") instanceof Boolean e ? e : null, diag);
+                    }
+                    default -> { } // ping (keep-alive)
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Encerra a execução em andamento sem marcar como "Parar" do dono (tempo limite): fecha o run e manda o agente abortar.
+     * A resposta que ainda chegar depois disso é ignorada pelo turno, que já terminou.
+     */
+    public void abortar(String actor, String conversationId) {
+        runs.byConversation(actor, conversationId).ifPresent(run -> {
+            abortadas.add(conversationId);
+            runs.close(run.id());
+            try {
+                http.post().uri("/v1/cancel").contentType(MediaType.APPLICATION_JSON)
+                        .body(Map.of("runId", run.id())).retrieve().toBodilessEntity();
+            } catch (Exception e) {
+                log.warn("Não consegui avisar o agente para abortar: {}", e.getClass().getSimpleName());
+            }
+        });
     }
 }

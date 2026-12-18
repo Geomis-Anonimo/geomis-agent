@@ -130,6 +130,12 @@ public class ConversationService {
         append(conversationId, role, content, provider, model, null);
     }
 
+    /** Guarda as etapas (JSON) na última resposta do agente desta conversa (REGRAS.md 11.5). */
+    @Transactional
+    public void guardarEtapas(String conversationId, String json) {
+        messages.findFirstByConversationIdAndRoleOrderByIdDesc(conversationId, "assistant").ifPresent(m -> m.setSteps(json));
+    }
+
     // ---------- conversas do painel (Recentes) ----------
 
     /**

@@ -460,6 +460,30 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   só papéis `user`/`assistant` (mensagem com outro papel é descartada, para não injetar instrução de sistema).
 - Chaves dos provedores só no container do agente.
 
+### 11.5 Resposta ao vivo no painel (turno em segundo plano)
+- **O turno é do backend, não da aba.** `POST /api/agent/chat` não espera mais o fim: confere tudo, abre o **turno** da conversa (`ChatTurnStore`) e devolve na hora
+  `{conversation, started: true}`. A geração roda em outra thread (`ChatTurnService`, até 32 conversas em paralelo) e continua se a aba fechar, a conexão cair ou o dono trocar de conversa.
+  **Uma resposta por vez em cada conversa** (outra mensagem na mesma conversa enquanto responde = erro claro); conversas diferentes não se bloqueiam.
+  O WhatsApp não muda: continua chamando `AgentClient.chat` direto, sem stream.
+- **Streaming do agente ao backend:** com `stream: true` em `POST /v1/chat`, o agente responde em NDJSON (`agent/src/stream.ts`): `delta` (texto), `step` (etapa de ferramenta: `id`, `label`, `state` = start|ok|erro),
+  `ping` a cada 10 s (keep-alive) e, no fim, `result` (o mesmo corpo da resposta sem stream). Se o backend fechar a conexão, o agente aborta a execução. Sem `stream`, tudo como antes.
+  - **Todos os provedores:** Claude (Agent SDK com `includePartialMessages`: `text_delta`), OpenAI (Responses API com `stream: true`: `response.output_text.delta`), Gemini, DeepSeek e compat (Chat Completions em stream; com o painel ouvindo, DeepSeek e compat também passam a usar stream). Nenhum provedor ficou sem streaming.
+  - Etapas: um rótulo curto (nome da ferramenta humanizado + uma dica curta como caminho/título, nunca o conteúdo) em `agent/src/steps.ts`. O texto que o modelo escreve entre ferramentas também é enviado na hora.
+- **O que o backend guarda do turno (só em memória, 1 h depois do fim):** eventos numerados (`seq`), a linha do tempo (textos e etapas), quem mandou, não lida. Passando de 20.000 eventos, só o evento final é garantido (ele leva a resposta completa).
+  A resposta final continua indo para `conversation_message`; as **etapas** vão junto na coluna `steps` (JSON, migração V26) e o painel as mostra recolhidas em "Ver etapas (N)" acima da resposta. Aviso ⚠️ e "Interrompido" também ficam gravados na conversa.
+  Se o backend reiniciar no meio do turno, a execução se perde (o texto parcial não é gravado no Postgres antes do fim).
+- **Acompanhar:** `GET /api/agent/conversations/{id}/stream?after=N` (SSE; `id: <seq>`, eventos `delta`/`step`/`done`; `: ping` a cada 15 s; fecha sozinho depois do `done` ou de ~4 min com `event: reconnect`; `event: idle` se não há turno)
+  e `GET /api/agent/conversations/{id}/turn?after=N` (JSON, para polling). Ambos exigem acesso à conversa (dono/compartilhada) e passam pelo BFF; o stream não é bufferizado.
+  `after` = último `seq` recebido: quem reconecta recebe o já gerado depois dele e a continuação, **sem duplicar nem pular**; o painel também ignora `seq` repetido.
+- **Painel (`web/lib/turn.ts`, `web/lib/follow-turn.ts`, `chat.tsx`):** cada conversa tem o próprio acompanhamento. Trocar de conversa só solta o da tela (a geração segue); ao voltar, o painel pede o turno de novo, mostra o texto e as etapas já gerados e continua ao vivo;
+  se já terminou, relê as mensagens e mostra a resposta. Queda: reconecta com espera crescente (1, 2, 4, 8 s…); sem resposta do SSE por 45 s conta como queda; após 4 falhas seguidas passa a **consultar a cada 3 s** (`/turn`);
+  20 consultas seguidas falhando = "Perdi a conexão com o servidor" (nunca três pontinhos para sempre). Os três pontinhos só aparecem até chegar o primeiro texto ou etapa.
+- **Recentes:** `GET /api/agent/conversations` traz `running` (respondendo agora) e `unread` (resposta nova que o dono ainda não viu; só para quem mandou; some ao abrir a conversa). A lista mostra "respondendo…" e "nova" e se atualiza a cada 4 s enquanto há resposta em andamento. `unread` só existe em memória (some se o backend reiniciar).
+- **Tempo limite de segurança:** um vigia (`ChatTurnService.vigiar`, a cada 15 s) encerra o turno sem nenhum evento de texto ou etapa por `geomis.chat-idle-timeout` (padrão **5 min**; o `ping` do agente não conta, para detectar provedor travado): aborta a execução no agente
+  e a conversa recebe `⚠️ O agente não respondeu a tempo.` (gravado). Uma resposta que chegar atrasada depois disso é descartada.
+- Gateway de segredos (seção 21): o texto ao vivo mostra os marcadores `<secret_n>` como o modelo os escreveu; ao terminar, a resposta final (com os valores revelados) substitui o texto da tela.
+- Limitações: texto parcial e etapas não sobrevivem a reinício do backend; as etapas guardadas mostram os marcadores `<secret_n>` do texto entre ferramentas; cada aba abre uma conexão SSE por conversa acompanhada (limite de ~6 conexões por origem em HTTP/1.1).
+
 ## 12. Skills internas e MCPs
 
 ### 12.1 O que é cada coisa
@@ -621,7 +645,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - Cada bloco de código (```) nas respostas e nos documentos tem seu próprio botão "Copiar código" no canto (copia só o código do bloco).
 
 ### 13.2.4 Várias conversas ao mesmo tempo e botão Parar
-- Cada conversa espera a própria resposta: com uma "pensando", dá para trocar de conversa, abrir "Nova" ou escolher outra em Recentes e conversar lá; a resposta aparece na conversa certa (na lista de Recentes, a que está respondendo mostra "…"). Só é bloqueado enviar outra mensagem **na mesma** conversa enquanto ela responde.
+- Cada conversa espera a própria resposta: com uma "pensando", dá para trocar de conversa, abrir "Nova" ou escolher outra em Recentes e conversar lá; a resposta aparece na conversa certa (na lista de Recentes, a que está respondendo mostra "respondendo…" e a que terminou sem ser vista, "nova"; ver 11.5). Só é bloqueado enviar outra mensagem **na mesma** conversa enquanto ela responde.
 - Enquanto responde, o botão Enviar vira **Parar** (quadrado vermelho). `POST /api/agent/conversations/{id}/stop` (BFF liberado): só quem mandou a mensagem consegue parar (o run é do ator). O backend fecha o run (as ferramentas deixam de rodar), o agente aborta a chamada ao modelo (`POST /v1/cancel` por `runId`; no Claude, `abortController`) e a conversa recebe "⏹ Interrompido a pedido do usuário." (sem tentar reserva nem repetir). O texto enviado volta para a caixa para corrigir. Ações já executadas por ferramentas antes do clique não são desfeitas.
 
 ### 13.2.3 Imagens no chat
@@ -941,6 +965,9 @@ O que continua garantido (repositório privado no plano gratuito: **não há pro
   privada (`HML_SSO_PRIVATE_KEY`); a homologação só a pública (`HML_SSO_PUBLIC_KEY`) e confere em `/auth/hml-sso`.
   Mesmo lendo a chave da homologação, um PR não forja entrada em lugar nenhum. Sem a chave pública, a rota responde 404.
 - Deploy por uma **chave SSH separada**, forçada a `~/deploy-geomis-hml.sh` (só mexe no `geomis-hml`).
+- Se o SSH não conectar ao **subir** a homologação (6 tentativas), o passo só avisa (`::warning::`) e o pedido
+  vira "pronto" para aprovar, sem ter visto a homologação. Erro do script na VPS (código diferente de 255) e falha ao
+  **desligar** continuam falhando.
 - `geomis-agent-hml`, `hml`, `homolog`, `homologacao`, `staging` e `preview` são nomes reservados dos Sites.
 
 ### 18.5 Voltar versão (`voltar.yml`)
