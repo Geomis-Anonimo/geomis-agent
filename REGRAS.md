@@ -422,6 +422,23 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   429 → "Limite de requisições atingido no provedor X"; modelo inexistente → "Modelo Y não disponível no provedor X";
   timeout/rede → "Conexão com o provedor X não foi estabelecida (motivo curto: DNS, saída de rede bloqueada, tempo esgotado, redirecionamento recusado ou conexão interrompida)"; outros → "Erro HTTP <código> no provedor X: <resumo>".
   O resumo é curto (200 caracteres) e passa por `redact`: a chave e tokens nunca aparecem em mensagem nem em log.
+- **Limites mapeados** (`classifyProviderError` em `agent/src/errors.ts`; o backend põe o ⚠️ na frente; reset no fuso do dono):
+
+  | Provedor | Sinal recebido | Mensagem no chat |
+  |---|---|---|
+  | Claude (assinatura) | texto `usage limit reached\|<epoch>`, "You've hit your limit · resets 5pm", ou `rate_limit_event` rejeitado (reset e utilização) | `Limite de uso atingido no provedor Anthropic (Claude) (N% usado). Libera às 17:00` |
+  | Claude (API) | 429 `rate_limit_error` (+ `Retry-After`) | `Limite de requisições atingido ... (429 rate_limit_error). Tente de novo em 42 s` |
+  | Claude | 529 `overloaded_error`, ou `overloaded` na mensagem do assistente / evento `error` no meio do stream (depois do HTTP 200) | `O provedor ... está sobrecarregado (529 overloaded_error). Tente de novo em instantes` |
+  | Claude | crédito (`billing_error`) | `Saldo ou crédito insuficiente ...` |
+  | Gemini | 429 `RESOURCE_EXHAUSTED` (quotaId com `PerMinute`/`PerDay`, `retryDelay`), também como chunk `error` no stream com HTTP 200 | `Cota por minuto de tokens esgotada ... (429 RESOURCE_EXHAUSTED). Tente de novo em 34 s` / `Cota diária de requisições esgotada ...` |
+  | Gemini | 503 `UNAVAILABLE` | sobrecarregado |
+  | OpenAI, DeepSeek, compat | 429 de ritmo (`tokens per min`, `Please try again in 1.2s`) | `Cota por minuto de tokens esgotada ...` ou `Limite de requisições atingido ...` |
+  | OpenAI, DeepSeek, compat | `insufficient_quota` (429), 402, erro no corpo/stream, resposta `failed` | `Saldo ou crédito insuficiente ... (429 insufficient_quota)` |
+  | Todos | sem texto, sem ferramenta e sem erro | `O provedor X não retornou resposta (motivo: finish_reason/status ...)` |
+
+  No Gemini, "quota exceeded ... billing" é cota (não saldo): só `insufficient_quota`/402 viram "saldo". Percentual e horário só aparecem quando o provedor os informa.
+- **Nenhum turno termina em branco** (todos os provedores e o backend): resposta vazia do Claude/OpenAI também vira aviso ⚠️ com o motivo; se o agente devolver texto vazio, o backend grava `⚠️ O provedor ... encerrou a resposta sem texto e sem erro` (e `FALHA` no turno do painel). O aviso é gravado na conversa (aparece depois de recarregar) e encerra o "digitando".
+- No Diagnóstico do chat (11.3.2) o erro da chamada entra com o tipo na frente (`rate:`, `credit:`, `overloaded:`, `vazio:`...), sempre por `safeText` (sem chave nem segredos).
 - O painel mostra o provedor ativo junto do modelo (botão do seletor, no chat).
 - O agente identifica erro de limite/cota/crédito e avisa o backend (`limitReached`).
 - Com `AGENT_FALLBACK_MODEL` definido (ex.: `gpt`), o Geomis troca sozinho, responde com o outro provedor

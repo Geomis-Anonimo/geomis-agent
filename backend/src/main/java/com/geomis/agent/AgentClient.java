@@ -165,9 +165,15 @@ public class AgentClient {
 
         if (res.failed()) {
             String hint = res.limit() ? "\nTroque de modelo com /definir-modelo (ex.: /definir-modelo gpt)." : "";
-            return "⚠️ " + res.reply() + hint;
+            String motivo = res.reply() == null || res.reply().isBlank() ? "O provedor devolveu erro sem detalhe." : res.reply();
+            return "⚠️ " + motivo + hint;
         }
 
+        // Nenhum turno termina em branco: sem texto e sem erro reconhecido, aviso genérico (REGRAS.md 11.3)
+        if (res.reply() == null || res.reply().isBlank()) {
+            return "⚠️ O provedor " + (res.provider() == null ? conv.getProvider() : res.provider())
+                    + " encerrou a resposta sem texto e sem erro (modelo: " + (res.model() == null ? "?" : res.model()) + ").";
+        }
         if ("claude".equals(res.provider()) && res.sessionId() != null) {
             conversations.saveClaudeSession(conversationId, res.sessionId());
         }

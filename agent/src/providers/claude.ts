@@ -3,7 +3,7 @@ import { systemPrompt } from "../prompt.js";
 import { allowedName, geomisToolServer, SERVER_NAME } from "../bridge/claudeTools.js";
 import { toolsConfigured } from "../tools.js";
 import { stepLabel } from "../steps.js";
-import { classifyProviderError } from "../errors.js";
+import { classifyProviderError, emptyReplyMessage } from "../errors.js";
 import { newDiag, newRound, safeText } from "../diag.js";
 import { historyAsTranscript, looksLikeLimit, nativeEffort, type ChatRequest, type ChatResult } from "../types.js";
 
@@ -88,6 +88,12 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
   let reply = "";
   let sessionId: string | undefined;
   let failure: string | undefined;
+  // Sinais de limite que o SDK emite antes do result: tipo do erro da mensagem do assistente, reset e uso da assinatura
+  let sdkError: string | undefined;
+  let sdkErrorText = "";
+  let resetAt: number | undefined;
+  let used: number | undefined;
+  let stopReason: string | null | undefined;
   const labels = new Map<string, string>();
   // Diagnóstico: o Claude roda pelo Agent SDK (sem endereço nem HTTP nossos); registra o que o SDK emitiu
   const diag = newDiag({
@@ -114,11 +120,30 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
       }
       const kind = message.type === "system" || message.type === "result" ? `${message.type}:${(message as { subtype?: string }).subtype ?? ""}` : message.type;
       round.events[kind] = (round.events[kind] ?? 0) + 1;
-      if (message.type === "stream_event" && req.onEvent && !message.parent_tool_use_id) {
-        const ev = message.event as { type?: string; delta?: { type?: string; text?: string } };
-        if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta" && ev.delta.text) {
+      if (message.type === "rate_limit_event") {
+        const info = message.rate_limit_info;
+        if (info.status === "rejected") {
+          resetAt = info.resetsAt ?? resetAt;
+          used = info.utilization ?? used;
+          sdkError = sdkError ?? "rate_limit";
+        }
+      }
+      if (message.type === "stream_event") {
+        const ev = message.event as { type?: string; delta?: { type?: string; text?: string }; error?: { type?: string; message?: string } };
+        // Erro no meio do stream, depois do HTTP 200 (ex.: overloaded_error): vira falha como qualquer outra
+        if (ev.type === "error" && !message.parent_tool_use_id) {
+          const t = ev.error?.type ?? "";
+          sdkError = sdkError ?? (t === "overloaded_error" ? "overloaded" : t === "rate_limit_error" ? "rate_limit" : undefined);
+          failure = `${t || "erro"}: ${ev.error?.message ?? "erro no meio da resposta"}`;
+        } else if (req.onEvent && !message.parent_tool_use_id && ev.type === "content_block_delta" && ev.delta?.type === "text_delta" && ev.delta.text) {
           req.onEvent({ t: "delta", text: ev.delta.text });
         }
+      }
+      if (message.type === "assistant" && message.error) {
+        // A API recusou a chamada (limite, sobrecarga, crédito...): o texto da mensagem é a explicação do SDK
+        sdkError = message.error;
+        const blocks = Array.isArray(message.message?.content) ? message.message.content : [];
+        sdkErrorText = blocks.map((b) => (b.type === "text" ? b.text : "")).join(" ").trim();
       }
       if (message.type === "assistant" && Array.isArray(message.message?.content)) {
         for (const b of message.message.content) {
@@ -140,7 +165,8 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
       }
       if (message.type === "result") {
         round.finishReason = message.subtype;
-        if (message.subtype === "success" && !message.is_error) {
+        stopReason = message.stop_reason;
+        if (message.subtype === "success" && !message.is_error && !sdkError) {
           reply = message.result;
         } else {
           failure =
@@ -152,11 +178,16 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
     failure = e instanceof Error ? e.message : String(e);
   }
 
+  // Erro do SDK sem result de erro (ou result com texto vazio): usa o texto da mensagem do assistente
+  if (failure === undefined && sdkError && sdkError !== "max_output_tokens") failure = sdkErrorText || sdkError;
+  else if (failure !== undefined && sdkErrorText && !failure.trim()) failure = sdkErrorText;
   if (failure !== undefined) {
-    const c = classifyProviderError("claude", failure, { model: req.model, apiKey: req.apiKey });
-    const limit = c.limit || looksLikeLimit(failure);
+    // O SDK costuma repetir a explicação (com o horário de reset) no texto do assistente: junta para o classificador achar
+    const text = sdkErrorText && !failure.includes(sdkErrorText) ? `${failure} ${sdkErrorText}` : failure;
+    const c = classifyProviderError("claude", text, { model: req.model, apiKey: req.apiKey, sdkError, resetAt, used });
+    const limit = c.limit || looksLikeLimit(text);
     round.status = c.status;
-    round.error = safeText(failure, req.apiKey);
+    round.error = safeText(`${c.kind}${sdkError ? `/${sdkError}` : ""}: ${text}`, req.apiKey);
     diag.error = round.error;
     return withDiag({
       reply: c.message,
@@ -167,5 +198,12 @@ export async function runClaude(req: ChatRequest): Promise<ChatResult> {
       error: true,
     });
   }
-  return withDiag({ reply: reply.trim() || "Sem resposta.", provider: "claude", model: req.model, sessionId });
+  if (!reply.trim()) {
+    // Nenhum turno termina em branco: sem texto e sem erro reconhecido, aviso com o motivo
+    const motivo = `${round.finishReason ?? "sem result"}${stopReason ? `, stop_reason: ${stopReason}` : ""}`;
+    round.error = `vazio: ${motivo}`;
+    diag.error = round.error;
+    return withDiag({ reply: emptyReplyMessage("claude", motivo), provider: "claude", model: req.model, sessionId, error: true });
+  }
+  return withDiag({ reply: reply.trim(), provider: "claude", model: req.model, sessionId });
 }

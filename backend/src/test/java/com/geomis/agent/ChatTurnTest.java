@@ -310,6 +310,18 @@ class ChatTurnTest {
     }
 
     @Test
+    void respostaEmBrancoViraAvisoGravadoEFimDoTurno() {
+        ChatTurnStore s = new ChatTurnStore();
+        AgentClient agent = mock(AgentClient.class);
+        ConversationService conv = mock(ConversationService.class);
+        when(agent.chat(anyString(), anyString(), any(), anyString(), any(), any())).thenReturn("  ");
+        ChatTurnService svc = new ChatTurnService(s, agent, conv, Duration.ofMinutes(5), Runnable::run);
+        svc.start("dono@x.com", A, "oi", "", "web", List.of());
+        assertEquals(ChatTurnStore.Status.ERROR, s.find(A).orElseThrow().status());
+        verify(conv).append(A, "assistant", ChatTurnService.FALHA, null, null);
+    }
+
+    @Test
     void leOStreamDoAgenteLinhaALinhaEIgnoraKeepAliveELixo() throws Exception {
         List<String> got = new ArrayList<>();
         AgentClient.Events ev = new AgentClient.Events() {
