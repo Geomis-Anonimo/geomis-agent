@@ -82,7 +82,10 @@ function bodyError(raw: unknown): Error {
   const o = (Array.isArray(raw) ? raw[0] : raw) as { message?: unknown; code?: unknown; status?: unknown; error?: unknown } | string | undefined;
   const inner = typeof o === "object" && o !== null && typeof o.error === "object" && o.error !== null ? (o.error as typeof o) : o;
   if (typeof inner === "string") return new Error(inner);
-  const msg = typeof inner?.message === "string" ? inner.message : "erro no meio da resposta";
+  const msg0 = typeof inner?.message === "string" ? inner.message : "erro no meio da resposta";
+  // O tipo/código em texto (insufficient_quota, rate_limit_exceeded...) ajuda o classificador e o aviso
+  const tag = [(inner as { type?: unknown } | undefined)?.type, inner?.code, inner?.status].find((v): v is string => typeof v === "string" && v !== "");
+  const msg = tag && !msg0.includes(tag) ? `${tag}: ${msg0}` : msg0;
   const status = typeof inner?.code === "number" ? inner.code : typeof inner?.status === "string" ? GRPC_STATUS[inner.status] : undefined;
   return Object.assign(new Error(msg), status ? { status } : {});
 }
@@ -246,6 +249,6 @@ export async function runChatCompletions(
   } catch (e) {
     // Erro específico (autenticação, crédito, limite, modelo, rede ou HTTP + resumo), sem a chave (REGRAS.md 11.3)
     const c = classifyProviderError(provider, e, { model, name: host, apiKey: req.apiKey });
-    return done({ reply: c.message, provider, model, limitReached: c.limit, error: true }, "erro", safeText(e instanceof Error ? e.message : String(e), req.apiKey));
+    return done({ reply: c.message, provider, model, limitReached: c.limit, error: true }, "erro", safeText(`${c.kind}: ${e instanceof Error ? e.message : String(e)}`, req.apiKey));
   }
 }

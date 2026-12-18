@@ -113,7 +113,7 @@ export interface ChatResult {
   diag?: ChatDiag;
 }
 
-const LIMIT_HINTS = /(rate.?limit|usage.?limit|quota|credit|insufficient|429|limit reached|exceeded)/i;
+const LIMIT_HINTS = /(rate.?limit|usage.?limit|quota|credit|insufficient|429|529|limit reached|hit your limit|exceeded|overloaded|resource_exhausted)/i;
 
 export function looksLikeLimit(message: string): boolean {
   return LIMIT_HINTS.test(message);

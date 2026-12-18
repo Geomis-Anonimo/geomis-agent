@@ -89,7 +89,7 @@ public class ChatTurnService {
                 log.error("Falha ao responder no painel: {}", e.getClass().getSimpleName());
                 reply = FALHA;
             }
-            if (reply == null) reply = FALHA;
+            if (reply == null || reply.isBlank()) reply = FALHA;
             ChatTurnStore.Turn turn = turns.find(conv).orElse(null);
             if (turn == null || !turn.running()) return; // o tempo limite já encerrou este turno: a resposta atrasada não vale mais
             ChatTurnStore.Status st = reply.startsWith("⚠️") ? ChatTurnStore.Status.ERROR

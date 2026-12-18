@@ -2,7 +2,7 @@ import OpenAI from "openai";
 import { systemPrompt } from "../prompt.js";
 import { trackStep } from "../steps.js";
 import { executeTool, toolsConfigured } from "../tools.js";
-import { classifyProviderError } from "../errors.js";
+import { classifyProviderError, emptyReplyMessage } from "../errors.js";
 import { endpointOf, newDiag, newRound, safeText } from "../diag.js";
 import { dataUrl, nativeEffort, type ChatRequest, type ChatResult } from "../types.js";
 
@@ -20,6 +20,13 @@ const DEFAULT_MODEL = process.env.OPENAI_MODEL || "";
 const MAX_TOOL_ROUNDS = 8;
 
 type InputItem = OpenAI.Responses.ResponseInputItem;
+
+/** Erro que a OpenAI mandou dentro da resposta (status "failed" ou evento do stream): leva o código (rate_limit_exceeded, insufficient_quota...) para o classificador. */
+function failedResponse(err: { code?: string | null; message?: string | null } | null | undefined): Error {
+  const code = err?.code ?? "";
+  const status = /rate_limit/.test(code) ? 429 : undefined;
+  return Object.assign(new Error(`${code ? `${code}: ` : ""}${err?.message ?? "a resposta falhou"}`), status ? { status } : {});
+}
 
 /**
  * OpenAI via Responses API. O histórico vem do Postgres do Geomis, então a conversa
@@ -111,8 +118,8 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
         for await (const ev of await client.responses.create({ ...params, stream: true }, { signal: req.signal })) {
           if (ev.type === "response.output_text.delta") req.onEvent({ t: "delta", text: ev.delta });
           else if (ev.type === "response.completed" || ev.type === "response.incomplete") final = ev.response;
-          else if (ev.type === "response.failed") throw Object.assign(new Error(ev.response.error?.message ?? "a resposta falhou"), { status: undefined });
-          else if (ev.type === "error") throw new Error(ev.message);
+          else if (ev.type === "response.failed") throw failedResponse(ev.response.error);
+          else if (ev.type === "error") throw failedResponse({ code: ev.code ?? undefined, message: ev.message });
         }
         if (!final) throw new Error("o stream terminou sem a resposta completa");
         response = final;
@@ -120,6 +127,8 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
         response = await client.responses.create(params, { signal: req.signal });
       }
 
+      // Resposta sem stream que voltou com status "failed" (HTTP 200): vira erro classificado, não resposta vazia
+      if (response.status === "failed") throw failedResponse(response.error);
       const calls = response.output.filter(
         (o): o is OpenAI.Responses.ResponseFunctionToolCall => o.type === "function_call",
       );
@@ -129,7 +138,12 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
       r.toolCalls = calls.map((c) => c.name);
       r.textChars = response.output_text.length;
       if (calls.length === 0 || !useTools) {
-        return fin({ reply: response.output_text.trim() || "Sem resposta.", provider: "openai", model });
+        if (!response.output_text.trim()) {
+          const motivo = `${response.incomplete_details?.reason ? `incomplete: ${response.incomplete_details.reason}` : `status=${response.status ?? "desconhecido"}`}${round > 0 ? ", depois de usar ferramentas" : ""}`;
+          r.error = `vazio: ${motivo}`;
+          return fin({ reply: emptyReplyMessage("openai", motivo), provider: "openai", model, error: true }, r.error);
+        }
+        return fin({ reply: response.output_text.trim(), provider: "openai", model });
       }
       if (round >= MAX_TOOL_ROUNDS) {
         return fin({
@@ -167,7 +181,7 @@ export async function runOpenAI(req: ChatRequest): Promise<ChatResult> {
   } catch (e) {
     const c = classifyProviderError("openai", e, { model, apiKey: req.apiKey });
     const last = diag.rounds[diag.rounds.length - 1];
-    const detalhe = safeText(e instanceof Error ? e.message : String(e), req.apiKey);
+    const detalhe = safeText(`${c.kind}: ${e instanceof Error ? e.message : String(e)}`, req.apiKey);
     if (last) {
       last.error = detalhe;
       const st = (e as { status?: unknown } | null)?.status;
