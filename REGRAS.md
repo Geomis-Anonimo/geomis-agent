@@ -965,6 +965,9 @@ O que continua garantido (repositório privado no plano gratuito: **não há pro
   privada (`HML_SSO_PRIVATE_KEY`); a homologação só a pública (`HML_SSO_PUBLIC_KEY`) e confere em `/auth/hml-sso`.
   Mesmo lendo a chave da homologação, um PR não forja entrada em lugar nenhum. Sem a chave pública, a rota responde 404.
 - Deploy por uma **chave SSH separada**, forçada a `~/deploy-geomis-hml.sh` (só mexe no `geomis-hml`).
+- Se o SSH não conectar ao **subir** a homologação (6 tentativas), o passo só avisa (`::warning::`) e o pedido
+  vira "pronto" para aprovar, sem ter visto a homologação. Erro do script na VPS (código diferente de 255) e falha ao
+  **desligar** continuam falhando.
 - `geomis-agent-hml`, `hml`, `homolog`, `homologacao`, `staging` e `preview` são nomes reservados dos Sites.
 
 ### 18.5 Voltar versão (`voltar.yml`)
