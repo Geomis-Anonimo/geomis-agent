@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, ApiError, type ChatMessage, type Conversation, type CurrentModel, type Effort, type ModelGroup } from "@/lib/api";
 import { ModelPopover } from "./model-picker";
 import { Sharing, VIS_LABEL } from "./sharing";
 import { loadLocal, saveLocal, useWorkspace } from "@/lib/workspace";
 import { Markdown } from "@/lib/markdown";
 import { Icon } from "./icons";
+import { decidirSeguir, distanciaDoFim } from "@/lib/chat-scroll";
 import { followTurn } from "@/lib/follow-turn";
 import { applyEvent, emptyTurn, parseSteps, stepIcon, type TurnItem, type TurnView } from "@/lib/turn";
 
@@ -311,6 +312,10 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   const [wide, setWide] = useState(false); // chat expandido no centro da tela (só desktop; o CSS ignora abaixo de 768px)
   const [reply, setReply] = useState<Reply | null>(null);
   const [away, setAway] = useState(false); // subiu a conversa: mostra o botão "ir para as recentes"
+  const [novo, setNovo] = useState(false); // chegou conteúdo enquanto o dono lê mais acima: botão "Nova resposta"
+  const seguindo = useRef(true); // o chat acompanha o final; só o gesto do dono desliga
+  const gesto = useRef(false); // o dono está rolando (roda, toque, teclado, barra)
+  const gestoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // A caixa cresce com o texto (até 40% da altura da tela; 70% quando ampliada) e volta ao tamanho ao enviar.
   useEffect(() => {
@@ -392,6 +397,9 @@ export function Chat({ onClose }: { onClose?: () => void }) {
       setConversation(conv.id);
       setConv(conv);
       setShowSharing(false);
+      seguindo.current = true; // abrir/trocar de conversa começa no final
+      setNovo(false);
+      setAway(false);
       setMessages(msgs);
       setCurrent(model);
       setExcluded(new Set());
@@ -421,17 +429,42 @@ export function Chat({ onClose }: { onClose?: () => void }) {
     return () => window.removeEventListener(ACTIVE_EVENT, onChange);
   }, [conversation, open]);
 
-  useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
+  // Acompanha o final só se o dono está no final; senão a posição fica parada e aparece "Nova resposta"
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    if (seguindo.current) el.scrollTop = el.scrollHeight;
+    else setNovo(true);
   }, [messages, sending, live]);
+
+  function marcarGesto(ms: number) {
+    gesto.current = true;
+    if (gestoTimer.current) clearTimeout(gestoTimer.current);
+    gestoTimer.current = setTimeout(() => { gesto.current = false; }, ms);
+  }
+  function segurarGesto() {
+    gesto.current = true;
+    if (gestoTimer.current) clearTimeout(gestoTimer.current);
+  }
+  function onListWheel(e: React.WheelEvent) { if (e.deltaY < 0) marcarGesto(250); }
+  function onListKey(e: React.KeyboardEvent) {
+    if (["ArrowUp", "PageUp", "Home"].includes(e.key) || (e.key === " " && e.shiftKey)) marcarGesto(250);
+  }
 
   function onListScroll() {
     const el = listRef.current;
-    if (el) setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 160);
+    if (!el) return;
+    seguindo.current = decidirSeguir(seguindo.current, el, gesto.current);
+    if (seguindo.current) setNovo(false);
+    setAway(distanciaDoFim(el) > 160);
   }
 
   function goToLatest() {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
+    const el = listRef.current;
+    seguindo.current = true;
+    setNovo(false);
+    setAway(false);
+    el?.scrollTo({ top: el.scrollHeight });
   }
 
   function replyTo(m: ChatMessage, author: string) {
@@ -570,6 +603,8 @@ export function Chat({ onClose }: { onClose?: () => void }) {
     const optimistic: ChatMessage = comentario
       ? { id: -Date.now(), role: "comment", content: comentario[1].trim(), provider: null, model: null, createdAt: new Date().toISOString(), mine: true }
       : { id: -Date.now(), role: "user", content: shown, provider: null, model: null, createdAt: new Date().toISOString(), mine: true };
+    seguindo.current = true; // quem acabou de escrever volta ao final
+    setNovo(false);
     setMessages((m) => [...m, optimistic]);
     typedRef.current.set(convId, typed);
     try {
@@ -764,7 +799,12 @@ export function Chat({ onClose }: { onClose?: () => void }) {
           </div>
         )}
 
-        <div ref={listRef} onScroll={onListScroll} className="thin-scroll h-full space-y-3 overflow-y-auto px-3 py-4">
+        <div ref={listRef} onScroll={onListScroll} onWheel={onListWheel} onKeyDown={onListKey} tabIndex={0}
+          onTouchStart={segurarGesto} onTouchEnd={() => marcarGesto(800)} onTouchCancel={() => marcarGesto(800)}
+          onPointerDown={(e) => { if (e.pointerType === "mouse" && e.target === e.currentTarget) segurarGesto(); }}
+          onPointerUp={() => marcarGesto(150)}
+          style={{ overflowAnchor: "auto" }}
+          className="thin-scroll h-full space-y-3 overflow-y-auto px-3 py-4 outline-none">
           {!loading && messages.length === 0 && (
             <div className="mx-auto mt-8 max-w-xs text-center text-sm text-faint">
               Pergunte ou peça algo. O que está aberto nos painéis vai junto como contexto.
@@ -811,8 +851,8 @@ export function Chat({ onClose }: { onClose?: () => void }) {
         {away && !showRecent && (
           <button type="button" onClick={goToLatest}
             className="absolute bottom-3 right-4 z-10 flex items-center gap-1 rounded-full border border-line bg-panel px-3 py-1.5 text-xs text-ink shadow-md hover:bg-raised"
-            aria-label="Ir para as mensagens recentes" title="Ir para as mensagens recentes">
-            <Icon name="arrowDown" className="h-3.5 w-3.5" /> Recentes
+            aria-label={novo ? "Ir para a nova resposta" : "Ir para as mensagens recentes"} title="Ir para o final da conversa">
+            <Icon name="arrowDown" className="h-3.5 w-3.5" /> {novo ? "Nova resposta" : "Recentes"}
           </button>
         )}
       </div>
