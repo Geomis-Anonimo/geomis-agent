@@ -8,6 +8,7 @@ import { applyTheme, getTheme, type Theme } from "@/lib/theme";
 import { Icon } from "./icons";
 import { Logo } from "./logo";
 import { useMe } from "@/lib/me";
+import { api } from "@/lib/api";
 import { TrocaObrigatoria } from "@/components/trocar-senha";
 import { MODULES, visibleModules } from "./modules";
 
@@ -23,7 +24,21 @@ export function Shell({ children, sitesDomain, sitesScheme }: { children: React.
   const NAV = nav(me?.admin ?? false);
   const [theme, setTheme] = useState<Theme>("system");
   const [more, setMore] = useState(false);
+  const [naoLidas, setNaoLidas] = useState(0);
   useEffect(() => setTheme(getTheme()), []);
+
+  // Contador de notícias não lidas (REGRAS.md 23): a tela de Notícias avisa quando muda; aqui só relê de tempos em tempos
+  useEffect(() => {
+    if (me?.trocarSenha) return;
+    let vivo = true;
+    const ler = () => api<{ naoLidas: number }>("noticias/nao-lidas").then((r) => vivo && setNaoLidas(r.naoLidas)).catch(() => {});
+    const aviso = (e: Event) => setNaoLidas((e as CustomEvent<number>).detail);
+    ler();
+    const t = window.setInterval(ler, 120_000);
+    window.addEventListener("geomis:noticias", aviso);
+    return () => { vivo = false; window.clearInterval(t); window.removeEventListener("geomis:noticias", aviso); };
+  }, [me?.trocarSenha]);
+  const contador = (href: string) => (href === "/noticias" && naoLidas > 0 ? (naoLidas > 99 ? "99+" : String(naoLidas)) : null);
   useEffect(() => setMore(false), [pathname]);
 
   // Service worker só para push; registrado se o dono já ativou (não pede permissão sozinho)
@@ -76,6 +91,7 @@ export function Shell({ children, sitesDomain, sitesScheme }: { children: React.
                 >
                   <Icon name={n.icon} />
                   {n.label}
+                  {contador(n.href) && <span className="ml-auto rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-semibold leading-none text-accent-ink" aria-label={`${naoLidas} não lidas`}>{contador(n.href)}</span>}
                 </Link>
               </div>
             ))}
@@ -113,7 +129,10 @@ export function Shell({ children, sitesDomain, sitesScheme }: { children: React.
                 tabIndex={more ? 0 : -1}
                 className={`flex flex-col items-center gap-1.5 rounded-2xl px-1 py-3 text-xs transition active:scale-95 ${isActive(n.href) ? "bg-accent-soft font-medium text-accent" : "bg-raised text-muted"}`}
               >
-                <Icon name={n.icon} className="h-6 w-6" />
+                <span className="relative">
+                  <Icon name={n.icon} className="h-6 w-6" />
+                  {contador(n.href) && <span className="absolute -right-3 -top-2 rounded-full bg-accent px-1.5 py-0.5 text-[9px] font-semibold leading-none text-accent-ink" aria-label={`${naoLidas} não lidas`}>{contador(n.href)}</span>}
+                </span>
                 {n.label}
               </Link>
             ))}

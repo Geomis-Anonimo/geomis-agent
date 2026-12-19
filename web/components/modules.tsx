@@ -6,6 +6,7 @@ import { EvolucoesView } from "@/views/evolucoes";
 import { LembretesView } from "@/views/lembretes";
 import { McpsView } from "@/views/mcps";
 import { MetricasView } from "@/views/metricas";
+import { NoticiasView } from "@/views/noticias";
 import { SitesView } from "@/views/sites";
 import { SugestoesView } from "@/views/sugestoes";
 import { TarefasView } from "@/views/tarefas";
@@ -20,6 +21,7 @@ export const MODULES = {
   sites: { label: "Sites", icon: "sites", href: "/sites", View: SitesView },
   whatsapp: { label: "WhatsApp", icon: "whatsapp", href: "/whatsapp", View: WhatsAppView },
   mcps: { label: "MCPs", icon: "mcps", href: "/mcps", View: McpsView },
+  noticias: { label: "Notícias", icon: "noticias", href: "/noticias", View: NoticiasView },
   metricas: { label: "Métricas", icon: "metricas", href: "/metricas", View: MetricasView },
   sugestoes: { label: "Sugestões", icon: "sugestoes", href: "/sugestoes", View: SugestoesView },
   evolucoes: { label: "Evoluções", icon: "codigo", href: "/evolucoes", View: EvolucoesView, admin: true },
