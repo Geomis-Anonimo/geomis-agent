@@ -131,6 +131,15 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["PUT", /^metricas\/(ia\/precos|config)$/],
   ["POST", /^metricas\/ia\/precos\/remover$/],
   ["POST", new RegExp(`^metricas/anomalias/${ID}/(silenciar|tarefa)$`)],
+  // notícias (REGRAS.md 23): leitura, lida e favorita são de cada usuário; categorias, fontes, palavras e ajustes o backend só aceita do admin
+  ["GET", /^noticias$/],
+  ["GET", /^noticias\/(resumo|nao-lidas|previa)$/],
+  ["PUT", new RegExp(`^noticias/${ID}/estado$`)],
+  ["POST", /^noticias\/(lidas|atualizar|categorias|fontes|palavras)$/],
+  ["PUT", /^noticias\/ajustes$/],
+  ["PUT", new RegExp(`^noticias/(categorias|fontes|palavras)/${ID}$`)],
+  ["DELETE", new RegExp(`^noticias/(categorias|fontes|palavras)/${ID}$`)],
+  ["POST", new RegExp(`^noticias/fontes/${ID}/testar$`)],
 ];
 
 /** Corpo maior só onde precisa (arquivos de docs e sites, importação de pasta). */
@@ -168,6 +177,10 @@ const QUERY: Record<string, RegExp> = {
   provedor: /^[a-z0-9-]{1,20}$/,
   filtro: /^(ativas|resolvidas|todas)$/,
   horas: /^(1|6|24|168)$/,
+  // notícias
+  leitura: /^(todas|nao_lidas|favoritas)$/,
+  categoria: /^\d{1,12}$/,
+  idioma: /^(PT|EN)$/,
 };
 
 // Sem ".", "/" ou "%": nada de path traversal. "_" e maiúsculas por causa das chaves de ferramenta.

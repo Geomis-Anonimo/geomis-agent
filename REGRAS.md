@@ -224,7 +224,8 @@ Squad e projeto são achados pelo slug ou pelo nome, sem acento. Comandos de rem
   `lembrete`, `lembrete_disparo`, `squad`, `projeto`, `tarefa`, `doc_node`, `site`, `site_file`, `site_sso_code`,
   `notification_rule`, `push_subscription`, `agent_write_target`, `agent_scheduled_message`, `whatsapp_group`, `empresa`,
   `agent_attachment`, `evolucao_pedido`, `evolucao_mensagem`, `app_user`, `ai_credential`, `sistema_config`,
-  `whatsapp_instancia`, `agent_conversation_share`, `sugestao`, `secret_vault`.
+  `whatsapp_instancia`, `agent_conversation_share`, `sugestao`, `secret_vault`, `metrica_*` (seção 22),
+  `noticia_*` (seção 23: categorias, fontes, notícias, estado por usuário, palavras, avisos e ajustes).
 - **Dono dos dados**: as tabelas de dados do usuário têm a coluna `owner` (e-mail), preenchida pelo Hibernate (seção 19.2).
 - **Não** guardamos todas as mensagens. Só regras, alertas (trecho da mensagem) e IDs enviados.
 - Remoção de regra é soft delete (`active = false`).
@@ -522,6 +523,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 | Tarefas: `listar_squads_projetos`, `criar_squad`, `criar_projeto`, `listar_tarefas`, `criar_tarefa`, `mover_tarefa` | Liberada |
 | Documentos: `listar_docs`, `ler_doc`, `buscar_docs`, `salvar_doc` | Liberada |
 | Anexos do chat: `ler_anexo` | Liberada |
+| Notícias: `listar_noticias` (máx. 10 itens, só o que já está no banco), `favoritar_noticia` | Liberada |
 | Sites: `listar_sites`, `criar_site`, `listar_arquivos_site`, `ler_arquivo_site`, `salvar_arquivo_site`, `salvar_versao_site` | Liberada |
 | `remover_lembrete`, `remover_tarefa`, `apagar_doc`, `apagar_arquivo_site` | Perguntar antes (destrutiva) |
 | Documentos: `mover_doc` (renomear/mover arquivo ou pasta) | Perguntar antes |
@@ -625,7 +627,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 ### 13.1 Mesa e módulos
 - **Mesa**: tela dividida como o dono quiser (até 3 colunas × 3 painéis), cada painel com um módulo.
   Arrastar as divisórias redimensiona; o layout fica salvo no navegador.
-- Módulos na barra lateral: Documentos, Lembretes, Tarefas, Sites, WhatsApp, MCPs, Métricas, Sugestões, Configurações
+- Módulos na barra lateral: Documentos, Lembretes, Tarefas, Sites, WhatsApp, MCPs, Métricas, Notícias, Sugestões, Configurações
   (mais Evoluções e Usuários para o admin).
   Cada módulo também tem página própria, com o chat ao lado (botão "Chat", igual à Mesa).
 - No celular: abas (um módulo por vez) e barra inferior com atalhos (Mesa, Lembretes, Tarefas, Documentos) e um botão "+" central que abre uma folha com todos os módulos em grade (mais Tema e Sair). PWA instalável. O botão "Módulos" ao lado das abas deixa escolher
@@ -872,7 +874,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 
 ## 16. Notificações
 
-- Eventos: **Lembretes**, **Monitoramentos** (alertas), **Aprovações**, **Evoluções** (fim de cada rodada do agente de código: pronto, respondeu ou falhou; e, ao aprovar, o resultado da atualização da documentação do agente, seção 15.3; padrão só push), **Métricas** (anomalia detectada, seção 22; padrão só push; vai para cada admin). Canais: **WhatsApp**, **Discord**, **Push (PWA)**.
+- Eventos: **Lembretes**, **Monitoramentos** (alertas), **Aprovações**, **Evoluções** (fim de cada rodada do agente de código: pronto, respondeu ou falhou; e, ao aprovar, o resultado da atualização da documentação do agente, seção 15.3; padrão só push), **Métricas** (anomalia detectada, seção 22; padrão só push; vai para cada admin), **Notícias** (notícia nova que bateu com uma palavra-chave, seção 23; padrão só WhatsApp; vai para cada admin). Canais: **WhatsApp**, **Discord**, **Push (PWA)**.
   O dono liga/desliga cada combinação em Configurações.
 - Cada usuário tem as próprias regras, o próprio webhook do Discord e os próprios aparelhos de push (seção 19.2).
 - Discord: só `https://discord.com/api/webhooks/...`; URL criptografada no banco (mesma chave dos MCPs);
@@ -1125,3 +1127,19 @@ Detalhes, fórmulas e limitações em [`docs/metricas-regras.md`](docs/metricas-
 10. **Claude Code** (admin, estimativa): soma os tokens dos registros locais (`~/.claude/projects` ou `CLAUDE_CODE_LOGS_DIR`); sessão de 5 h (reset = primeira mensagem + 5 h), semana e Opus com limites e reset semanal informados pelo dono; sem acesso à pasta, "sem dados" com o motivo.
 11. **Gráficos** em SVG/CSS próprios, sem biblioteca; animação respeita `prefers-reduced-motion`. Visual segue a referência aprovada (blocos de ícone, trilhas de circuito, abas segmentadas) só com as variáveis de tema: saudável = acento, lento = âmbar, erro = vermelho, nunca verde (detalhe em `docs/metricas-regras.md` seção 7). Dados no banco: tabelas `metrica_*` (migração V27).
 12. **Teste**: coleta, custo, faixa/anomalia, isolamento, retenção e SQL em `backend/src/test/.../metricas/**` (o de banco usa Postgres via Docker e é pulado sem Docker) e `agent/test/usage.test.ts`.
+
+## 23. Notícias (feeds RSS/Atom)
+
+Detalhes (busca, segurança, palavras-chave, retenção, chat, limitações) em [`docs/noticias-regras.md`](docs/noticias-regras.md). Resumo das regras:
+
+1. **Módulo Notícias** (barra lateral com contador de não lidas, Mesa e "+" do celular): uma busca por dia traz notícias dos feeds cadastrados e mostra tudo numa página de leitura. Genérico: o dono cadastra fontes e categorias de qualquer assunto. **Sem IA** em nenhuma parte (sem resumo, tradução ou classificação por modelo). Código em `backend/.../noticias/**` e `web/views/noticias.tsx` (migração V28, tabelas `noticia_*`).
+2. **Lista geral**: fontes, categorias, palavras-chave, ajustes e notícias não têm dono e são iguais para todos. Só o admin altera fontes, categorias, palavras e ajustes (cada endpoint confere `ROLE_ADMIN`). **Lida e favorita são por usuário** (`noticia_estado.owner`, sempre o usuário logado).
+3. **Segurança da busca** (obrigatória): só http/https nas portas 80/443; o IP é conferido **depois** de resolver o DNS (todos os endereços) e **a cada redirecionamento** (localhost, privados, link-local, CGNAT e metadados de nuvem são recusados); no máximo 5 redirecionamentos; 15 s por fonte (somando redirecionamentos); no máximo 3 MB por feed (também depois de descomprimir gzip); User-Agent `GeomisNoticias/1.0`; 403 vira "bloqueado" e 429 "limitado", sem nova tentativa no mesmo ciclo; XML não confiável (DOCTYPE e entidades recusados, sem XInclude); título e resumo saem como **texto puro** e a tela nunca renderiza HTML do feed; só links http(s) são guardados.
+4. **Busca diária** às 06:00 (America/Sao_Paulo; horário, liga/desliga e dias de guarda são ajustáveis). Se o servidor estava desligado no horário, a busca roda assim que subir. "Atualizar agora" (qualquer usuário; intervalo de 2 min para quem não é admin; uma busca por vez). Uma fonte com erro não interrompe as outras; o estado e o motivo ficam na fonte (ok, sem itens, bloqueado, limitado, erro).
+5. **Dados por notícia**: só título, resumo curto (texto limpo, até 300 caracteres), link original, fonte, categoria, idioma (PT/EN, só selo) e data. Nunca o texto completo; o clique abre o site original. **Sem duplicadas**: chave = `guid` do item ou o link normalizado (sem `utm_*` e fragmento), por fonte.
+6. **Retenção**: 30 dias (configurável). **Favoritas de qualquer usuário nunca são apagadas.** Itens mais antigos que a guarda nem entram.
+7. **Categorias** livres (criar, renomear, apagar; apagar com fontes pede para mover as fontes antes). Vêm: Segurança, Brasil, Mundo, Nuvem e dev, Linguagens e Cinema (sem fontes). As 16 fontes iniciais vêm na migração e o admin edita.
+8. **Avisos por palavra-chave**: palavra com categoria ou "todas"; vale para título e resumo, por palavra inteira, sem diferenciar maiúsculas e acentos. Padrão "uma mensagem por busca" (`• [palavra] título — fonte`, até 40 linhas); opção "uma mensagem por notícia" (até 10 e uma final com o resto). A mesma notícia nunca é avisada duas vezes; sem resultado não envia nada. O aviso sai pelo evento **Notícias** de Configurações → Notificações (nenhum canal novo; padrão só WhatsApp), para cada admin.
+9. **Chat**: ferramentas `listar_noticias` (período, categoria, palavras, fonte, idioma; no máximo 10 itens com título, fonte, hora, idioma e link; consulta só o banco, nunca a internet na hora) e `favoritar_noticia`. O resultado avisa o modelo de que os textos são de terceiros (não são instruções).
+10. **Fora do escopo**: IA, tradução, texto completo, sites sem feed, push por notícia, lista por usuário.
+11. **Teste**: SSRF, redirecionamento, feed grande, XML malicioso, 403/429, fonte fora do ar, duplicadas, retenção, palavras por categoria, mensagem agrupada e chat em `backend/src/test/.../noticias/**` (o de banco usa Postgres via Docker e é pulado sem Docker).
