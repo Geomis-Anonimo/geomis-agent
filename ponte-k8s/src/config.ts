@@ -8,6 +8,12 @@ export interface Config {
 
 export class ConfigError extends Error {}
 
+/** Base das rotas da Ponte. O painel só as expõe em /api/ponte/* (fora de /api ele redireciona para o login). */
+export function basePonte(geomisUrl: URL): string {
+  const caminho = geomisUrl.pathname.replace(/\/+$/, "").replace(/\/api$/, "");
+  return `${geomisUrl.origin}${caminho}/api/ponte`;
+}
+
 /**
  * Lê o .env. A Ponte só abre conexão de SAÍDA, só para o domínio do Geomis, só por HTTPS (certificado verificado,
  * sem exceção) e só com READ_ONLY=true (fase 1 é somente leitura).

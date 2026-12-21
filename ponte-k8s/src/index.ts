@@ -1,5 +1,5 @@
 import { auditoriaEmArquivo } from "./audit.js";
-import { ConfigError, loadConfig } from "./config.js";
+import { basePonte, ConfigError, loadConfig } from "./config.js";
 import { criarHandler } from "./handler.js";
 import { clienteKube, lerKubeconfig } from "./kube.js";
 import { observar } from "./watcher.js";
@@ -21,12 +21,12 @@ async function main() {
   const tratar = criarHandler(kube, audit, () => politica);
 
   const sinal = new AbortController();
-  const empurrarBase = cfg.geomisUrl.origin + cfg.geomisUrl.pathname.replace(/\/$/, "");
+  const base = basePonte(cfg.geomisUrl);
   const obs = observar(
     kube,
     () => politica,
     async (tipo, itens) => {
-      const res = await fetch(`${empurrarBase}/ponte/foto`, {
+      const res = await fetch(`${base}/foto`, {
         method: "POST",
         redirect: "error",
         headers: { "Content-Type": "application/json", "X-Ponte-Token": cfg.token },

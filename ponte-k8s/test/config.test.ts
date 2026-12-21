@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadConfig } from "../src/config.js";
+import { basePonte, loadConfig } from "../src/config.js";
 
 const TOKEN = "geo_pt_" + "a".repeat(64);
 const ok = { GEOMIS_URL: "https://geomis.exemplo.com", GEOMIS_TOKEN: TOKEN, CLUSTER_NAME: "GAC", READ_ONLY: "true" };
@@ -18,4 +18,10 @@ test("recusa READ_ONLY diferente de true, http fora de localhost, token ruim e U
   assert.throws(() => loadConfig({ ...ok, GEOMIS_TOKEN: "x" }), /GEOMIS_TOKEN/);
   assert.throws(() => loadConfig({ ...ok, GEOMIS_URL: "https://u:p@geomis.exemplo.com" }), /usuário/);
   assert.doesNotThrow(() => loadConfig({ ...ok, GEOMIS_URL: "http://localhost:3000" }));
+});
+
+test("rotas da Ponte ficam em /api/ponte, com ou sem /api na GEOMIS_URL", () => {
+  for (const u of ["https://g.exemplo.com", "https://g.exemplo.com/", "https://g.exemplo.com/api", "https://g.exemplo.com/api/"]) {
+    assert.equal(basePonte(new URL(u)), "https://g.exemplo.com/api/ponte");
+  }
 });

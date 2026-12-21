@@ -26,12 +26,12 @@ test("Ponte cai, reconecta com backoff e volta a atender; pedidos recebem respos
     assert.equal(init.redirect, "error");
     assert.equal((init.headers as any)["X-Ponte-Token"], TOKEN);
     const rota = url.pathname;
-    if (rota === "/ponte/conectar") {
+    if (rota === "/api/ponte/conectar") {
       passo++;
       if (passo === 1) throw new Error("rede caiu");
       return new Response(JSON.stringify({ politica: { namespaces: ["prod"], tipos: ["pods"] } }), { status: 200 });
     }
-    if (rota === "/ponte/poll") {
+    if (rota === "/api/ponte/poll") {
       if (passo === 2) { passo++; return new Response(JSON.stringify({ pedidos: [{ id: "p1", verbo: "get", tipo: "pods", namespace: "prod", nome: "x" }] }), { status: 200 }); }
       if (passo === 3) { passo++; throw new Error("conexão morta"); }
       await new Promise((ok) => setTimeout(ok, 20));
@@ -39,7 +39,7 @@ test("Ponte cai, reconecta com backoff e volta a atender; pedidos recebem respos
       passo++;
       return new Response(JSON.stringify({ pedidos: [] }), { status: 200 });
     }
-    if (rota === "/ponte/resposta") { respostas.push(JSON.parse(String(init.body))); return new Response(null, { status: 204 }); }
+    if (rota === "/api/ponte/resposta") { respostas.push(JSON.parse(String(init.body))); return new Response(null, { status: 204 }); }
     return new Response("?", { status: 404 });
   }) as unknown as typeof fetch;
 

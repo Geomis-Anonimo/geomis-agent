@@ -1,5 +1,5 @@
 import type { Audit } from "./audit.js";
-import type { Config } from "./config.js";
+import { basePonte, type Config } from "./config.js";
 import type { Resposta } from "./handler.js";
 import type { Pedido, Politica } from "./policy.js";
 
@@ -36,6 +36,13 @@ const dormirPadrao = (ms: number, sinal: AbortSignal) =>
 
 class NaoAutorizado extends Error {}
 
+/** O fetch do Node só diz "fetch failed"; o motivo real (DNS, TLS, redirecionamento) vem em cause. */
+function motivo(e: unknown): string {
+  if (!(e instanceof Error)) return "erro";
+  const causa = e.cause instanceof Error ? e.cause.message : "";
+  return (causa ? `${e.message}: ${causa}` : e.message).slice(0, 150);
+}
+
 /**
  * Conexão de SAÍDA com o Geomis por HTTPS (long polling): a Ponte pergunta "tem pedido?", o Geomis segura até ~25 s e
  * responde. Funciona atrás de qualquer proxy e não abre porta de entrada. Reconecta sozinha (backoff + jitter);
@@ -46,7 +53,7 @@ export async function executar(cfg: Config, deps: Deps, sinal: AbortSignal): Pro
   const f = deps.fetch ?? fetch;
   const dormir = deps.dormir ?? dormirPadrao;
   const rnd = deps.aleatorio ?? Math.random;
-  const base = cfg.geomisUrl.origin + cfg.geomisUrl.pathname.replace(/\/$/, "");
+  const base = basePonte(cfg.geomisUrl);
   let pingMs: number | undefined;
   let falhas = 0;
 
@@ -68,16 +75,16 @@ export async function executar(cfg: Config, deps: Deps, sinal: AbortSignal): Pro
 
   async function responder(r: Resposta) {
     try {
-      await chamar("/ponte/resposta", r, 15_000);
+      await chamar("/resposta", r, 15_000);
     } catch (e) {
-      deps.audit.registrar("resposta_nao_entregue", { erro: e instanceof Error ? e.message.slice(0, 100) : "erro" });
+      deps.audit.registrar("resposta_nao_entregue", { erro: motivo(e) });
     }
   }
 
   async function medirPing() {
     const t = Date.now();
     try {
-      await chamar("/ponte/conectar", { pingMs }, 10_000);
+      await chamar("/conectar", { pingMs }, 10_000);
       pingMs = Date.now() - t;
     } catch { /* o laço principal trata */ }
   }
@@ -85,16 +92,17 @@ export async function executar(cfg: Config, deps: Deps, sinal: AbortSignal): Pro
   while (!sinal.aborted) {
     try {
       const t0 = Date.now();
-      const oi = await chamar("/ponte/conectar", { pingMs }, 15_000);
+      const oi = await chamar("/conectar", { pingMs }, 15_000);
       pingMs = Date.now() - t0;
       if (oi?.politica) deps.aoPolitica(oi.politica);
       deps.audit.registrar("conectou", { pingMs });
+      console.log(`Conectada ao Geomis (ping ${pingMs} ms).`);
       deps.aoConectar?.();
       falhas = 0;
       const ping = setInterval(() => { void medirPing(); }, PING_A_CADA_MS);
       try {
         while (!sinal.aborted) {
-          const r = await chamar("/ponte/poll", { pingMs }, POLL_TIMEOUT_MS);
+          const r = await chamar("/poll", { pingMs }, POLL_TIMEOUT_MS);
           falhas = 0;
           if (r?.politica) deps.aoPolitica(r.politica);
           for (const p of (r?.pedidos ?? []) as Pedido[]) {
@@ -110,9 +118,11 @@ export async function executar(cfg: Config, deps: Deps, sinal: AbortSignal): Pro
       falhas++;
       if (e instanceof NaoAutorizado) {
         deps.audit.registrar("token_recusado", { tentativa: falhas });
+        console.error("O Geomis recusou o token (401/403). Confira GEOMIS_TOKEN ou gere um token novo em DevOps.");
         await dormir(Math.max(30_000, atrasoBackoff(falhas + 3, rnd)), sinal); // token revogado: não martela o Geomis
       } else {
-        deps.audit.registrar("desconectou", { tentativa: falhas, erro: e instanceof Error ? e.message.slice(0, 100) : "erro" });
+        deps.audit.registrar("desconectou", { tentativa: falhas, erro: motivo(e) });
+        console.error(`Sem conexão com o Geomis (tentativa ${falhas}): ${motivo(e)}`);
         await dormir(atrasoBackoff(falhas - 1, rnd), sinal);
       }
     }
