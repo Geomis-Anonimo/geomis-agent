@@ -85,6 +85,34 @@ class EvolucaoTest {
     }
 
     @Test
+    void anexosVaoParaAsInstrucoesEsaoValidados() {
+        UUID id = UUID.randomUUID();
+        var limpos = EvolucaoTexto.anexos(List.of(new Anexo("C:\\pasta\\ideias.TXT", "\uFEFFlinha 1\r\nlinha 2")), 100);
+        assertEquals("ideias.TXT", limpos.get(0).nome());
+        assertEquals("linha 1\nlinha 2", limpos.get(0).conteudo());
+
+        var msg = new PedidoMensagem(id, PedidoMensagem.ADMIN, "veja o arquivo", limpos);
+        assertEquals(limpos, msg.anexos());
+        String s = EvolucaoTexto.instrucoes("K", 1, List.of(msg));
+        assertTrue(s.contains("[admin] veja o arquivo"));
+        assertTrue(s.contains("ARQUIVO ANEXADO PELO ADMIN (referência): ideias.TXT"));
+        assertTrue(s.contains("linha 2"));
+        assertTrue(new PedidoMensagem(id, PedidoMensagem.ADMIN, "sem anexo").anexos().isEmpty());
+
+        // uma fala no limite cabe inteira nas instruções
+        var grande = EvolucaoTexto.anexos(List.of(new Anexo("a.txt", "x".repeat(EvolucaoTexto.MAX_FALA_COM_ANEXOS - 20_000))), 20_000);
+        String t = EvolucaoTexto.instrucoes("K", 1, List.of(new PedidoMensagem(id, PedidoMensagem.ADMIN, "y".repeat(20_000), grande)));
+        assertTrue(t.length() <= EvolucaoTexto.MAX_INSTRUCOES);
+        assertTrue(t.contains("FIM DO ARQUIVO a.txt"));
+
+        assertThrows(com.geomis.common.BusinessException.class, () -> EvolucaoTexto.anexos(List.of(new Anexo("a.exe", "oi")), 0));
+        assertThrows(com.geomis.common.BusinessException.class, () -> EvolucaoTexto.anexos(List.of(new Anexo("a.txt", "  ")), 0));
+        assertThrows(com.geomis.common.BusinessException.class, () -> EvolucaoTexto.anexos(List.of(new Anexo("a.txt", "bin\u0000ario")), 0));
+        assertThrows(com.geomis.common.BusinessException.class,
+                () -> EvolucaoTexto.anexos(List.of(new Anexo("a.txt", "x".repeat(EvolucaoTexto.MAX_FALA_COM_ANEXOS))), 1));
+    }
+
+    @Test
     void lerArquivoDoArtefato() throws Exception {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
