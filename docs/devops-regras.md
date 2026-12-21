@@ -59,6 +59,6 @@ Logs de pod passam pela máscara na Ponte e de novo no backend: `Authorization`,
 - Estado em memória: um único backend. Ao reiniciar o backend a Ponte reconecta sozinha (até ~25 s) e reenvia as fotos.
 - "Streaming" de logs é repetir a leitura a cada 3 s (não há stream contínuo).
 - Atualização ao vivo da tela é por consulta leve a cada 3 s (versão), não por push ao navegador.
-- Eventos: os 300 mais recentes; listas do painel: 500 linhas.
+- Eventos: os 300 mais recentes; listas do painel: 2000 linhas (Ponte pagina a leitura; até 5000 itens por tipo).
 - Kubeconfig por comando (exec/auth-provider) e TLS sem verificação não são aceitos.
 - Teste ponta a ponta com um cluster real é do dono, na homologação.

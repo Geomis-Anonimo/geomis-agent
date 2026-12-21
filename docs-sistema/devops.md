@@ -10,10 +10,11 @@ Segurança: Ponte só lê (get, list, watch; `READ_ONLY=true` obrigatório) e s�
 Chat: ferramentas `k8s_listar_clusters`, `k8s_listar_pods`, `k8s_ver_pod`, `k8s_logs_pod`, `k8s_listar_deployments`, `k8s_listar_nos` e `k8s_eventos` (só leitura, só admin). Com mais de um cluster e sem a pessoa dizer qual, o agente pergunta "em qual cluster?"; existe um cluster padrão configurável; nunca escolhe sozinho. Kubeconfig e tokens nunca passam pelo chat.
 
 ## Histórico
+Logs de pod: seletor de container e "Execução anterior", container padrão automático em pods com vários containers, aba Logs abre direto ao selecionar um pod e listagem paginada (até 5000 pods, 2000 linhas na tela).
 Fase 1 criada: cadastro de clusters com token da Ponte, Ponte somente leitura (ponte-k8s), telas estilo Lens e ferramentas k8s_* no chat.
 
 ## O que faz hoje
-Cadastra clusters Kubernetes, gera o token da Ponte de cada um, mostra o estado da Ponte, lista nós, pods, deployments, eventos e namespaces ao vivo, mostra YAML, eventos e logs (com máscara de segredos) de um recurso e responde pelo chat às perguntas sobre pods, logs, deployments e eventos.
+Cadastra clusters Kubernetes, gera o token da Ponte de cada um, mostra o estado da Ponte, lista nós, pods, deployments, eventos e namespaces ao vivo, mostra YAML, eventos e logs (com máscara de segredos; escolha de container e da execução anterior) de um recurso e responde pelo chat às perguntas sobre pods, logs, deployments e eventos.
 
 ## Regras
 Só admin e só leitura. O Geomis nunca se conecta ao cluster (a Ponte conecta de saída). Token da Ponte: uma vez, só hash, revogável por cluster. Lista fixa de tipos; Secrets não existem; namespaces de sistema fora por padrão; só get, list e watch. Limites de tamanho, tempo e taxa. Máscara de segredos nos logs. Auditoria no Geomis e na Ponte. Chat sempre pergunta o cluster quando há mais de um e não há padrão. Detalhes em docs/devops-regras.md e REGRAS.md seção 24.

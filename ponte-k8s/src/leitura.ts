@@ -25,18 +25,25 @@ export function escopos(p: Politica, tipo: string): string[] {
 }
 
 const MAX_EVENTOS = 300;
+const POR_PAGINA = 500;
+const MAX_PAGINAS = 20; // até 10 mil itens por tipo; o Geomis guarda até 5000
 
 export async function listarTipo(kube: KubeApi, p: Politica, tipo: string): Promise<Item[]> {
   const out: Item[] = [];
   for (const ns of escopos(p, tipo)) {
-    const r = await kube.get(`${caminho(tipo, ns)}?limit=3000`, { maxBytes: 8_000_000 });
-    if (r.status !== 200 || r.truncated) throw new Error(`listagem de ${tipo} falhou (${r.status}${r.truncated ? ", grande demais" : ""})`);
-    const itens: any[] = JSON.parse(r.body).items ?? [];
-    for (const o of itens) {
-      const item = RESUMIDORES[tipo](o);
-      const nsItem = tipo === "namespaces" ? String(item.nome) : String(item.namespace ?? "");
-      if (!namespacePermitido(p, nsItem || undefined)) continue;
-      out.push(item);
+    let cont = "";
+    for (let pagina = 0; pagina < MAX_PAGINAS; pagina++) {
+      const r = await kube.get(`${caminho(tipo, ns)}?limit=${POR_PAGINA}${cont ? `&continue=${encodeURIComponent(cont)}` : ""}`, { maxBytes: 16_000_000 });
+      if (r.status !== 200 || r.truncated) throw new Error(`listagem de ${tipo} falhou (${r.status}${r.truncated ? ", grande demais" : ""})`);
+      const doc = JSON.parse(r.body);
+      for (const o of (doc.items ?? []) as any[]) {
+        const item = RESUMIDORES[tipo](o);
+        const nsItem = tipo === "namespaces" ? String(item.nome) : String(item.namespace ?? "");
+        if (!namespacePermitido(p, nsItem || undefined)) continue;
+        out.push(item);
+      }
+      cont = typeof doc.metadata?.continue === "string" ? doc.metadata.continue : "";
+      if (!cont) break;
     }
   }
   if (tipo === "events") {

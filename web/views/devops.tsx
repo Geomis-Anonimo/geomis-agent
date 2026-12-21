@@ -541,7 +541,7 @@ function ListaRecurso({ clusterId, tipo, tick, ponte }: { clusterId: number; tip
 type Aba = "resumo" | "yaml" | "eventos" | "logs";
 
 function Detalhe({ clusterId, tipo, item, tick, onFechar }: { clusterId: number; tipo: string; item: Item; tick: number; onFechar: () => void }) {
-  const [aba, setAba] = useState<Aba>("resumo");
+  const [aba, setAba] = useState<Aba>(tipo === "pods" ? "logs" : "resumo");
   const [obj, setObj] = useState<Obj | null>(null);
   const [erro, setErro] = useState("");
   const [eventos, setEventos] = useState<Item[]>([]);
@@ -584,7 +584,7 @@ function Detalhe({ clusterId, tipo, item, tick, onFechar }: { clusterId: number;
           {eventos.map((e, i) => <li key={i} className="py-1.5"><span className={`mr-2 font-mono ${tom(e.tipo)}`}>{String(e.tipo)}</span><b>{String(e.motivo)}</b><span className="ml-2 text-faint">{idade(e.ultima)}</span><div className="break-words text-muted">{String(e.mensagem)}</div></li>)}
         </ul>
       ))}
-      {aba === "logs" && tipo === "pods" && <Logs clusterId={clusterId} ns={ns} nome={nome} />}
+      {aba === "logs" && tipo === "pods" && <Logs key={`${ns}/${nome}`} clusterId={clusterId} ns={ns} nome={nome} containers={String(item.containers ?? "").split(",").filter(Boolean)} />}
     </aside>
   );
 }
@@ -609,29 +609,37 @@ function Resumo({ tipo, item, obj }: { tipo: string; item: Item; obj: Obj | null
   return <div><Kv r="Estado" v={item.estado} /><Kv r="Criado" v={fmt(String(item.criado))} /></div>;
 }
 
-function Logs({ clusterId, ns, nome }: { clusterId: number; ns: string; nome: string }) {
+function Logs({ clusterId, ns, nome, containers }: { clusterId: number; ns: string; nome: string; containers: string[] }) {
   const [linhas, setLinhas] = useState(200);
+  const [container, setContainer] = useState("");
+  const [anterior, setAnterior] = useState(false);
   const [vivo, setVivo] = useState(false);
   const [texto, setTexto] = useState("");
   const [erro, setErro] = useState("");
   const ler = useCallback(() => {
-    api<{ texto: string }>(`devops/clusters/${clusterId}/logs?namespace=${encodeURIComponent(ns)}&nome=${encodeURIComponent(nome)}&linhas=${linhas}`)
-      .then((r) => { setTexto(r.texto); setErro(""); }).catch((e) => setErro((e as Error).message));
-  }, [clusterId, ns, nome, linhas]);
+    api<{ texto: string }>(`devops/clusters/${clusterId}/logs?namespace=${encodeURIComponent(ns)}&nome=${encodeURIComponent(nome)}&linhas=${linhas}${container ? `&container=${encodeURIComponent(container)}` : ""}${anterior ? "&anterior=true" : ""}`)
+      .then((r) => { setTexto(r.texto); setErro(""); }).catch((e) => { setTexto(""); setErro((e as Error).message); });
+  }, [clusterId, ns, nome, linhas, container, anterior]);
   useEffect(() => { setTexto(""); ler(); }, [ler]);
   useRepetir(ler, 3000, vivo);
   return (
     <div>
       <div className="mb-2 flex items-center gap-3 text-xs text-muted">
+        {containers.length > 1 && (
+          <select aria-label="Container" value={container} onChange={(e) => setContainer(e.target.value)} className={`${inputCls} !w-44 !py-1`}>
+            <option value="">container: padrão</option>{containers.map((c) => <option key={c}>{c}</option>)}
+          </select>
+        )}
         <select aria-label="Linhas" value={linhas} onChange={(e) => setLinhas(Number(e.target.value))} className={`${inputCls} !w-28 !py-1`}>
           {[100, 200, 500, 1000].map((n) => <option key={n} value={n}>{n} linhas</option>)}
         </select>
-        <label className="flex items-center gap-1"><input type="checkbox" checked={vivo} onChange={(e) => setVivo(e.target.checked)} /> Acompanhar (3 s)</label>
+        <label className="flex items-center gap-1"><input type="checkbox" checked={anterior} onChange={(e) => { setAnterior(e.target.checked); if (e.target.checked) setVivo(false); }} /> Execução anterior</label>
+        <label className="flex items-center gap-1"><input type="checkbox" checked={vivo} disabled={anterior} onChange={(e) => setVivo(e.target.checked)} /> Acompanhar (3 s)</label>
         <Button size="sm" variant="ghost" onClick={ler}>Atualizar</Button>
       </div>
       <Notice msg={erro ? { kind: "err", text: erro } : null} />
       <div className="rounded-lg border border-line bg-ground p-2.5">
-        <div className="mb-1.5 font-mono text-[11px] text-faint">logs · últimas {linhas} linhas · máscara de segredos ligada</div>
+        <div className="mb-1.5 font-mono text-[11px] text-faint">logs{container ? ` de ${container}` : ""}{anterior ? " (execução anterior)" : ""} · últimas {linhas} linhas · máscara de segredos ligada</div>
         <pre className="thin-scroll max-h-[55vh] overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-[1.6] text-muted">{texto || (erro ? "" : "Sem linhas.")}</pre>
       </div>
     </div>

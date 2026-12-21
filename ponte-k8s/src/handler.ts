@@ -3,7 +3,7 @@ import type { KubeApi } from "./kube.js";
 import { caminho } from "./leitura.js";
 import { listarTipo } from "./leitura.js";
 import { mascarar, mascararObjeto } from "./mask.js";
-import { recusa, type Pedido, type Politica } from "./policy.js";
+import { nomeValido, recusa, type Pedido, type Politica } from "./policy.js";
 
 export interface Resposta {
   id: string;
@@ -45,16 +45,30 @@ export function criarHandler(kube: KubeApi, audit: Audit, politica: () => Politi
       if (ped.verbo === "list") {
         const itens = await listarTipo(kube, politica(), ped.tipo);
         audit.registrar("leitura", { verbo: "list", alvo: ped.tipo, itens: itens.length });
-        return { id, ok: true, status: 200, dados: { itens: itens.slice(0, 500) } };
+        return { id, ok: true, status: 200, dados: { itens: itens.slice(0, 5000) } };
       }
       if (ped.tipo === "pods/log") {
         const linhas = Math.max(1, Math.min(Number(ped.params?.linhas ?? LIMITES.linhasPadrao) || LIMITES.linhasPadrao, LIMITES.linhasMax));
-        const cont = typeof ped.params?.container === "string" && ped.params.container ? `&container=${encodeURIComponent(ped.params.container)}` : "";
-        const path = `${caminho("pods", ped.namespace, ped.nome)}/log?tailLines=${linhas}&limitBytes=${LIMITES.maxBytesLog}${cont}`;
-        const r = await kube.get(path, { timeoutMs: LIMITES.timeoutMs, maxBytes: LIMITES.maxBytesLog + 4096 });
+        const anterior = ped.params?.previous === true ? "&previous=true" : "";
+        const pedido = (c: string) => `${caminho("pods", ped.namespace, ped.nome)}/log?tailLines=${linhas}&limitBytes=${LIMITES.maxBytesLog}${anterior}${c ? `&container=${encodeURIComponent(c)}` : ""}`;
+        const opts = { timeoutMs: LIMITES.timeoutMs, maxBytes: LIMITES.maxBytesLog + 4096 };
+        let cont = typeof ped.params?.container === "string" && nomeValido(ped.params.container) ? ped.params.container : "";
+        let r = await kube.get(pedido(cont), opts);
+        if (r.status === 400 && !cont) {
+          // pod com mais de um container: o cluster exige o nome. Usa o padrão do pod (ou o primeiro).
+          const pr = await kube.get(caminho("pods", ped.namespace, ped.nome), { timeoutMs: LIMITES.timeoutMs, maxBytes: LIMITES.maxBytesObjeto });
+          if (pr.status === 200 && !pr.truncated) {
+            const pod = JSON.parse(pr.body);
+            const padrao = pod.metadata?.annotations?.["kubectl.kubernetes.io/default-container"];
+            const nomes: string[] = [...(pod.spec?.containers ?? []), ...(pod.spec?.initContainers ?? [])].map((c: any) => String(c?.name ?? ""));
+            cont = nomes.includes(padrao) ? padrao : nomes.find(nomeValido) ?? "";
+            if (cont) r = await kube.get(pedido(cont), opts);
+          }
+        }
+        if (r.status === 400) return nega(400, "o cluster não entregou o log (container ainda não iniciou ou sem log anterior); escolha o container");
         if (r.status !== 200) return nega(r.status === 404 ? 404 : 502, `o cluster respondeu ${r.status}`);
         audit.registrar("leitura", { verbo: "get", alvo, linhas });
-        return { id, ok: true, status: 200, dados: { texto: mascarar(r.body) } };
+        return { id, ok: true, status: 200, dados: { texto: mascarar(r.body), container: cont } };
       }
       const r = await kube.get(caminho(ped.tipo, ped.namespace, ped.nome), { timeoutMs: LIMITES.timeoutMs, maxBytes: LIMITES.maxBytesObjeto });
       if (r.truncated) return nega(413, "recurso grande demais para enviar");

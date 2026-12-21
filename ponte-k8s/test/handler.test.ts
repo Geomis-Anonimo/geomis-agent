@@ -1,3 +1,4 @@
+import { listarTipo } from "../src/leitura.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { criarHandler, LIMITES } from "../src/handler.js";
@@ -92,4 +93,46 @@ test("o cliente do cluster só sabe fazer GET (nenhum verbo de escrita no códig
   const fonte = readFileSync(new URL("../src/kube.ts", import.meta.url), "utf8");
   assert.ok(!/method:\s*"(POST|PUT|PATCH|DELETE)"/i.test(fonte));
   assert.equal((fonte.match(/method:\s*"/g) ?? []).length, 1);
+});
+
+test("pod com vários containers: sem container informado, tenta de novo com o padrão do pod", async () => {
+  const { audit } = auditFalsa();
+  const chamadas: string[] = [];
+  const kube = {
+    async get(path: string) {
+      chamadas.push(path);
+      if (path.includes("/log?") && !path.includes("container=")) return { status: 400, body: "a container name must be specified", truncated: false };
+      if (path.includes("/log?")) return { status: 200, body: "linha do app", truncated: false };
+      return { status: 200, body: JSON.stringify({ metadata: { annotations: { "kubectl.kubernetes.io/default-container": "app" } }, spec: { containers: [{ name: "sidecar" }, { name: "app" }] } }), truncated: false };
+    },
+    async watch() {},
+  };
+  const r = await criarHandler(kube, audit, () => pol)({ id: "1", verbo: "get", tipo: "pods/log", namespace: "prod", nome: "p1" });
+  assert.equal(r.ok, true);
+  assert.equal((r.dados as any).texto, "linha do app");
+  assert.ok(chamadas.some((c) => c.includes("container=app")));
+});
+
+test("log da execução anterior pede previous=true", async () => {
+  const { audit } = auditFalsa();
+  const { kube, chamadas } = kubeFalso({ "/api/v1/namespaces/prod/pods/p1/log": { body: "antes" } });
+  const r = await criarHandler(kube, audit, () => pol)({ id: "1", verbo: "get", tipo: "pods/log", namespace: "prod", nome: "p1", params: { container: "app", previous: true } });
+  assert.equal(r.ok, true);
+  assert.match(chamadas[0], /previous=true.*container=app/);
+});
+
+test("listagem segue a paginação do cluster (todos os pods aparecem)", async () => {
+  const pod = (n: string) => ({ metadata: { name: n, namespace: "prod" }, spec: { containers: [{ name: "a" }, { name: "b" }] }, status: { phase: "Running" } });
+  const paginas: string[] = [];
+  const kube = {
+    async get(path: string) {
+      paginas.push(path);
+      const segunda = path.includes("continue=");
+      return { status: 200, truncated: false, body: JSON.stringify({ metadata: segunda ? {} : { continue: "tok" }, items: [pod(segunda ? "p2" : "p1")] }) };
+    },
+    async watch() {},
+  };
+  const itens = await listarTipo(kube, pol, "pods");
+  assert.deepEqual(itens.map((i: any) => i.nome), ["p1", "p2"]);
+  assert.equal(itens[0].containers, "a,b");
 });
