@@ -15,7 +15,8 @@ type Pedido = {
   prNumero: number | null; prUrl: string | null; testadoSha: string | null; mergeSha: string | null;
   criadoEm: string; atualizadoEm: string;
 };
-type Mensagem = { id: number; autor: "admin" | "agente" | "sistema"; texto: string; criadoEm: string };
+type Mensagem = { id: number; autor: "admin" | "agente" | "sistema"; texto: string; anexos: { nome: string; tamanho: number }[]; criadoEm: string };
+type Anexo = { nome: string; conteudo: string };
 type Estado = { configurado: boolean; hml: boolean; pedidos: Pedido[]; maisFeitos: boolean; docPasta: string | null; modulos: string[] };
 type Detalhe = { pedido: Pedido; mensagens: Mensagem[] };
 
@@ -37,6 +38,67 @@ type Rascunho = { titulo: string; texto: string; modulo?: string };
 const caminhoReadme = (pasta: string, modulo: string) => `${pasta}/projects/${modulo || "<módulo>"}/`;
 const modeloDePedido = (pasta: string | null, modulo: string) =>
   pasta ? `O que mudar:\n\n\nEntrega:\n- Atualizar o README do módulo em \`${caminhoReadme(pasta, modulo)}\`\n` : "";
+
+/** Mesmos limites do backend (EvolucaoTexto): até 10 arquivos .txt/.md e 50 mil caracteres somando texto e arquivos. */
+const MAX_ANEXOS = 10;
+const MAX_TOTAL = 50_000;
+const numero = (n: number) => n.toLocaleString("pt-BR");
+const tamanhoDosAnexos = (a: Anexo[]) => a.reduce((n, x) => n + x.conteudo.length, 0);
+
+/** Lê os arquivos escolhidos no próprio navegador (nada é enviado até o pedido ser criado). Devolve os aceitos e o aviso. */
+async function lerArquivos(files: FileList | null, atuais: Anexo[], tamanhoTexto: number): Promise<{ lista: Anexo[]; aviso: string | null }> {
+  const lista = [...atuais];
+  let aviso: string | null = null;
+  for (const f of Array.from(files ?? [])) {
+    if (!/\.(txt|md)$/i.test(f.name)) { aviso = `${f.name}: só arquivos .txt ou .md.`; continue; }
+    if (lista.length >= MAX_ANEXOS) { aviso = `No máximo ${MAX_ANEXOS} arquivos.`; break; }
+    if (f.size > MAX_TOTAL * 4) { aviso = `${f.name}: grande demais.`; continue; }
+    const conteudo = (await f.text()).replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "");
+    // eslint-disable-next-line no-control-regex
+    if (!conteudo.trim() || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(conteudo)) { aviso = `${f.name}: vazio ou não é texto.`; continue; }
+    if (tamanhoTexto + tamanhoDosAnexos(lista) + conteudo.length > MAX_TOTAL) {
+      aviso = `${f.name}: passaria de ${numero(MAX_TOTAL)} caracteres no total (texto + arquivos).`;
+      continue;
+    }
+    lista.push({ nome: f.name, conteudo });
+  }
+  return { lista, aviso };
+}
+
+/** Botão "Anexar .txt" e a lista dos arquivos escolhidos, com o total de caracteres. */
+function Anexos({ anexos, tamanhoTexto, onChange, onAviso, disabled }: {
+  anexos: Anexo[]; tamanhoTexto: number; onChange: (a: Anexo[]) => void; onAviso: (t: string | null) => void; disabled?: boolean;
+}) {
+  const entrada = useRef<HTMLInputElement>(null);
+  async function escolher(files: FileList | null) {
+    const r = await lerArquivos(files, anexos, tamanhoTexto);
+    onChange(r.lista);
+    onAviso(r.aviso);
+    if (entrada.current) entrada.current.value = "";
+  }
+  return (
+    <div className="mt-2">
+      <input ref={entrada} type="file" accept=".txt,.md,text/plain,text/markdown" multiple className="hidden"
+        onChange={(e) => { void escolher(e.target.files); }} />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" size="sm" disabled={disabled || anexos.length >= MAX_ANEXOS} onClick={() => entrada.current?.click()}>
+          Anexar arquivo .txt
+        </Button>
+        {anexos.map((a, i) => (
+          <span key={`${a.nome}-${i}`} className="inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2 py-1 text-xs">
+            <span className="max-w-[12rem] truncate">{a.nome}</span>
+            <span className="text-muted">({numero(a.conteudo.length)})</span>
+            <button type="button" aria-label={`Remover ${a.nome}`} className="text-muted hover:text-danger" disabled={disabled}
+              onClick={() => { onChange(anexos.filter((_, j) => j !== i)); onAviso(null); }}>×</button>
+          </span>
+        ))}
+      </div>
+      {anexos.length > 0 && (
+        <p className="mt-1 text-xs text-muted">Texto + arquivos: {numero(tamanhoTexto + tamanhoDosAnexos(anexos))} / {numero(MAX_TOTAL)} caracteres</p>
+      )}
+    </div>
+  );
+}
 
 const corta = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
 
@@ -85,6 +147,7 @@ export function EvolucoesView() {
   /** Pedido novo: em branco, ou já com o resumo de um pedido encerrado ("a partir deste"). */
   const [novo, setNovo] = useState<Rascunho | null>(null);
   const [texto, setTexto] = useState("");
+  const [anexos, setAnexos] = useState<Anexo[]>([]);
   const { busy, msg, setMsg, run } = useAction();
   const fim = useRef<HTMLDivElement>(null);
   /** Só no celular: uma coisa por vez, a lista de pedidos ou a conversa do pedido (no desktop aparecem juntas). */
@@ -150,8 +213,8 @@ export function EvolucoesView() {
 
   async function enviar() {
     if (!atual || !texto.trim()) return;
-    const d = await run(() => api<Detalhe>(`evolucao/${atual.pedido.id}/mensagens`, { method: "POST", body: JSON.stringify({ texto }) }));
-    if (d) { setAtual(d); setTexto(""); await carregar(); }
+    const d = await run(() => api<Detalhe>(`evolucao/${atual.pedido.id}/mensagens`, { method: "POST", body: JSON.stringify({ texto, anexos }) }));
+    if (d) { setAtual(d); setTexto(""); setAnexos([]); await carregar(); }
   }
 
   async function entrarHml() {
@@ -276,6 +339,11 @@ export function EvolucoesView() {
                     ) : (
                       <div className={`max-w-[92%] break-words rounded-xl md:max-w-[85%] px-3 py-2 text-sm ${m.autor === "admin" ? "bg-accent text-accent-ink" : "border border-line"}`}>
                         {m.autor === "agente" ? <div className="md"><Markdown source={m.texto} /></div> : <p className="whitespace-pre-wrap">{m.texto}</p>}
+                        {m.anexos?.length > 0 && (
+                          <ul className="mt-1 space-y-0.5 text-xs opacity-90">
+                            {m.anexos.map((a, i) => <li key={`${a.nome}-${i}`}>📎 {a.nome} ({numero(a.tamanho)} caracteres)</li>)}
+                          </ul>
+                        )}
                         <span className="mt-1 block text-right text-[10px] opacity-70">{quando(m.criadoEm)}</span>
                       </div>
                     )}
@@ -292,6 +360,8 @@ export function EvolucoesView() {
                     placeholder={trabalhando ? "Aguarde o agente terminar esta rodada." : "Peça um ajuste ou responda ao agente…"}
                     onChange={(e) => setTexto(e.target.value)}
                     onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) enviar(); }} />
+                  <Anexos anexos={anexos} tamanhoTexto={texto.length} onChange={setAnexos} disabled={busy || trabalhando}
+                    onAviso={(t) => setMsg(t ? { kind: "err", text: t } : null)} />
                   <div className="mt-2 flex justify-end">
                     <Button size="sm" disabled={busy || trabalhando || !texto.trim()} onClick={enviar}><Icon name="send" /> Enviar</Button>
                   </div>
@@ -321,6 +391,7 @@ function NovoPedido({ inicial, docPasta, modulos, onClose, onCriado }: {
   const [titulo, setTitulo] = useState(inicial.titulo);
   const [texto, setTexto] = useState(inicial.texto);
   const [modulo, setModulo] = useState(inicial.modulo ?? "");
+  const [anexos, setAnexos] = useState<Anexo[]>([]);
   const { busy, msg, setMsg, run } = useAction();
 
   /** Trocar o módulo acompanha o caminho do README na linha da Entrega, se ela ainda estiver no texto. */
@@ -330,7 +401,7 @@ function NovoPedido({ inicial, docPasta, modulos, onClose, onCriado }: {
   }
 
   async function criar() {
-    const d = await run(() => api<Detalhe>("evolucao", { method: "POST", body: JSON.stringify({ titulo, texto, modulo: modulo || null }) }));
+    const d = await run(() => api<Detalhe>("evolucao", { method: "POST", body: JSON.stringify({ titulo, texto, modulo: modulo || null, anexos }) }));
     if (d) onCriado(d);
   }
 
@@ -349,10 +420,12 @@ function NovoPedido({ inicial, docPasta, modulos, onClose, onCriado }: {
             </select>
           </Field>
         )}
-        <Field label="O que mudar" hint="Descreva como você quer, com quantos detalhes precisar (até 20 mil caracteres). Arraste o canto para aumentar o campo.">
+        <Field label="O que mudar" hint="Descreva como você quer (até 20 mil caracteres no campo). Para algo maior, anexe arquivos .txt ou .md de referência: texto + arquivos somam até 50 mil caracteres. Arraste o canto para aumentar o campo.">
           <textarea className={`${inputCls} min-h-[40dvh] resize-y`} value={texto} maxLength={20_000} onChange={(e) => setTexto(e.target.value)}
             placeholder="Ex.: Quero uma coluna Revisão entre Fazendo e Feito, com a mesma cor de Bloqueado…" />
           <p className="mt-1 text-right text-xs text-muted">{texto.length.toLocaleString("pt-BR")} / 20.000 caracteres</p>
+          <Anexos anexos={anexos} tamanhoTexto={texto.length} onChange={setAnexos} disabled={busy}
+            onAviso={(t) => setMsg(t ? { kind: "err", text: t } : null)} />
         </Field>
         <p className="text-xs text-muted">
           O agente pode mexer em qualquer parte, inclusive no core (login, permissões, pipeline, dependências): se mexer,

@@ -3,6 +3,7 @@ package com.geomis.evolucao;
 import jakarta.persistence.*;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 
 /** Uma fala da conversa do pedido: do admin, do agente (resposta do workflow) ou do sistema (status, erros). */
@@ -17,6 +18,8 @@ public class PedidoMensagem {
     @Column(name = "pedido_id", nullable = false) private UUID pedidoId;
     @Column(nullable = false) private String autor;
     @Column(nullable = false, columnDefinition = "text") private String texto;
+    /** Arquivos de texto anexados à fala (JSON [{nome, conteudo}]); null quando não há. */
+    @Column(columnDefinition = "text") private String anexos;
     @Column(name = "criado_em", nullable = false) private OffsetDateTime criadoEm;
 
     protected PedidoMensagem() {}
@@ -27,6 +30,13 @@ public class PedidoMensagem {
         this.texto = texto;
         this.criadoEm = OffsetDateTime.now();
     }
+
+    public PedidoMensagem(UUID pedidoId, String autor, String texto, List<Anexo> anexos) {
+        this(pedidoId, autor, texto);
+        this.anexos = anexos == null || anexos.isEmpty() ? null : Anexo.toJson(anexos);
+    }
+
+    public List<Anexo> anexos() { return Anexo.fromJson(anexos); }
 
     public Long getId() { return id; }
     public UUID getPedidoId() { return pedidoId; }

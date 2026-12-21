@@ -7,6 +7,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -15,8 +16,9 @@ import java.util.UUID;
 @RequestMapping("/api/evolucao")
 public class EvolucaoController {
     public record NovoPedido(@NotBlank @Size(max = 120) String titulo, @NotBlank @Size(max = 20_000) String texto,
-                            @Size(max = 120) String modulo) {}
-    public record NovaMensagem(@NotBlank @Size(max = 20_000) String texto) {}
+                            @Size(max = 120) String modulo,
+                            @Size(max = 10) List<Anexo> anexos) {}
+    public record NovaMensagem(@NotBlank @Size(max = 20_000) String texto, @Size(max = 10) List<Anexo> anexos) {}
 
     private final EvolucaoService service;
     private final com.geomis.docagente.DocAgenteService docAgente;
@@ -34,7 +36,7 @@ public class EvolucaoController {
 
     @PostMapping
     public EvolucaoService.Detalhe criar(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody NovoPedido req) {
-        return service.criar(jwt.getSubject(), req.titulo(), req.texto(), req.modulo());
+        return service.criar(jwt.getSubject(), req.titulo(), req.texto(), req.modulo(), req.anexos());
     }
 
     @GetMapping("/{id}")
@@ -44,7 +46,7 @@ public class EvolucaoController {
 
     @PostMapping("/{id}/mensagens")
     public EvolucaoService.Detalhe mensagem(@PathVariable UUID id, @Valid @RequestBody NovaMensagem req) {
-        return service.mensagem(id, req.texto());
+        return service.mensagem(id, req.texto(), req.anexos());
     }
 
     /** confirmarCore: o admin viu a lista de arquivos do core no PR e confirmou (REGRAS.md 18.3). */

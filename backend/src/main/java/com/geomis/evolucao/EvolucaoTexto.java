@@ -11,9 +11,13 @@ import java.util.Locale;
 final class EvolucaoTexto {
     private EvolucaoTexto() {}
 
-    /** O workflow_dispatch aceita até ~65 mil caracteres no total; fica folga para os outros campos. */
-    static final int MAX_INSTRUCOES = 45_000;
+    /** O workflow_dispatch aceita até 65.535 caracteres no total dos campos; fica folga para os outros. */
+    static final int MAX_INSTRUCOES = 60_000;
     static final int MAX_MENSAGEM = 20_000;
+    /** Texto + anexos de uma fala do admin: cabe inteiro nas instruções (com o cabeçalho e a regra de documentação). */
+    static final int MAX_FALA_COM_ANEXOS = 50_000;
+    static final int MAX_ANEXOS = 10;
+    static final int MAX_NOME_ANEXO = 120;
 
     /**
      * Regra fixa, enviada em toda rodada (REGRAS.md 15.3): o agente de código mantém a documentação do sistema.
@@ -30,6 +34,47 @@ final class EvolucaoTexto {
             Não precisa de nota se a mudança não altera o comportamento (só teste, refatoração interna).
 
             """;
+
+    /**
+     * Valida e limpa os anexos de uma fala: só .txt/.md, nome sem pasta, conteúdo em texto (sem caractere de controle
+     * além de quebra de linha e tab) e tamanho total junto com o texto dentro do limite. Devolve a lista limpa.
+     */
+    static List<Anexo> anexos(List<Anexo> in, int tamanhoTexto) {
+        if (in == null || in.isEmpty()) return List.of();
+        if (in.size() > MAX_ANEXOS) throw new com.geomis.common.BusinessException("No máximo " + MAX_ANEXOS + " arquivos por mensagem.");
+        List<Anexo> out = new ArrayList<>();
+        int total = tamanhoTexto;
+        for (Anexo a : in) {
+            String nome = a == null || a.nome() == null ? "" : a.nome().replace('\\', '/');
+            nome = nome.substring(nome.lastIndexOf('/') + 1).strip();
+            String lower = nome.toLowerCase(Locale.ROOT);
+            if (nome.isEmpty() || nome.length() > MAX_NOME_ANEXO || !(lower.endsWith(".txt") || lower.endsWith(".md"))) {
+                throw new com.geomis.common.BusinessException("Só dá para anexar arquivos .txt ou .md (nome de até " + MAX_NOME_ANEXO + " caracteres).");
+            }
+            String c = a.conteudo() == null ? "" : a.conteudo().replace("\r\n", "\n").replace('\r', '\n');
+            if (c.startsWith("\uFEFF")) c = c.substring(1);
+            if (c.isBlank()) throw new com.geomis.common.BusinessException("O arquivo " + nome + " está vazio.");
+            if (c.chars().anyMatch(ch -> ch < 0x20 && ch != '\n' && ch != '\t')) {
+                throw new com.geomis.common.BusinessException("O arquivo " + nome + " não parece ser um texto.");
+            }
+            total += c.length();
+            if (total > MAX_FALA_COM_ANEXOS) {
+                throw new com.geomis.common.BusinessException("Texto e anexos passam de " + MAX_FALA_COM_ANEXOS / 1000 + " mil caracteres. Tire ou encurte algum arquivo.");
+            }
+            out.add(new Anexo(nome, c));
+        }
+        return out;
+    }
+
+    /** A fala do admin como vai para o agente: o texto e, abaixo, cada arquivo entre marcas de início e fim. */
+    static String fala(PedidoMensagem m) {
+        StringBuilder sb = new StringBuilder("[" + m.getAutor() + "] " + m.getTexto().strip() + "\n");
+        for (Anexo a : m.anexos()) {
+            sb.append("\n----- ARQUIVO ANEXADO PELO ADMIN (referência): ").append(a.nome()).append(" -----\n")
+                    .append(a.conteudo().strip()).append("\n----- FIM DO ARQUIVO ").append(a.nome()).append(" -----\n");
+        }
+        return sb.append("\n").toString();
+    }
 
     static String branch(String titulo, SecureRandom rnd) {
         String s = Normalizer.normalize(titulo == null ? "" : titulo, Normalizer.Form.NFD)
@@ -49,7 +94,7 @@ final class EvolucaoTexto {
     static String instrucoes(String titulo, int rodada, List<PedidoMensagem> conversa) {
         String head = "Pedido: " + titulo + "\nRodada " + rodada + ". Conversa com o admin (mais antiga primeiro):\n\n";
         List<String> falas = new ArrayList<>();
-        for (PedidoMensagem m : conversa) falas.add("[" + m.getAutor() + "] " + m.getTexto().strip() + "\n\n");
+        for (PedidoMensagem m : conversa) falas.add(fala(m));
         int total = head.length() + REGRA_DOCUMENTACAO.length();
         for (String f : falas) total += f.length();
         boolean cortou = false;

@@ -924,7 +924,11 @@ testa numa homologação e aprova; o resto (branch, PR, testes, merge, deploy) a
 
 ### 18.2 Como uma rodada funciona (`.github/workflows/agente-codigo.yml`)
 - O backend dispara o workflow (`workflow_dispatch` na `main`) com o pedido, a rodada, a branch, o título e a conversa
-  (até 45 mil caracteres; corta as falas mais antigas, nunca a última). O repositório é privado: os logs também.
+  (até 60 mil caracteres; corta as falas mais antigas, nunca a última). O repositório é privado: os logs também.
+  **Anexos**: cada fala do admin (pedido novo ou mensagem) pode levar até 10 arquivos `.txt`/`.md`. O navegador lê o arquivo e
+  o backend o guarda na fala (`evolucao_mensagem.anexos`, JSON); o painel mostra só nome e tamanho. O conteúdo entra nas
+  instruções da rodada, entre marcas de início e fim, como referência. Limite: texto (até 20 mil) + arquivos somam até 50 mil
+  caracteres por fala, porque o `workflow_dispatch` aceita 65.535 caracteres no total e uma rodada não altera workflow.
 - `escrever`: o Claude Code (`CLAUDE_CODE_OAUTH_TOKEN`, segredo do repositório) muda o código numa máquina descartável,
   **sem permissão de escrita** (checkout sem credencial) e sem nenhum segredo da VPS. Sai um patch e a resposta.
 - `aplicar`: outra máquina, limpa, aplica o patch e faz o commit e o push **só na branch `agente/*`**. Alterou, apagou

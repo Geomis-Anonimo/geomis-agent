@@ -45,7 +45,8 @@ public class EvolucaoService {
                     p.getModulo(), p.getPrNumero(), p.getPrUrl(), p.getTestadoSha(), p.getMergeSha(), p.getCriadoEm(), p.getAtualizadoEm());
         }
     }
-    public record MensagemDto(long id, String autor, String texto, OffsetDateTime criadoEm) {}
+    public record AnexoDto(String nome, int tamanho) {}
+    public record MensagemDto(long id, String autor, String texto, List<AnexoDto> anexos, OffsetDateTime criadoEm) {}
     /** pedidos: os abertos (todos) e os feitos (só `feitos`); maisFeitos: há mais pedidos feitos no banco. */
     /** docPasta/modulos: documentação do agente do admin (REGRAS.md 15.3); vazios quando não está ativa. */
     public record Estado(boolean configurado, boolean hml, List<PedidoDto> pedidos, boolean maisFeitos,
@@ -91,11 +92,12 @@ public class EvolucaoService {
     }
 
     @Transactional
-    public Detalhe criar(String owner, String titulo, String texto, String modulo) {
+    public Detalhe criar(String owner, String titulo, String texto, String modulo, List<Anexo> anexos) {
         requireConfigured();
         String t = titulo == null ? "" : titulo.strip();
         if (t.length() < 3 || t.length() > 120) throw new BusinessException("Título entre 3 e 120 caracteres.");
         String msg = texto(texto);
+        List<Anexo> arquivos = EvolucaoTexto.anexos(anexos, msg.length());
         String mod = modulo == null || modulo.isBlank() ? null : modulo.strip();
         if (mod != null && !docAgente.modulos().contains(mod)) {
             throw new BusinessException("Módulo inválido. Escolha uma das subpastas da pasta de documentação do agente.");
@@ -106,19 +108,20 @@ public class EvolucaoService {
         Pedido p = new Pedido(owner, t, EvolucaoTexto.branch(t, rnd));
         p.modulo(mod);
         p = pedidos.save(p);
-        mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.ADMIN, msg));
+        mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.ADMIN, msg, arquivos));
         despachar(p);
         return detalhe(p);
     }
 
     @Transactional
-    public Detalhe mensagem(UUID id, String texto) {
+    public Detalhe mensagem(UUID id, String texto, List<Anexo> anexos) {
         requireConfigured();
         Pedido p = pedido(id);
         atualizar(p);
         if (!p.aberto()) throw new BusinessException("Este pedido já foi encerrado.");
         if (Pedido.TRABALHANDO.equals(p.getStatus())) throw new BusinessException(HttpStatus.CONFLICT, "O agente ainda está trabalhando nesta rodada. Aguarde terminar.");
-        mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.ADMIN, texto(texto)));
+        String msg = texto(texto);
+        mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.ADMIN, msg, EvolucaoTexto.anexos(anexos, msg.length())));
         despachar(p);
         return detalhe(p);
     }
@@ -400,7 +403,8 @@ public class EvolucaoService {
 
     private Detalhe detalhe(Pedido p) {
         return new Detalhe(PedidoDto.of(p), mensagens.findByPedidoIdOrderByIdAsc(p.getId()).stream()
-                .map(m -> new MensagemDto(m.getId(), m.getAutor(), m.getTexto(), m.getCriadoEm())).toList());
+                .map(m -> new MensagemDto(m.getId(), m.getAutor(), m.getTexto(),
+                        m.anexos().stream().map(a -> new AnexoDto(a.nome(), a.conteudo().length())).toList(), m.getCriadoEm())).toList());
     }
 
     private Pedido pedido(UUID id) {
