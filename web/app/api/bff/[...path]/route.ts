@@ -197,6 +197,7 @@ const QUERY: Record<string, RegExp> = {
   tipo: /^(nodes|pods|deployments|events|namespaces)$/,
   estado: /^[\p{L} ·-]{1,20}$/u,
   linhas: /^\d{1,4}$/,
+  anterior: /^(true|false)$/,
 };
 
 // Sem ".", "/" ou "%": nada de path traversal. "_" e maiúsculas por causa das chaves de ferramenta.

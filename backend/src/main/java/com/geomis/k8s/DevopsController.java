@@ -21,7 +21,7 @@ public class DevopsController {
     public record PadraoReq(Boolean padrao) {}
 
     private static final Map<String, String> KIND = Map.of("pods", "Pod", "nodes", "Node", "deployments", "Deployment", "namespaces", "Namespace");
-    static final int MAX_LINHAS_TELA = 500;
+    static final int MAX_LINHAS_TELA = 2000;
 
     private final ClusterService service;
 
@@ -179,9 +179,10 @@ public class DevopsController {
 
     @GetMapping("/clusters/{id}/logs")
     public Map<String, Object> logs(@PathVariable long id, @RequestParam String namespace, @RequestParam String nome,
-                                    @RequestParam(required = false) String container, @RequestParam(required = false) Integer linhas) {
+                                    @RequestParam(required = false) String container, @RequestParam(required = false) Integer linhas,
+                                    @RequestParam(required = false) Boolean anterior) {
         Cluster c = service.exigir(Atual.email(), id);
-        String texto = service.logs(c, Atual.email(), "painel", namespace, nome, container, linhas);
+        String texto = service.logs(c, Atual.email(), "painel", namespace, nome, container, linhas, Boolean.TRUE.equals(anterior));
         return Map.of("texto", texto, "mascara", true);
     }
 

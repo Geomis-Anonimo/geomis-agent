@@ -219,12 +219,18 @@ public class ClusterService {
 
     /** Últimas N linhas de log de um pod, com máscara de segredos (Ponte e backend). */
     public String logs(Cluster c, String quem, String origem, String ns, String pod, String container, Integer linhas) {
+        return logs(c, quem, origem, ns, pod, container, linhas, false);
+    }
+
+    /** {@code anterior} = log da execução anterior do container (útil em pods que reiniciaram). */
+    public String logs(Cluster c, String quem, String origem, String ns, String pod, String container, Integer linhas, boolean anterior) {
         validarAlvo(c, "pods", ns, pod, true);
         if (container != null && !container.isBlank() && !LeituraPolicy.nomeValido(container)) throw new BusinessException("Nome de container inválido.");
         int n = linhas == null ? LINHAS_PADRAO : Math.max(1, Math.min(linhas, LINHAS_MAX));
         Map<String, Object> params = new LinkedHashMap<>();
         params.put("linhas", n);
         if (container != null && !container.isBlank()) params.put("container", container);
+        if (anterior) params.put("previous", true);
         PonteHub.Resposta r = hub.chamar(c.id(), new PonteHub.Pedido(UUID.randomUUID().toString(), "get", "pods/log", ns, pod, params), LIMITE_LEITURA);
         store.auditar(c.owner(), c.id(), c.nome(), quem, origem, "logs_pod", ns + "/" + pod + " (" + n + " linhas)");
         Object d = aceitar(r).dados();

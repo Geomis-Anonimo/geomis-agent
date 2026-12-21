@@ -30,6 +30,7 @@ export function resumirPod(p: Obj, agora = Date.now()): Item {
     estado,
     reinicios,
     no: s(p.spec?.nodeName),
+    containers: [...(p.spec?.initContainers ?? []), ...(p.spec?.containers ?? [])].map((c: Obj) => s(c?.name, 63)).filter(Boolean).slice(0, 20).join(","),
     ip: s(p.status?.podIP),
     alerta: alertas.length ? alertas.join(" · ") : null,
     criado: s(p.metadata?.creationTimestamp),
