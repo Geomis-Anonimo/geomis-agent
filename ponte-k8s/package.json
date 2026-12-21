@@ -1,0 +1,25 @@
+{
+  "name": "geomis-ponte-k8s",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Ponte do módulo DevOps do Geomis: roda dentro da rede do cluster e abre conexão de saída. Somente leitura (fase 1).",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

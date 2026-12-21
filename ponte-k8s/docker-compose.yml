@@ -1,0 +1,30 @@
+# Ponte do módulo DevOps do Geomis. Instalação:
+#   cp .env.example .env     (preencha GEOMIS_URL e GEOMIS_TOKEN)
+#   docker compose up -d --build
+# Não publica porta nenhuma: só conexão de saída para o Geomis (wss/https) e para o API server do cluster.
+services:
+  ponte:
+    build:
+      context: .
+    image: geomis-ponte-k8s:local
+    container_name: geomis-ponte-${CLUSTER_NAME:-cluster}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      READ_ONLY: "true"
+      KUBECONFIG_PATH: /kube/config
+      AUDIT_FILE: /var/log/ponte/auditoria.log
+    volumes:
+      # kubeconfig de uma service account SOMENTE LEITURA (não o admin do k3s), montado como leitura
+      - ${KUBECONFIG_HOST_PATH:-./kubeconfig-readonly.yaml}:/kube/config:ro
+      - ./logs:/var/log/ponte
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+    # k3s no mesmo servidor, com API em 127.0.0.1:6443: descomente a linha abaixo
+    # network_mode: host

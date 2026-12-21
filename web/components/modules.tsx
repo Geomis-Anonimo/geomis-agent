@@ -1,6 +1,7 @@
 "use client";
 
 import { ConfigView } from "@/views/config";
+import { DevopsView } from "@/views/devops";
 import { DocsView } from "@/views/docs";
 import { EvolucoesView } from "@/views/evolucoes";
 import { LembretesView } from "@/views/lembretes";
@@ -24,6 +25,7 @@ export const MODULES = {
   noticias: { label: "Notícias", icon: "noticias", href: "/noticias", View: NoticiasView },
   metricas: { label: "Métricas", icon: "metricas", href: "/metricas", View: MetricasView },
   sugestoes: { label: "Sugestões", icon: "sugestoes", href: "/sugestoes", View: SugestoesView },
+  devops: { label: "DevOps", icon: "devops", href: "/devops", View: DevopsView, admin: true },
   evolucoes: { label: "Evoluções", icon: "codigo", href: "/evolucoes", View: EvolucoesView, admin: true },
   usuarios: { label: "Usuários", icon: "usuarios", href: "/usuarios", View: UsuariosView, admin: true },
   config: { label: "Configurações", icon: "config", href: "/configuracoes", View: ConfigView },
