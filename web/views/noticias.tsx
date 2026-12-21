@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, fmt } from "@/lib/api";
 import { useMe } from "@/lib/me";
-import { Badge, Button, Card, Empty, Field, Modal, Notice, Toggle, ViewHeader, inputCls, useAction } from "@/components/ui";
+import { Button, Card, Empty, Field, Modal, Notice, Toggle, ViewHeader, inputCls, useAction } from "@/components/ui";
 import { Icon } from "@/components/icons";
 
 /**
@@ -59,6 +59,12 @@ function quando(iso: string | null): string {
   return `${dia.startsWith("hoje") || dia.startsWith("ontem") ? dia : `em ${fmt(iso).slice(0, 5)}`} ${hm(iso)}`;
 }
 /** Só abre links http(s): o backend já filtra, aqui é a segunda trava. */
+/** "sábado, 19/12" ao lado do rótulo do dia. */
+function subDia(chave: string): string {
+  const [a, m, d] = chave.split("-").map(Number);
+  const sem = new Date(Date.UTC(a, m - 1, d, 12)).toLocaleDateString("pt-BR", { timeZone: "UTC", weekday: "long" });
+  return `${sem}, ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
+}
 const linkSeguro = (l: string) => /^https?:\/\//i.test(l);
 function avisarContador(n: number) {
   window.dispatchEvent(new CustomEvent("geomis:noticias", { detail: n }));
@@ -160,118 +166,137 @@ export function NoticiasView() {
     ? resumo.buscando ? "Buscando agora…" : `Atualizado ${quando(resumo.ultimaBusca)} · ${resumo.fontesOk} de ${resumo.fontesAtivas} fontes`
     : "Carregando…";
 
+  const problemas = (resumo?.fontes ?? []).filter((f) => f.ativa && (f.estado === "bloqueado" || f.estado === "limitado" || f.estado === "erro"));
+  const btn = "inline-flex h-7 items-center gap-1.5 rounded-lg border border-line px-3 text-[11px] font-medium text-ink transition hover:border-accent disabled:cursor-not-allowed disabled:opacity-50";
+
   return (
-    <div className="@container space-y-4">
-      <ViewHeader
-        title="Notícias"
-        subtitle={atualizado}
-        actions={
-          <>
-            <div role="group" aria-label="Filtro de leitura" className="flex rounded-lg border border-line bg-panel p-0.5 text-xs">
-              {([["todas", "Todas"], ["nao_lidas", "Não lidas"], ["favoritas", "Favoritas"]] as const).map(([v, t]) => (
-                <button key={v} onClick={() => setLeitura(v)} aria-pressed={leitura === v}
-                  className={`rounded-md px-2.5 py-1 font-medium transition ${leitura === v ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"}`}>
-                  {t}{v === "nao_lidas" && resumo ? ` (${resumo.naoLidas})` : ""}
-                </button>
-              ))}
-            </div>
-            <Button variant="outline" size="sm" onClick={atualizarAgora} disabled={busy || resumo?.buscando}>
-              <Icon name="refresh" className={`h-3.5 w-3.5 ${resumo?.buscando ? "animate-spin" : ""}`} /> Atualizar agora
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setTela("ajustes")} disabled={!resumo}>
-              <Icon name="config" className="h-3.5 w-3.5" /> Ajustes
-            </Button>
-          </>
-        }
-      />
+    <div className="@container">
+      {/* Cabeçalho: título, filtro de leitura, estado da busca e ações (REGRAS.md 23) */}
+      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h1 className="font-display text-xl font-semibold leading-none tracking-tight">Notícias</h1>
+        <Seg label="Filtro de leitura" valor={leitura} onChange={setLeitura}
+          opcoes={[["todas", "Todas"], ["nao_lidas", resumo ? `Não lidas ${resumo.naoLidas}` : "Não lidas"], ["favoritas", "Favoritas"]]} />
+        <span className="flex-1" />
+        <span className="font-mono text-[11px] font-medium text-faint">{atualizado}</span>
+        <button className={btn} onClick={todasLidas} disabled={busy || !lista || lista.naoLidas === 0}><Icon name="check" className="h-3.5 w-3.5" /> Marcar todas como lidas</button>
+        <button className={btn} onClick={atualizarAgora} disabled={busy || resumo?.buscando}>
+          <Icon name="refresh" className={`h-3.5 w-3.5 ${resumo?.buscando ? "animate-spin" : ""}`} /> Atualizar agora
+        </button>
+        <button className={btn} onClick={() => setTela("ajustes")} disabled={!resumo}><Icon name="config" className="h-3.5 w-3.5" /> Ajustes</button>
+      </div>
       <Notice msg={msg} onClose={() => setMsg(null)} />
       {erro && <Notice msg={{ kind: "err", text: erro }} />}
 
       {/* Categorias (chips que rolam para o lado no celular) e idioma */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="thin-scroll -mx-1 flex min-w-0 flex-1 gap-1.5 overflow-x-auto px-1 pb-1" role="group" aria-label="Categorias">
-          <Chip ativo={categoria === null} onClick={() => setCategoria(null)}>Todas <span className="opacity-70">{totalChips}</span></Chip>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="thin-scroll -mx-1 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label="Categorias">
+          <Chip ativo={categoria === null} onClick={() => setCategoria(null)}>Todas <b>{totalChips}</b></Chip>
           {(resumo?.categorias ?? []).map((c) => (
             <Chip key={c.id} ativo={categoria === c.id} onClick={() => setCategoria(categoria === c.id ? null : c.id)}>
-              {c.nome} <span className="opacity-70">{lista?.contagem[String(c.id)] ?? 0}</span>
+              {c.nome} <b>{lista?.contagem[String(c.id)] ?? 0}</b>
             </Chip>
           ))}
           {admin && <NovaCategoria onCriada={() => recarregar()} />}
         </div>
-        <select aria-label="Idioma" value={idioma} onChange={(e) => setIdioma(e.target.value as IdiomaSel)} className={`${inputCls} !w-auto !py-1.5 text-xs`}>
-          <option value="">PT + EN</option>
-          <option value="PT">Só PT</option>
-          <option value="EN">Só EN</option>
-        </select>
+        <Seg label="Idioma" valor={idioma} onChange={setIdioma} opcoes={[["", "PT + EN"], ["PT", "PT"], ["EN", "EN"]]} />
       </div>
 
-      <div className="grid gap-4 @4xl:grid-cols-[minmax(0,1fr)_300px]">
-        <div className="min-w-0 space-y-5">
-          {lista && lista.itens.length > 0 && (
-            <div className="flex justify-end">
-              <Button variant="ghost" size="sm" onClick={todasLidas} disabled={busy || lista.naoLidas === 0}><Icon name="check" className="h-3.5 w-3.5" /> Marcar todas como lidas</Button>
-            </div>
-          )}
-          {!lista && !erro && <Empty>Carregando notícias…</Empty>}
+      <div className="grid items-start gap-3 @4xl:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="min-w-0 overflow-hidden rounded-xl border border-line bg-panel">
+          {!lista && !erro && <div className="p-4"><Empty>Carregando notícias…</Empty></div>}
           {lista && lista.itens.length === 0 && (
-            <Empty>
-              {leitura === "favoritas" ? "Nenhuma notícia favorita ainda. Toque na estrela de uma notícia para guardá-la."
-                : leitura === "nao_lidas" ? "Tudo lido por aqui."
-                : "Nenhuma notícia guardada ainda. A busca roda todo dia no horário dos Ajustes; use \"Atualizar agora\" para buscar já."}
-            </Empty>
+            <div className="p-4">
+              <Empty>
+                {leitura === "favoritas" ? "Nenhuma notícia favorita ainda. Toque na estrela de uma notícia para guardá-la."
+                  : leitura === "nao_lidas" ? "Tudo lido por aqui."
+                  : "Nenhuma notícia guardada ainda. A busca roda todo dia no horário dos Ajustes; use \"Atualizar agora\" para buscar já."}
+              </Empty>
+            </div>
           )}
           {grupos.map((g) => (
             <section key={g.chave} aria-label={rotuloDia(g.chave)}>
-              <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-faint">{rotuloDia(g.chave)}</h2>
-              <ul className="space-y-2">
+              <h2 className="border-b border-line bg-panel px-4 pb-2 pt-3 text-[11px] font-semibold uppercase leading-none tracking-[0.07em] text-muted">
+                {rotuloDia(g.chave)}
+                <span className="ml-2 font-mono text-[11px] font-medium normal-case tracking-normal text-faint">{subDia(g.chave)} · {g.itens.length} {g.itens.length === 1 ? "notícia" : "notícias"}</span>
+              </h2>
+              <ul>
                 {g.itens.map((i) => <Noticia key={i.id} item={i} onMarcar={(m) => marcar(i, m)} />)}
               </ul>
             </section>
           ))}
         </div>
 
-        <aside className="space-y-4">
-          <Card title="Suas palavras-chave" actions={resumo ? <span className="text-[11px] text-faint">{resumo.palavras.reduce((a, p) => a + p.enviadasHoje, 0)} enviadas hoje</span> : null}>
+        <aside className="space-y-3">
+          <section className="rounded-xl border border-line bg-raised px-4 py-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-[11px] font-semibold uppercase leading-none tracking-[0.07em] text-muted">Suas palavras-chave</h4>
+              {resumo && <span className="font-mono text-[11px] text-faint">{resumo.palavras.reduce((a, p) => a + p.enviadasHoje, 0)} enviadas hoje</span>}
+            </div>
             {!resumo || resumo.palavras.length === 0 ? (
-              <p className="text-xs text-faint">{admin ? "Nenhuma palavra ainda. Cadastre em Ajustes para ser avisado no WhatsApp." : "Nenhuma palavra cadastrada."}</p>
+              <p className="mt-3 text-xs text-faint">{admin ? "Nenhuma palavra ainda. Cadastre em Ajustes para ser avisado no WhatsApp." : "Nenhuma palavra cadastrada."}</p>
             ) : (
-              <ul className="space-y-1.5">
+              <ul className="mt-3 flex flex-wrap gap-1.5">
                 {resumo.palavras.map((p) => (
-                  <li key={p.id} className={`flex items-center justify-between gap-2 text-sm ${p.ativa ? "" : "opacity-50"}`}>
-                    <span className="min-w-0 truncate" title={p.categoria ? `Só em ${p.categoria}` : "Todas as categorias"}>
-                      {p.palavra}{p.categoria && <span className="ml-1 text-[11px] text-faint">· {p.categoria}</span>}
-                    </span>
-                    <span className="shrink-0 text-xs text-muted">{p.total}{p.enviadasHoje > 0 && <span className="ml-1 text-accent">· {p.enviadasHoje} hoje</span>}</span>
+                  <li key={p.id} className={`inline-flex h-6 items-center gap-1.5 rounded-full bg-accent-soft px-2.5 text-xs font-semibold text-accent ${p.ativa ? "" : "opacity-50"}`}
+                    title={p.categoria ? `Só em ${p.categoria}` : "Todas as categorias"}>
+                    {p.palavra}
+                    <b className="font-mono text-[11px] font-medium">{p.total}</b>
                   </li>
                 ))}
               </ul>
             )}
-          </Card>
-          <Card title={`Fontes · busca das ${resumo?.ajustes.hora ?? "06:00"}`}>
-            {!resumo ? <p className="text-xs text-faint">Carregando…</p> : (
-              <ul className="space-y-1.5">
-                {resumo.fontes.filter((f) => f.ativa).map((f) => (
-                  <li key={f.id} className="flex items-center gap-2 text-sm" title={f.mensagem ?? ESTADO_TXT[f.estado]}>
-                    <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full" style={{ background: ESTADO_COR[f.estado] }} />
-                    <span className="min-w-0 flex-1 truncate">{f.nome}</span>
-                    <span className="sr-only">{ESTADO_TXT[f.estado]}</span>
-                    <span className="shrink-0 text-xs text-muted">{f.estado === "ok" || f.estado === "aviso" ? f.itens : "—"}</span>
-                  </li>
-                ))}
+          </section>
+          <section className="rounded-xl border border-line bg-raised px-4 py-3.5">
+            <h4 className="text-[11px] font-semibold uppercase leading-none tracking-[0.07em] text-muted">Fontes · busca das {resumo?.ajustes.hora ?? "06:00"}</h4>
+            {!resumo ? <p className="mt-3 text-xs text-faint">Carregando…</p> : (
+              <ul className="mt-2">
+                {resumo.fontes.filter((f) => f.ativa).map((f) => {
+                  const aviso = f.estado === "bloqueado" || f.estado === "limitado" || f.estado === "erro";
+                  return (
+                    <li key={f.id} className="flex h-[30px] items-center gap-2.5 text-[12.5px] text-muted" title={f.mensagem ?? ESTADO_TXT[f.estado]}>
+                      <i aria-hidden="true" className="h-[7px] w-[7px] shrink-0 rounded-full" style={{ background: ESTADO_COR[f.estado], boxShadow: f.estado === "aguardando" ? "none" : `0 0 6px ${ESTADO_COR[f.estado]}` }} />
+                      <span className="min-w-0 flex-1 truncate">{f.nome}</span>
+                      <span className="sr-only">{ESTADO_TXT[f.estado]}</span>
+                      <b className={`shrink-0 font-mono text-[11px] font-medium ${aviso ? "text-warn" : "text-faint"}`}>{f.estado === "ok" || f.estado === "aviso" ? f.itens : aviso ? ESTADO_CURTO[f.estado] : "—"}</b>
+                    </li>
+                  );
+                })}
                 {resumo.fontes.every((f) => !f.ativa) && <li className="text-xs text-faint">Nenhuma fonte ativa.</li>}
               </ul>
             )}
-          </Card>
+            {problemas.length > 0 && (
+              <p className="mt-2 rounded-lg bg-[color-mix(in_srgb,var(--color-warn)_14%,var(--color-panel))] px-2.5 py-2 text-[11px] leading-snug text-warn">
+                {problemas.map((f) => `${f.nome}: ${ESTADO_TXT[f.estado].toLowerCase()}`).join(" · ")}. As outras fontes seguem normalmente.
+              </p>
+            )}
+          </section>
         </aside>
       </div>
     </div>
   );
 }
 
-function Chip({ ativo, onClick, children }: { ativo: boolean; onClick: () => void; children: React.ReactNode }) {
+const ESTADO_CURTO: Record<EstadoFonte, string> = { aguardando: "—", ok: "ok", aviso: "0", bloqueado: "bloqueado", limitado: "limitado", erro: "erro" };
+
+/** Seletor segmentado (mesmo visual da referência). */
+function Seg<T extends string>({ label, valor, onChange, opcoes }: { label: string; valor: T; onChange: (v: T) => void; opcoes: readonly (readonly [T, string])[] }) {
+  return (
+    <div role="group" aria-label={label} className="inline-flex rounded-lg border border-line bg-raised p-[3px]">
+      {opcoes.map(([v, t]) => (
+        <button key={v} onClick={() => onChange(v)} aria-pressed={valor === v}
+          className={`rounded-md px-2.5 py-[5px] text-[12.5px] transition ${valor === v ? "bg-panel text-ink shadow-[0_1px_2px_rgba(0,0,0,.25)]" : "text-muted hover:text-ink"}`}>
+          {t}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Chip({ ativo, onClick, tracejado, children }: { ativo: boolean; onClick: () => void; tracejado?: boolean; children: React.ReactNode }) {
   return (
     <button onClick={onClick} aria-pressed={ativo}
-      className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-medium transition ${ativo ? "border-accent bg-accent-soft text-accent" : "border-line bg-panel text-muted hover:border-accent hover:text-ink"}`}>
+      className={`inline-flex h-[30px] shrink-0 items-center gap-[7px] whitespace-nowrap rounded-full border px-3 text-[12.5px] transition [&>b]:font-mono [&>b]:text-[11px] [&>b]:font-medium ${
+        ativo ? "border-transparent bg-accent-soft text-accent" : `border-line text-muted hover:border-accent hover:text-ink [&>b]:text-faint ${tracejado ? "border-dashed" : ""}`}`}>
       {children}
     </button>
   );
@@ -281,7 +306,7 @@ function NovaCategoria({ onCriada }: { onCriada: () => void }) {
   const [aberta, setAberta] = useState(false);
   const [nome, setNome] = useState("");
   const { busy, msg, run } = useAction();
-  if (!aberta) return <Chip ativo={false} onClick={() => setAberta(true)}>+ categoria</Chip>;
+  if (!aberta) return <Chip ativo={false} tracejado onClick={() => setAberta(true)}>+ categoria</Chip>;
   async function criar(e: React.FormEvent) {
     e.preventDefault();
     const r = await run(() => api("noticias/categorias", { method: "POST", body: JSON.stringify({ nome }) }));
@@ -301,32 +326,31 @@ function Noticia({ item, onMarcar }: { item: Item; onMarcar: (m: { lida?: boolea
   const destaque = item.palavras.length > 0;
   const titulo = linkSeguro(item.link) ? (
     <a href={item.link} target="_blank" rel="noopener noreferrer" onClick={() => { if (!item.lida) onMarcar({ lida: true }); }}
-      className={`text-[15px] leading-snug hover:text-accent hover:underline ${item.lida ? "font-normal text-muted" : "font-semibold text-ink"}`}>
+      className={`text-[15px] leading-[1.3] hover:text-accent hover:underline ${item.lida ? "font-medium text-muted" : "font-semibold text-ink"}`}>
       {item.titulo}
     </a>
   ) : <span className="text-[15px] font-semibold">{item.titulo}</span>;
+  const badge = "inline-flex items-center rounded-full border border-line bg-raised px-2 py-0.5 text-[11px] font-semibold text-muted";
   return (
-    <li className={`rounded-xl border border-line bg-panel p-3 ${destaque ? "border-l-4 border-l-accent" : ""}`}>
-      <div className="flex items-center gap-2 text-xs text-muted">
-        <button onClick={() => onMarcar({ lida: !item.lida })} aria-label={item.lida ? "Marcar como não lida" : "Marcar como lida"} title={item.lida ? "Marcar como não lida" : "Marcar como lida"}
-          className="flex h-4 w-4 shrink-0 items-center justify-center">
-          <span className={`h-2.5 w-2.5 rounded-full ${item.lida ? "border border-line" : "bg-accent"}`} />
-        </button>
-        <span className="min-w-0 truncate font-medium text-ink">{item.fonte}</span>
-        <span className="shrink-0">· {hm(item.publicadaEm)}</span>
+    <li className={`relative border-b border-line bg-panel py-4 pl-[38px] pr-4 pb-3.5 last:border-b-0 ${destaque ? "shadow-[inset_3px_0_0_var(--color-accent)]" : ""}`}>
+      <button onClick={() => onMarcar({ lida: !item.lida })} aria-label={item.lida ? "Marcar como não lida" : "Marcar como lida"} title={item.lida ? "Marcar como não lida" : "Marcar como lida"}
+        className="absolute left-[10px] top-4 flex h-5 w-5 items-center justify-center">
+        <span className={`h-2 w-2 rounded-full ${item.lida ? "border border-faint" : "bg-accent shadow-[0_0_8px_var(--color-accent)]"}`} />
+      </button>
+      <div className="flex items-center gap-2 font-mono text-[11px] font-medium text-faint">
+        <b className="min-w-0 truncate font-sans text-xs font-semibold text-muted">{item.fonte}</b>
+        <span className="shrink-0">{hm(item.publicadaEm)}</span>
         <button onClick={() => onMarcar({ favorita: !item.favorita })} aria-pressed={item.favorita} aria-label={item.favorita ? "Remover dos favoritos" : "Favoritar"} title={item.favorita ? "Remover dos favoritos" : "Favoritar"}
-          className={`ml-auto shrink-0 rounded p-1 transition ${item.favorita ? "text-warn" : "text-faint hover:text-ink"}`}>
-          <svg viewBox="0 0 24 24" className="h-4 w-4" fill={item.favorita ? "currentColor" : "none"} stroke="currentColor" strokeWidth={1.75} strokeLinejoin="round" aria-hidden="true">
-            <path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" />
-          </svg>
+          className={`ml-auto shrink-0 rounded px-1 text-sm leading-none transition ${item.favorita ? "text-warn" : "text-faint hover:text-ink"}`}>
+          <span aria-hidden="true">{item.favorita ? "★" : "☆"}</span>
         </button>
       </div>
-      <div className="mt-1.5">{titulo}</div>
-      {item.resumo && <p className={`mt-1 text-sm ${item.lida ? "text-faint" : "text-muted"}`}>{item.resumo}</p>}
+      <h3 className="mb-1 mt-1.5">{titulo}</h3>
+      {item.resumo && <p className="text-[12.5px] leading-normal text-muted">{item.resumo}</p>}
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <Badge>{item.categoria}</Badge>
-        <Badge tone="neutral">{item.idioma}</Badge>
-        {item.palavras.map((p) => <Badge key={p} tone="accent">palavra: {p}</Badge>)}
+        <span className={badge}>{item.categoria}</span>
+        <span className={`${badge} font-mono font-medium`}>{item.idioma}</span>
+        {item.palavras.map((p) => <span key={p} className="inline-flex items-center rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent">palavra: {p}</span>)}
       </div>
     </li>
   );

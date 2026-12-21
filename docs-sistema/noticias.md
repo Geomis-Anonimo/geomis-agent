@@ -7,15 +7,14 @@ Busca: todo dia às 06:00 (America/Sao_Paulo; horário, liga/desliga e dias de g
 
 Segurança da busca: só http/https; IP conferido depois do DNS e a cada redirecionamento (localhost, faixas privadas, link-local e metadados de nuvem são recusados); no máximo 5 redirecionamentos, 15 s por fonte e 3 MB por feed; User-Agent `GeomisNoticias/1.0`; 403/429 sem nova tentativa no ciclo; XML tratado como não confiável (DOCTYPE/entidades recusados) e HTML do feed nunca é mostrado na página.
 
-Leitura: seletor Todas / Não lidas / Favoritas, "Atualizado hoje 06:00 · N de M fontes", chips de categoria com contagem e "+ categoria", seletor PT+EN / PT / EN, lista agrupada por dia (Hoje, Ontem), "marcar todas como lidas" e coluna com "Suas palavras-chave" e o estado das fontes. Ajustes: busca diária, categorias, avisos no WhatsApp (com prévia) e tabela de fontes.
+Leitura (visual da referência): título, seletor Todas / Não lidas / Favoritas, "Atualizado hoje 06:00 · N de M fontes" e os botões "Marcar todas como lidas", "Atualizar agora" e "Ajustes" no topo; chips de categoria com contagem e "+ categoria", seletor PT+EN / PT / EN; uma lista única agrupada por dia (Hoje, Ontem) com bolinha de não lida, estrela, selos de categoria, idioma e "palavra: X" (destaque na lateral quando bate palavra-chave); coluna com "Suas palavras-chave" (pílulas com contagem) e o estado das fontes, com aviso quando alguma está bloqueada ou com erro. Ajustes: busca diária, categorias, avisos no WhatsApp (com prévia) e tabela de fontes.
 
 Avisos por palavra-chave: cada palavra tem uma categoria ou "todas", vale para título e resumo (palavra inteira, sem diferenciar maiúsculas e acentos). Padrão "uma mensagem por busca" (`• [palavra] título — fonte`), com a opção "uma mensagem por notícia"; a mesma notícia nunca é avisada duas vezes e, sem resultado, nada é enviado. O aviso sai pelo evento novo **Notícias** em Configurações → Notificações (padrão só WhatsApp), para cada admin.
 
 Chat: o Geomis ganhou `listar_noticias` (período, categoria, palavra, fonte e idioma; no máximo 10 itens com título, fonte, hora, idioma e link; consulta só o banco, nunca a internet na hora) e `favoritar_noticia`.
 
 ## Histórico
-Módulo Notícias criado: busca diária de feeds RSS/Atom com proteção contra SSRF, página de leitura com lidas e favoritas por usuário, avisos por palavra-chave e consulta pelo chat.
-
+Tela de leitura ajustada ao padrão visual da referência, mantendo "Marcar todas como lidas".
 ## O que faz hoje
 Busca feeds RSS/Atom uma vez por dia, guarda título, resumo curto e link, mostra numa página de leitura, avisa no WhatsApp quando uma notícia nova bate com uma palavra-chave e responde pelo chat "notícias de hoje sobre java e CVE".
 
