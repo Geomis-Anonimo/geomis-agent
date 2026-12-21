@@ -1,0 +1,120 @@
+import type { Audit } from "./audit.js";
+import type { Config } from "./config.js";
+import type { Resposta } from "./handler.js";
+import type { Pedido, Politica } from "./policy.js";
+
+/** Espera com recuo exponencial e jitter (metade a 100% do atraso), de 1 s até 60 s. */
+export function atrasoBackoff(tentativa: number, aleatorio: () => number = Math.random): number {
+  const base = Math.min(60_000, 1000 * 2 ** Math.min(tentativa, 6));
+  return Math.round(base / 2 + aleatorio() * (base / 2));
+}
+
+export interface Ligacao {
+  politica(): Politica;
+  conectada(): boolean;
+}
+
+export interface Deps {
+  fetch?: typeof fetch;
+  dormir?: (ms: number, sinal: AbortSignal) => Promise<void>;
+  aleatorio?: () => number;
+  /** A cada vez que (re)conecta com sucesso. */
+  aoConectar?: () => void;
+  tratar(p: Pedido): Promise<Resposta>;
+  audit: Audit;
+  aoPolitica(p: Politica): void;
+}
+
+const POLL_TIMEOUT_MS = 40_000; // o Geomis segura ~25 s; passou disso, a conexão está morta
+const PING_A_CADA_MS = 30_000;
+
+const dormirPadrao = (ms: number, sinal: AbortSignal) =>
+  new Promise<void>((ok) => {
+    const t = setTimeout(ok, ms);
+    sinal.addEventListener("abort", () => { clearTimeout(t); ok(); }, { once: true });
+  });
+
+class NaoAutorizado extends Error {}
+
+/**
+ * Conexão de SAÍDA com o Geomis por HTTPS (long polling): a Ponte pergunta "tem pedido?", o Geomis segura até ~25 s e
+ * responde. Funciona atrás de qualquer proxy e não abre porta de entrada. Reconecta sozinha (backoff + jitter);
+ * detecta conexão morta (40 s sem resposta); só fala com o host de GEOMIS_URL, sem seguir redirecionamentos e com TLS verificado.
+ * (WebSocket fica para uma próxima fase: o painel passa por um BFF que não repassa WebSocket.)
+ */
+export async function executar(cfg: Config, deps: Deps, sinal: AbortSignal): Promise<void> {
+  const f = deps.fetch ?? fetch;
+  const dormir = deps.dormir ?? dormirPadrao;
+  const rnd = deps.aleatorio ?? Math.random;
+  const base = cfg.geomisUrl.origin + cfg.geomisUrl.pathname.replace(/\/$/, "");
+  let pingMs: number | undefined;
+  let falhas = 0;
+
+  async function chamar(rota: string, corpo: unknown, timeoutMs: number): Promise<any> {
+    const url = new URL(base + rota);
+    if (url.host !== cfg.geomisUrl.host) throw new Error("host inesperado"); // só o domínio do Geomis
+    const res = await f(url, {
+      method: "POST",
+      redirect: "error",
+      headers: { "Content-Type": "application/json", "X-Ponte-Token": cfg.token },
+      body: JSON.stringify(corpo),
+      signal: AbortSignal.any([sinal, AbortSignal.timeout(timeoutMs)]),
+    });
+    if (res.status === 401 || res.status === 403) throw new NaoAutorizado();
+    if (res.status === 204 || res.status === 410) return null;
+    if (!res.ok) throw new Error(`Geomis respondeu ${res.status}`);
+    return res.json().catch(() => ({}));
+  }
+
+  async function responder(r: Resposta) {
+    try {
+      await chamar("/ponte/resposta", r, 15_000);
+    } catch (e) {
+      deps.audit.registrar("resposta_nao_entregue", { erro: e instanceof Error ? e.message.slice(0, 100) : "erro" });
+    }
+  }
+
+  async function medirPing() {
+    const t = Date.now();
+    try {
+      await chamar("/ponte/conectar", { pingMs }, 10_000);
+      pingMs = Date.now() - t;
+    } catch { /* o laço principal trata */ }
+  }
+
+  while (!sinal.aborted) {
+    try {
+      const t0 = Date.now();
+      const oi = await chamar("/ponte/conectar", { pingMs }, 15_000);
+      pingMs = Date.now() - t0;
+      if (oi?.politica) deps.aoPolitica(oi.politica);
+      deps.audit.registrar("conectou", { pingMs });
+      deps.aoConectar?.();
+      falhas = 0;
+      const ping = setInterval(() => { void medirPing(); }, PING_A_CADA_MS);
+      try {
+        while (!sinal.aborted) {
+          const r = await chamar("/ponte/poll", { pingMs }, POLL_TIMEOUT_MS);
+          falhas = 0;
+          if (r?.politica) deps.aoPolitica(r.politica);
+          for (const p of (r?.pedidos ?? []) as Pedido[]) {
+            // cada pedido corre em paralelo; a resposta volta por /ponte/resposta
+            void deps.tratar(p).then(responder).catch(() => {});
+          }
+        }
+      } finally {
+        clearInterval(ping);
+      }
+    } catch (e) {
+      if (sinal.aborted) break;
+      falhas++;
+      if (e instanceof NaoAutorizado) {
+        deps.audit.registrar("token_recusado", { tentativa: falhas });
+        await dormir(Math.max(30_000, atrasoBackoff(falhas + 3, rnd)), sinal); // token revogado: não martela o Geomis
+      } else {
+        deps.audit.registrar("desconectou", { tentativa: falhas, erro: e instanceof Error ? e.message.slice(0, 100) : "erro" });
+        await dormir(atrasoBackoff(falhas - 1, rnd), sinal);
+      }
+    }
+  }
+}

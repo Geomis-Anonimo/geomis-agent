@@ -140,6 +140,15 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["PUT", new RegExp(`^noticias/(categorias|fontes|palavras)/${ID}$`)],
   ["DELETE", new RegExp(`^noticias/(categorias|fontes|palavras)/${ID}$`)],
   ["POST", new RegExp(`^noticias/fontes/${ID}/testar$`)],
+  // DevOps (REGRAS.md 24): só leitura do cluster; cadastro e token só do admin (o backend exige ROLE_ADMIN)
+  ["GET", /^devops\/clusters$/],
+  ["POST", /^devops\/clusters$/],
+  ["GET", new RegExp(`^devops/clusters/${ID}$`)],
+  ["PUT", new RegExp(`^devops/clusters/${ID}(/padrao)?$`)],
+  ["DELETE", new RegExp(`^devops/clusters/${ID}$`)],
+  ["POST", new RegExp(`^devops/clusters/${ID}/(token|revogar)$`)],
+  ["GET", new RegExp(`^devops/clusters/${ID}/(versao|visao|detalhe|logs|eventos-de|auditoria)$`)],
+  ["GET", new RegExp(`^devops/clusters/${ID}/recursos/(nodes|pods|deployments|events|namespaces)$`)],
 ];
 
 /** Corpo maior só onde precisa (arquivos de docs e sites, importação de pasta). */
@@ -181,6 +190,13 @@ const QUERY: Record<string, RegExp> = {
   leitura: /^(todas|nao_lidas|favoritas)$/,
   categoria: /^\d{1,12}$/,
   idioma: /^(PT|EN)$/,
+  // devops: nomes do Kubernetes (minúsculas, dígitos, "-" e ".")
+  namespace: /^[a-z0-9][a-z0-9.-]{0,252}$/,
+  nome: /^[a-z0-9][a-z0-9.-]{0,252}$/,
+  container: /^[a-z0-9][a-z0-9.-]{0,252}$/,
+  tipo: /^(nodes|pods|deployments|events|namespaces)$/,
+  estado: /^[\p{L} ·-]{1,20}$/u,
+  linhas: /^\d{1,4}$/,
 };
 
 // Sem ".", "/" ou "%": nada de path traversal. "_" e maiúsculas por causa das chaves de ferramenta.

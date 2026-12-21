@@ -14,6 +14,7 @@ const P: Record<string, string> = {
   sugestoes: "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3",
   metricas: "M3 3v18h18M7 15l4-5 3 3 5-7",
   noticias: "M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2zM19 8h2v10a2 2 0 0 1-2 2M8 8h8M8 12h8M8 16h5",
+  devops: "M12 3 4 7v10l8 4 8-4V7zM4 7l8 4 8-4M12 11v10",
   star: "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z",
   plus: "M12 5v14M5 12h14",
   image: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M9 9a1 1 0 1 0 0 .1",

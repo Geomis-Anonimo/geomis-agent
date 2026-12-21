@@ -71,6 +71,8 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/auth/request-code", "/auth/verify-code", "/auth/hml-sso").permitAll()
                 .requestMatchers("/webhook/evolution/**").permitAll()
+                // Ponte do módulo DevOps (REGRAS.md 24): só X-Service-Token do BFF + X-Ponte-Token do cluster (conferido no PonteController)
+                .requestMatchers(org.springframework.http.HttpMethod.POST, "/ponte/conectar", "/ponte/poll", "/ponte/resposta", "/ponte/foto").permitAll()
                 // retorno do OAuth de MCP: sem JWT (o state de uso único identifica o dono); só chega com X-Service-Token
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/auth/mcp-oauth/callback").permitAll()
                 // servir sites: só X-Service-Token (visitante não tem JWT); acesso por site é checado no SiteService
@@ -79,7 +81,7 @@ public class SecurityConfig {
                 // autenticado pelo AgentTokenFilter (X-Agent-Token); sem JWT de usuário
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/internal/tools/execute").permitAll()
                 // só o admin (ALLOWED_EMAILS): evolução do código, usuários e configurações do sistema
-                .requestMatchers("/api/evolucao/**", "/api/usuarios/**", "/api/sistema/**").hasRole("ADMIN")
+                .requestMatchers("/api/evolucao/**", "/api/usuarios/**", "/api/sistema/**", "/api/devops/**").hasRole("ADMIN")
                 .requestMatchers("/api/**").authenticated()
                 .anyRequest().denyAll())
             .oauth2ResourceServer(o -> o.jwt(jwt -> jwt.jwtAuthenticationConverter(adminRole(usuarios))));

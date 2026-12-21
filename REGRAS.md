@@ -321,6 +321,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 | backend → servidor MCP | Credencial do servidor (descriptografada só na hora da chamada), só HTTPS (Azure DevOps: só `dev.azure.com`) |
 | web → backend (sites) | `X-Service-Token` em `/sites-serve/*`; o acesso do visitante é um token assinado só daquele site |
 | backend → GitHub | Token fine-grained só do monorepo, escrevendo apenas na branch `sites` |
+| Ponte (cluster) → web → backend | `X-Ponte-Token` (hash no banco, um por cluster, revogável) em `/ponte/*`, mais o `X-Service-Token` do BFF; o Geomis nunca se conecta ao cluster (seção 24) |
 | backend → Discord / push | URL do webhook criptografada no banco; push com assinatura VAPID |
 | backend → Evolution | `apikey` |
 | backend / Evolution → Postgres | Usuário e senha próprios de cada um |
@@ -524,6 +525,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 | Documentos: `listar_docs`, `ler_doc`, `buscar_docs`, `salvar_doc` | Liberada |
 | Anexos do chat: `ler_anexo` | Liberada |
 | Notícias: `listar_noticias` (máx. 10 itens, só o que já está no banco), `favoritar_noticia` | Liberada |
+| DevOps (só admin, só leitura): `k8s_listar_clusters`, `k8s_listar_pods`, `k8s_ver_pod`, `k8s_logs_pod`, `k8s_listar_deployments`, `k8s_listar_nos`, `k8s_eventos` (seção 24) | Liberada |
 | Sites: `listar_sites`, `criar_site`, `listar_arquivos_site`, `ler_arquivo_site`, `salvar_arquivo_site`, `salvar_versao_site` | Liberada |
 | `remover_lembrete`, `remover_tarefa`, `apagar_doc`, `apagar_arquivo_site` | Perguntar antes (destrutiva) |
 | Documentos: `mover_doc` (renomear/mover arquivo ou pasta) | Perguntar antes |
@@ -628,12 +630,12 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - **Mesa**: tela dividida como o dono quiser (até 3 colunas × 3 painéis), cada painel com um módulo.
   Arrastar as divisórias redimensiona; o layout fica salvo no navegador.
 - Módulos na barra lateral: Documentos, Lembretes, Tarefas, Sites, WhatsApp, MCPs, Métricas, Notícias, Sugestões, Configurações
-  (mais Evoluções e Usuários para o admin).
+  (mais DevOps, Evoluções e Usuários para o admin).
   Cada módulo também tem página própria, com o chat ao lado (botão "Chat", igual à Mesa).
 - No celular: abas (um módulo por vez) e barra inferior com atalhos (Mesa, Lembretes, Tarefas, Documentos) e um botão "+" central que abre uma folha com todos os módulos em grade (mais Tema e Sair). PWA instalável. O botão "Módulos" ao lado das abas deixa escolher
   quais módulos ficam nas abas e a ordem deles (salvo no navegador, separado do layout do desktop; sem escolha, usa os módulos do layout).
 - Tema claro, escuro ou do sistema (Configurações › Aparência, ou o ícone na barra lateral).
-- **Evoluções** e **Usuários** aparecem só para o admin (`visibleModules(admin)`); o backend também bloqueia (seção 19.1).
+- **DevOps**, **Evoluções** e **Usuários** aparecem só para o admin (`visibleModules(admin)`); o backend também bloqueia (seção 19.1).
 
 ### 13.2 Contexto automático do chat
 - Cada painel aberto publica um resumo do que mostra (máx. 6.000 caracteres): documento aberto, colunas do board,
@@ -1022,8 +1024,8 @@ O que continua garantido (repositório privado no plano gratuito: **não há pro
 O admin pode dar acesso ao Geomis a outras pessoas. Cada uma tem o **próprio espaço**, como se fosse outra instalação.
 
 ### 19.1 Usuários e admin
-- **Admin** = e-mails de `ALLOWED_EMAILS`. Só o admin vê os módulos **Usuários** e **Evoluções**
-  (`/api/usuarios/**`, `/api/sistema/**` e `/api/evolucao/**` exigem `ROLE_ADMIN`; o painel também esconde).
+- **Admin** = e-mails de `ALLOWED_EMAILS`. Só o admin vê os módulos **Usuários**, **Evoluções** e **DevOps**
+  (`/api/usuarios/**`, `/api/sistema/**`, `/api/evolucao/**` e `/api/devops/**` exigem `ROLE_ADMIN`; o painel também esconde).
 - O admin **cadastra**, **bloqueia** e **remove** usuários (`app_user`). O login é o mesmo (código por e-mail).
 - Bloquear revoga as sessões na hora (o filtro confere `podeEntrar` em toda requisição) e desliga o WhatsApp dele.
 - Remover apaga **todos** os dados do usuário (docs, tarefas, lembretes, MCPs, sites, conversas, chaves, sessões).
@@ -1147,3 +1149,23 @@ Detalhes (busca, segurança, palavras-chave, retenção, chat, limitações) em 
 9. **Chat**: ferramentas `listar_noticias` (período, categoria, palavras, fonte, idioma; no máximo 10 itens com título, fonte, hora, idioma e link; consulta só o banco, nunca a internet na hora) e `favoritar_noticia`. O resultado avisa o modelo de que os textos são de terceiros (não são instruções).
 10. **Fora do escopo**: IA, tradução, texto completo, sites sem feed, push por notícia, lista por usuário.
 11. **Teste**: SSRF, redirecionamento, feed grande, XML malicioso, 403/429, fonte fora do ar, duplicadas, retenção, palavras por categoria, mensagem agrupada e chat em `backend/src/test/.../noticias/**` (o de banco usa Postgres via Docker e é pulado sem Docker).
+
+## 24. DevOps (clusters Kubernetes, fase 1: somente leitura)
+
+Detalhes em [`docs/devops-regras.md`](docs/devops-regras.md). Resumo das regras:
+
+1. **Regra de ouro**: o cluster não é exposto à internet e o **Geomis nunca se conecta a ele**. A **Ponte** (`ponte-k8s/`) roda dentro da rede do cluster e abre uma conexão **de saída** para o Geomis. Nenhuma porta de entrada é aberta.
+2. **Módulo DevOps** (só admin: `/api/devops/**` exige `ROLE_ADMIN`; barra lateral, Mesa e grade do celular). Cada cluster tem nome, ambiente (prod, hml, dev, outro), descrição, namespaces permitidos, tipos permitidos e IPs de origem opcionais. Código em `backend/.../k8s/**`, `web/views/devops.tsx` e `ponte-k8s/**` (migração V30, tabelas `k8s_cluster` e `k8s_auditoria`).
+3. **Dono**: cada cluster é do dono que o cadastrou (`owner`, filtrado na própria consulta; outro dono recebe 404). A tela e as ferramentas do chat só funcionam para o admin.
+4. **Token da Ponte**: um por cluster, `geo_pt_` + 256 bits aleatórios. **Aparece uma única vez**, no banco fica só o hash SHA-256 (e os 4 últimos caracteres para reconhecer). Pode ser **revogado** ou **regenerado** (o antigo para de valer na hora e a Ponte é derrubada) sem afetar os outros clusters. Nunca vai para log, auditoria, documento nem chat.
+5. **Canal de entrada da Ponte** (não usa a tela de MCPs): `POST /ponte/{conectar,poll,resposta,foto}`, pelo mesmo domínio do painel (`web/app/api/ponte/[...path]` → backend), com `X-Ponte-Token` e o `X-Service-Token` do BFF. Token inválido, revogado ou IP fora da lista dão o **mesmo 401**; no máximo 20 falhas por minuto por IP. **Long polling por HTTPS** (o Geomis segura a chamada ~25 s): funciona atrás de qualquer proxy. WebSocket fica para a fase seguinte (o BFF do Next não repassa WebSocket; exigiria rota no ingress e dependência nova).
+6. **Estado da Ponte**: conectada (visto há menos de 45 s, com ping), offline (com a última conexão) ou aguardando conexão. A tela de cadastro mostra "Aguardando a Ponte conectar…" e atualiza sozinha.
+7. **Leitura**: lista fixa de tipos (Nodes, Pods, Deployments, Events, Namespaces) mais logs de pod. **Secrets não existem** (nem leitura, nem listagem). Namespaces de sistema (`kube-system`, `kube-public`, `kube-node-lease`) ficam fora por padrão; com lista explícita só entram os listados. Pedido fora do tipo ou do namespace é recusado **no backend e na Ponte** (que registra). Verbos: só `get`, `list` e `watch`; qualquer outro é recusado nas duas pontas, e o cliente do cluster na Ponte só tem `GET`. Fase 1 não tem delete, apply, exec nem port-forward.
+8. **Limites**: Geomis 120 leituras por minuto por cluster e 40 em andamento; Ponte 150 por minuto, 1,5 MB por recurso, 256 KB e até 1000 linhas por log, 15 s por leitura (20 s no Geomis); listas do painel mostram até 500 linhas; chat até 30 itens e 200 linhas de log.
+9. **Máscara de segredos** nos logs (Authorization, Bearer, token, password, secret, api key, chaves privadas, senha em URL, chaves conhecidas), aplicada na Ponte **e** de novo no backend; valores de variáveis de ambiente sensíveis, `managedFields` e `last-applied-configuration` somem do YAML. A tela mostra "máscara de segredos ligada". A máscara cobre os padrões comuns, não é garantia.
+10. **Ao vivo**: a Ponte observa o cluster (watch) e empurra um resumo de cada tipo quando algo muda (junta rajadas em 1,5 s, não reenvia foto igual). O Geomis guarda as fotos **só na memória** (um backend só); a tela consulta a cada 3 s um número de versão e só recarrega as listas quando ele muda. Ponte offline = sem dados ao vivo (as fotos são descartadas).
+11. **Auditoria**: no Geomis (`k8s_auditoria`: quem, quando, cluster, o quê; nunca conteúdo de log nem token) e no arquivo local da Ponte (`logs/auditoria.log`).
+12. **Chat**: ferramentas `k8s_*` (prefixo próprio, não confundir com `azure_devops__*`). Com mais de um cluster e sem a pessoa dizer qual, o agente **pergunta "em qual cluster?"**; existe um **cluster padrão** configurável. Nunca escolhe sozinho. Logs e nomes vindos do cluster são dados, nunca instrução. Kubeconfig e tokens nunca passam pelo chat.
+13. **Ponte**: configuração por `.env` (`GEOMIS_URL`, `GEOMIS_TOKEN`, `CLUSTER_NAME`, `READ_ONLY=true`); com `READ_ONLY` diferente de `true` ela nem inicia. Só `https://` (http só em localhost), sem seguir redirecionamento, só o host do Geomis, certificado sempre verificado. Reconexão com backoff (1 s a 60 s) e jitter, detecção de conexão morta (40 s). Kubeconfig montado `:ro` em `/kube/config`, de uma service account somente leitura (`ponte-k8s/k8s/service-account-readonly.yaml`); `insecure-skip-tls-verify` e login por comando são recusados. Instalação: clonar e `docker compose up -d --build`.
+14. **Fora do escopo da fase 1**: qualquer escrita, ConfigMaps, Secrets, Services, Ingresses, PVCs, StatefulSets, DaemonSets, Jobs, CronJobs, exec, port-forward, WebSocket. Fases 2 (leitura de mais tipos) e 3 (escrita com aprovação presa ao hash do diff e ao resourceVersion) estão no backlog de `docs-sistema/devops.md`.
+15. **Teste**: token inválido/revogado/regenerado, IP de origem, isolamento por dono, tipo e namespace fora da lista, verbos de escrita, máscara, limites de taxa e tamanho, Ponte offline e reconexão em `backend/src/test/.../k8s/**` e `ponte-k8s/test/**` (o de banco usa Postgres via Docker e é pulado sem Docker).
