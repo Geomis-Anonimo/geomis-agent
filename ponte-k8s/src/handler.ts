@@ -2,7 +2,7 @@ import type { Audit } from "./audit.js";
 import type { KubeApi } from "./kube.js";
 import { caminho } from "./leitura.js";
 import { listarTipo } from "./leitura.js";
-import { mascarar, mascararObjeto } from "./mask.js";
+import { mascarar, mascararConfigMap, mascararObjeto, sanitizarSecret } from "./mask.js";
 import { nomeValido, recusa, type Pedido, type Politica } from "./policy.js";
 
 export interface Resposta {
@@ -14,13 +14,23 @@ export interface Resposta {
   motivo?: "recusado";
 }
 
-export const LIMITES = { porMinuto: 150, maxBytesObjeto: 1_500_000, maxBytesLog: 262_144, linhasMax: 1000, linhasPadrao: 200, timeoutMs: 15_000 };
+export const LIMITES = { porMinuto: 150, maxBytesObjeto: 1_500_000, maxBytesLog: 262_144, linhasMax: 1000, linhasPadrao: 200, timeoutMs: 15_000, maxBytesValor: 65_536 };
+
+/** Valor de UMA chave de Secret: texto UTF-8 ou, se for binário ou grande demais, só o tamanho. Nunca vai para a auditoria. */
+function valorDe(bytes: Buffer): { valor?: string; binario: boolean; bytes: number } {
+  if (bytes.length > LIMITES.maxBytesValor) return { binario: true, bytes: bytes.length };
+  try {
+    return { valor: new TextDecoder("utf-8", { fatal: true }).decode(bytes), binario: false, bytes: bytes.length };
+  } catch {
+    return { binario: true, bytes: bytes.length };
+  }
+}
 
 /**
  * Atende um pedido de leitura do Geomis. Ordem: verbo → tipo → namespace → nome → taxa → cluster → tamanho → máscara.
  * Tudo que for recusado é registrado na auditoria local e devolvido com motivo "recusado".
  */
-export function criarHandler(kube: KubeApi, audit: Audit, politica: () => Politica, agora: () => number = Date.now) {
+export function criarHandler(kube: KubeApi, audit: Audit, politica: () => Politica, agora: () => number = Date.now, dentroDaJanela: () => boolean = () => true) {
   const recentes: number[] = [];
 
   return async function tratar(ped: Pedido): Promise<Resposta> {
@@ -32,6 +42,9 @@ export function criarHandler(kube: KubeApi, audit: Audit, politica: () => Politi
     };
     if (!id || typeof ped !== "object") return nega(400, "pedido inválido", "recusado");
 
+    // defesa extra: fora da janela a Ponte não lê nada, mesmo que o Geomis pedisse
+    if (!dentroDaJanela()) return nega(403, "fora da janela de conexão", "recusado");
+
     const motivo = recusa(politica(), ped);
     if (motivo) return nega(403, motivo, "recusado");
     if (ped.verbo === "watch") return nega(403, "watch é feito pela própria Ponte, não por pedido", "recusado");
@@ -42,6 +55,30 @@ export function criarHandler(kube: KubeApi, audit: Audit, politica: () => Politi
     recentes.push(t);
 
     try {
+      if (ped.tipo === "secrets/valor") {
+        const chave = String(ped.params?.chave);
+        const r = await kube.get(caminho("secrets", ped.namespace, ped.nome), { timeoutMs: LIMITES.timeoutMs, maxBytes: LIMITES.maxBytesObjeto });
+        if (r.truncated) return nega(413, "recurso grande demais para enviar");
+        if (r.status !== 200) return nega(r.status === 404 ? 404 : 502, `o cluster respondeu ${r.status}`);
+        const v = (JSON.parse(r.body).data ?? {})[chave];
+        if (typeof v !== "string") return nega(404, "chave não encontrada");
+        // só o fato é auditado (qual Secret e qual chave), nunca o valor
+        audit.registrar("revelacao", { alvo: `${ped.namespace}/${ped.nome}#${chave}`.slice(0, 300) });
+        return { id, ok: true, status: 200, dados: valorDe(Buffer.from(v, "base64")) };
+      }
+      if (ped.tipo === "env/valor") {
+        const recurso = String(ped.params?.recurso);
+        const r = await kube.get(caminho(recurso, ped.namespace, ped.nome), { timeoutMs: LIMITES.timeoutMs, maxBytes: LIMITES.maxBytesObjeto });
+        if (r.truncated) return nega(413, "recurso grande demais para enviar");
+        if (r.status !== 200) return nega(r.status === 404 ? 404 : 502, `o cluster respondeu ${r.status}`);
+        const doc = JSON.parse(r.body);
+        const spec = recurso === "pods" ? doc.spec : doc.spec?.template?.spec;
+        const cont = [...(spec?.initContainers ?? []), ...(spec?.containers ?? [])].find((c: any) => c?.name === ped.params?.container);
+        const env = (cont?.env ?? []).find((e: any) => e?.name === ped.params?.env);
+        if (!env || typeof env.value !== "string") return nega(404, "variável não encontrada ou sem valor direto");
+        audit.registrar("revelacao", { alvo: `${recurso}:${ped.namespace}/${ped.nome}/${String(ped.params?.container)}#${String(ped.params?.env)}`.slice(0, 300) });
+        return { id, ok: true, status: 200, dados: valorDe(Buffer.from(env.value, "utf8")) };
+      }
       if (ped.verbo === "list") {
         const itens = await listarTipo(kube, politica(), ped.tipo);
         audit.registrar("leitura", { verbo: "list", alvo: ped.tipo, itens: itens.length });
@@ -74,9 +111,14 @@ export function criarHandler(kube: KubeApi, audit: Audit, politica: () => Politi
       if (r.truncated) return nega(413, "recurso grande demais para enviar");
       if (r.status !== 200) return nega(r.status === 404 ? 404 : 502, `o cluster respondeu ${r.status}`);
       audit.registrar("leitura", { verbo: "get", alvo });
-      return { id, ok: true, status: 200, dados: mascararObjeto(JSON.parse(r.body)) };
+      const obj = JSON.parse(r.body);
+      // Secret nunca sai com valor; ConfigMap sai com a máscara de segredos nas chaves e nos valores
+      const dados = ped.tipo === "secrets" ? sanitizarSecret(obj) : ped.tipo === "configmaps" ? mascararConfigMap(obj) : mascararObjeto(obj);
+      return { id, ok: true, status: 200, dados };
     } catch (e) {
-      return nega(502, e instanceof Error ? e.message.slice(0, 150) : "falha ao falar com o cluster");
+      // em pedidos que tocam Secrets a mensagem do erro não é repassada (um erro de JSON pode citar um pedaço do conteúdo)
+      const sensivel = ped.tipo === "secrets" || ped.tipo === "secrets/valor" || ped.tipo === "env/valor";
+      return nega(502, sensivel ? "falha ao ler o recurso" : e instanceof Error ? e.message.slice(0, 150) : "falha ao falar com o cluster");
     }
   };
 }

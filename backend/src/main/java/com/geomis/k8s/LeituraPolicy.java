@@ -7,16 +7,20 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Regras de leitura da fase 1 (REGRAS.md 24): lista fixa de tipos, namespaces de sistema fora por padrão,
- * só os verbos get, list e watch. Secrets não existem. A Ponte repete as mesmas regras do lado dela.
+ * Regras de leitura (REGRAS.md 24): lista fixa de tipos, namespaces de sistema fora por padrão,
+ * só os verbos get, list e watch. Secrets só por listagem de nomes e chaves (nunca valores), em namespaces escolhidos.
+ * A Ponte repete as mesmas regras do lado dela.
  */
 public final class LeituraPolicy {
-    /** Tipos da fase 1. A ordem é a do menu. */
-    public static final List<String> TIPOS = List.of("nodes", "pods", "deployments", "events", "namespaces");
+    /** Tipos liberáveis por cluster (fases 1 e 2). A ordem é a do menu. */
+    public static final List<String> TIPOS = List.of("nodes", "pods", "deployments", "events", "namespaces",
+            "statefulsets", "daemonsets", "jobs", "cronjobs", "configmaps", "secrets", "services", "ingresses", "pvcs", "pvs", "storageclasses");
+    /** Tipos que um cluster novo já liga (Secrets ficam desligados até o dono ligar, por namespace). */
+    public static final List<String> TIPOS_PADRAO = TIPOS.stream().filter(t -> !t.equals("secrets")).toList();
     public static final Set<String> VERBOS = Set.of("get", "list", "watch");
     public static final Set<String> NAMESPACES_SISTEMA = Set.of("kube-system", "kube-public", "kube-node-lease");
     /** Tipos sem namespace. */
-    public static final Set<String> SEM_NAMESPACE = Set.of("nodes", "namespaces");
+    public static final Set<String> SEM_NAMESPACE = Set.of("nodes", "namespaces", "pvs", "storageclasses");
     private static final Pattern NOME = Pattern.compile("[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?");
 
     private LeituraPolicy() {}

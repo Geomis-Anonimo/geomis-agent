@@ -6,6 +6,8 @@ type Method = "GET" | "POST" | "PUT" | "DELETE";
 
 const ID = String.raw`\d{1,12}`;
 const SLUG = String.raw`[a-z0-9-]{1,40}`;
+/** Tipos de recurso do módulo DevOps (lista fixa, igual à do backend e da Ponte). */
+const DEVOPS_TIPO = String.raw`(nodes|pods|deployments|events|namespaces|statefulsets|daemonsets|jobs|cronjobs|configmaps|secrets|services|ingresses|pvcs|pvs|storageclasses)`;
 const UUID = String.raw`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`;
 
 /** Lista fechada do que o navegador pode chamar no backend. Nada fora dela passa. */
@@ -147,8 +149,10 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["PUT", new RegExp(`^devops/clusters/${ID}(/padrao)?$`)],
   ["DELETE", new RegExp(`^devops/clusters/${ID}$`)],
   ["POST", new RegExp(`^devops/clusters/${ID}/(token|revogar)$`)],
-  ["GET", new RegExp(`^devops/clusters/${ID}/(versao|visao|detalhe|logs|eventos-de|auditoria)$`)],
-  ["GET", new RegExp(`^devops/clusters/${ID}/recursos/(nodes|pods|deployments|events|namespaces)$`)],
+  ["GET", new RegExp(`^devops/clusters/${ID}/(versao|visao|detalhe|logs|eventos-de|auditoria|ligacoes)$`)],
+  ["GET", new RegExp(`^devops/clusters/${ID}/recursos/${DEVOPS_TIPO}$`)],
+  // revelar o valor de UMA chave de Secret ou de uma env mascarada: POST (senha e valor nunca na URL), só admin, com senha no corpo
+  ["POST", new RegExp(`^devops/clusters/${ID}/(secrets|envs)/revelar$`)],
 ];
 
 /** Corpo maior só onde precisa (arquivos de docs e sites, importação de pasta). */
@@ -194,7 +198,7 @@ const QUERY: Record<string, RegExp> = {
   namespace: /^[a-z0-9][a-z0-9.-]{0,252}$/,
   nome: /^[a-z0-9][a-z0-9.-]{0,252}$/,
   container: /^[a-z0-9][a-z0-9.-]{0,252}$/,
-  tipo: /^(nodes|pods|deployments|events|namespaces)$/,
+  tipo: new RegExp(`^${DEVOPS_TIPO}$`),
   estado: /^[\p{L} ·-]{1,20}$/u,
   linhas: /^\d{1,4}$/,
   anterior: /^(true|false)$/,

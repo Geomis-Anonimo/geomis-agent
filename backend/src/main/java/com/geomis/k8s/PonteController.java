@@ -45,6 +45,8 @@ public class PonteController {
             if (falhas.size() > 5000) falhas.clear();
             throw new BusinessException(HttpStatus.UNAUTHORIZED, "Não autorizado.");
         }
+        // Janela de conexão: a regra que manda. Fora dela a Ponte é recusada (423), mesmo com token válido.
+        service.exigirJanela(c.get());
         return c.get();
     }
 
@@ -53,7 +55,12 @@ public class PonteController {
     }
 
     private Map<String, Object> politica(Cluster c) {
-        return Map.of("namespaces", c.namespaces(), "tipos", c.tipos());
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("namespaces", c.namespaces());
+        m.put("tipos", c.tipos());
+        m.put("secretsNamespaces", c.tipos().contains("secrets") ? c.segredos().namespaces() : List.of());
+        m.put("revelarSecrets", c.segredos().revelar() && c.tipos().contains("secrets"));
+        return m;
     }
 
     /** Primeiro contato (e a cada reconexão): confirma o token e devolve a política de leitura do cluster. */
@@ -63,6 +70,7 @@ public class PonteController {
                                         @RequestBody(required = false) Map<String, Object> body) {
         Cluster c = autenticar(token, ip);
         service.ponteViva(c, inteiro(body == null ? null : body.get("pingMs")), ip);
+        service.acessoSecrets(c, body == null ? null : body.get("acessoSecrets"));
         return Map.of("cluster", c.nome(), "politica", politica(c), "esperaSegundos", ESPERA.toSeconds());
     }
 
@@ -73,6 +81,7 @@ public class PonteController {
                                     @RequestBody(required = false) Map<String, Object> body) throws InterruptedException {
         Cluster c = autenticar(token, ip);
         service.ponteViva(c, inteiro(body == null ? null : body.get("pingMs")), ip);
+        service.acessoSecrets(c, body == null ? null : body.get("acessoSecrets"));
         List<PonteHub.Pedido> pedidos = hub.aguardar(c.id(), ESPERA);
         List<Map<String, Object>> out = new ArrayList<>();
         for (PonteHub.Pedido p : pedidos) {

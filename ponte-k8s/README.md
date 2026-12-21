@@ -1,4 +1,4 @@
-# Ponte do Geomis (módulo DevOps, fase 1 — somente leitura)
+# Ponte do Geomis (módulo DevOps, fase 2 — somente leitura)
 
 A Ponte roda **dentro da rede do cluster** e abre uma conexão **de saída** para o Geomis. O Geomis nunca se conecta ao
 cluster e nenhuma porta de entrada é aberta. Um cluster = uma Ponte = um token.
@@ -23,16 +23,28 @@ A tela do cluster no Geomis muda de "Aguardando a Ponte conectar…" para "Ponte
 
 - Conexão de saída HTTPS (long polling) só para o domínio de `GEOMIS_URL`, com certificado verificado, sem seguir redirecionamentos.
   Reconecta sozinha (backoff de 1 s a 60 s com jitter) e detecta conexão morta (40 s sem resposta).
-- Atende pedidos de leitura do Geomis: `get` de nó, pod, deployment, evento e namespace, e `logs` de pod.
+- Atende pedidos de leitura do Geomis: `get` de nós, pods, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, ConfigMaps,
+  Secrets, Services, Ingresses, PVCs, PVs, StorageClasses, eventos e namespaces, e `logs` de pod.
 - Observa o cluster (watch) e empurra um resumo quando algo muda.
 - **Somente leitura:** só existe `GET` no código do cliente do cluster; verbos diferentes de `get`, `list` e `watch` são
   recusados e registrados. `READ_ONLY=true` é obrigatório (senão a Ponte nem inicia).
-- Lista fixa de tipos (nodes, pods, deployments, events, namespaces). **Secrets não existem.** Namespaces de sistema
-  (`kube-system`, `kube-public`, `kube-node-lease`) ficam fora, a menos que o dono os inclua no cadastro do cluster.
+- Lista fixa de tipos, liberada por cluster no Geomis. Namespaces de sistema (`kube-system`, `kube-public`, `kube-node-lease`)
+  ficam fora, a menos que o dono os inclua no cadastro do cluster.
+- **Secrets** (desligados por padrão): a lista e o detalhe saem só com nomes de chave e tamanho em bytes (`•••• (18 B)`), nunca
+  valores, e só nos namespaces liberados para Secrets. Sem `watch` em Secrets (o fluxo de eventos traria os valores): só releitura
+  a cada 60 s. **Revelar** o valor de UMA chave só acontece se o dono ligou "Permitir revelar valores" e o admin confirmou a senha
+  no Geomis; o valor vai direto para a resposta e nunca para o arquivo de auditoria (só "quem leu qual chave"). Use o `Role`
+  por namespace do final de `k8s/service-account-readonly.yaml` (nunca um ClusterRole com Secrets).
+- A cada 10 min a Ponte confere (só com `GET`) se a service account lê Secrets além do liberado e avisa o Geomis, que mostra o
+  aviso na tela do cluster.
+- **Janela de conexão** (opcional): `WINDOW_START`, `WINDOW_END` e `TZ` no `.env`. Fora dela a Ponte termina o que estava em
+  andamento, se desconecta, para de consultar o cluster e descarta a memória; volta sozinha quando a janela abre. Sem exceção e
+  sem "ligar agora". O Geomis também recusa a Ponte fora da janela (é ele quem manda): para mudar a janela, altere no painel
+  (pede senha) **e** aqui; na dúvida vale o mais restritivo. Os dias da semana são só do Geomis.
 - Limites: 150 leituras/min, 1,5 MB por recurso, 256 KB e até 1000 linhas por log, 15 s por leitura.
 - Máscara de segredos nos logs (Authorization, Bearer, token, password, secret, api key, chaves privadas, senha em URL) e nos
-  valores de variáveis de ambiente dos recursos.
-- Auditoria local em `./logs/auditoria.log` (uma linha JSON por evento; nunca grava token nem conteúdo de log).
+  valores de variáveis de ambiente dos recursos (por nome sensível ou por valor que parece segredo). ConfigMaps mostram valores com a mesma máscara.
+- Auditoria local em `./logs/auditoria.log` (uma linha JSON por evento; nunca grava token, valor de Secret nem conteúdo de log).
 
 ## Desenvolvimento
 

@@ -15,10 +15,12 @@ class LeituraPolicyTest {
     }
 
     @Test
-    void secretsEOutrosTiposNaoExistemNaFase1() {
+    void soTiposDaListaFixaESecretsFicamDesligadosPorPadrao() {
         List<String> todos = LeituraPolicy.TIPOS;
-        assertEquals(List.of("nodes", "pods", "deployments", "events", "namespaces"), todos);
-        for (String t : List.of("secrets", "configmaps", "services", "ingresses", "statefulsets", "pods/exec"))
+        assertEquals(16, todos.size());
+        assertTrue(todos.containsAll(List.of("statefulsets", "daemonsets", "jobs", "cronjobs", "configmaps", "secrets", "services", "ingresses", "pvcs", "pvs", "storageclasses")));
+        assertFalse(LeituraPolicy.TIPOS_PADRAO.contains("secrets"), "Secrets nascem desligados");
+        for (String t : List.of("pods/exec", "serviceaccounts", "roles", "../secrets", "secrets/valor"))
             assertFalse(LeituraPolicy.tipoPermitido(todos, t), t);
         assertFalse(LeituraPolicy.tipoPermitido(List.of("pods"), "nodes"));
     }

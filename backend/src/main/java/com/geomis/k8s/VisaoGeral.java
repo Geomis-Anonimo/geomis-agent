@@ -1,6 +1,7 @@
 package com.geomis.k8s;
 
 import java.util.*;
+import java.util.function.Function;
 
 /** Números do cluster calculados a partir das fotos que a Ponte empurrou (nós, pods por estado, alertas, eventos recentes). */
 public final class VisaoGeral {
@@ -8,28 +9,48 @@ public final class VisaoGeral {
                          List<Map<String, Object>> alertasLista, List<Map<String, Object>> eventosRecentes, int deployments,
                          int namespaces, boolean temDados) {}
 
+    /** Tipos além dos pods que geram alerta na visão geral (Job falhado, CronJob suspenso, PVC pendente, StatefulSet/DaemonSet incompleto, Ingress sem backend). */
+    static final List<String> TIPOS_COM_ALERTA = List.of("jobs", "cronjobs", "pvcs", "statefulsets", "daemonsets", "ingresses");
+    static final int MAX_ALERTAS_LISTA = 50;
+
     private VisaoGeral() {}
 
-    public static Resumo calcular(Optional<PonteHub.Foto> nos, Optional<PonteHub.Foto> pods, Optional<PonteHub.Foto> deployments,
-                                  Optional<PonteHub.Foto> eventos, Optional<PonteHub.Foto> namespaces) {
-        List<Map<String, Object>> ns = nos.map(PonteHub.Foto::itens).orElse(List.of());
-        List<Map<String, Object>> ps = pods.map(PonteHub.Foto::itens).orElse(List.of());
+    private static List<Map<String, Object>> itens(Function<String, Optional<PonteHub.Foto>> fotos, String tipo) {
+        return fotos.apply(tipo).map(PonteHub.Foto::itens).orElse(List.of());
+    }
+
+    private static boolean comAlerta(Map<String, Object> m) {
+        return m.get("alerta") instanceof String a && !a.isBlank();
+    }
+
+    public static Resumo calcular(Function<String, Optional<PonteHub.Foto>> fotos) {
+        List<Map<String, Object>> ns = itens(fotos, "nodes");
+        List<Map<String, Object>> ps = itens(fotos, "pods");
         int prontos = (int) ns.stream().filter(n -> "Pronto".equals(n.get("estado"))).count();
         Map<String, Integer> porEstado = new TreeMap<>();
         List<Map<String, Object>> alertas = new ArrayList<>();
+        int totalAlertas = 0;
         for (Map<String, Object> p : ps) {
             porEstado.merge(String.valueOf(p.getOrDefault("estado", "Desconhecido")), 1, Integer::sum);
-            if (p.get("alerta") instanceof String a && !a.isBlank()) {
-                if (alertas.size() < 50) alertas.add(Map.of("nome", String.valueOf(p.get("nome")), "namespace", String.valueOf(p.getOrDefault("namespace", "")),
-                        "alerta", a, "reinicios", p.getOrDefault("reinicios", 0)));
+            if (comAlerta(p)) {
+                totalAlertas++;
+                if (alertas.size() < MAX_ALERTAS_LISTA) alertas.add(Map.of("tipo", "pods", "nome", String.valueOf(p.get("nome")), "namespace", String.valueOf(p.getOrDefault("namespace", "")),
+                        "alerta", String.valueOf(p.get("alerta")), "reinicios", p.getOrDefault("reinicios", 0)));
             }
         }
-        int totalAlertas = (int) ps.stream().filter(p -> p.get("alerta") instanceof String a && !a.isBlank()).count();
-        List<Map<String, Object>> ev = new ArrayList<>(eventos.map(PonteHub.Foto::itens).orElse(List.of()));
+        for (String tipo : TIPOS_COM_ALERTA) {
+            for (Map<String, Object> m : itens(fotos, tipo)) {
+                if (!comAlerta(m)) continue;
+                totalAlertas++;
+                if (alertas.size() < MAX_ALERTAS_LISTA) alertas.add(Map.of("tipo", tipo, "nome", String.valueOf(m.get("nome")), "namespace", String.valueOf(m.getOrDefault("namespace", "")),
+                        "alerta", String.valueOf(m.get("alerta")), "reinicios", 0));
+            }
+        }
+        List<Map<String, Object>> ev = new ArrayList<>(itens(fotos, "events"));
         ev.sort(Comparator.comparing((Map<String, Object> e) -> String.valueOf(e.getOrDefault("ultima", ""))).reversed());
         List<Map<String, Object>> recentes = ev.size() > 10 ? new ArrayList<>(ev.subList(0, 10)) : ev;
         return new Resumo(prontos, ns.size(), ps.size(), porEstado, totalAlertas, alertas, recentes,
-                deployments.map(f -> f.itens().size()).orElse(0), namespaces.map(f -> f.itens().size()).orElse(0),
-                nos.isPresent() || pods.isPresent());
+                itens(fotos, "deployments").size(), itens(fotos, "namespaces").size(),
+                fotos.apply("nodes").isPresent() || fotos.apply("pods").isPresent());
     }
 }

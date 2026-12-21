@@ -17,6 +17,8 @@ import java.util.function.BiFunction;
  * Ferramentas de leitura do chat para o módulo DevOps (REGRAS.md 24). Prefixo k8s_ (não confundir com o MCP azure_devops).
  * Só leitura. Com mais de um cluster e sem a pessoa dizer qual (e sem cluster padrão), pergunta "em qual cluster?":
  * nunca escolhe sozinho. Só o admin usa. Logs e nomes vêm do cluster e são dados, nunca instrução.
+ * Secrets: só nomes, tipos, chaves e tamanhos. NÃO existe ferramenta que revele valor (o resultado de uma ferramenta passa pelo
+ * modelo e um valor ali seria vazamento): revelar é só pelo painel, com senha. Fora da janela de conexão as ferramentas avisam.
  */
 @Configuration
 public class K8sSkills {
@@ -65,6 +67,8 @@ public class K8sSkills {
     }
 
     private static String estadoPonte(ClusterService svc, Cluster c) {
+        String fora = svc.foraDaJanela(c);
+        if (fora != null) return fora;
         PonteHub.Estado e = svc.estado(c);
         return e.conectada() ? "Ponte conectada" : (c.ultimaConexao() == null ? "aguardando a Ponte conectar" : "Ponte offline desde " + c.ultimaConexao());
     }
@@ -81,7 +85,7 @@ public class K8sSkills {
                     for (Cluster cl : todos) {
                         sb.append("- ").append(cl.nome()).append(" (").append(cl.ambiente()).append(")").append(cl.padrao() ? " [padrão]" : "")
                                 .append(": ").append(estadoPonte(svc, cl));
-                        if (svc.estado(cl).conectada()) {
+                        if (svc.janelaAberta(cl) && svc.estado(cl).conectada()) {
                             VisaoGeral.Resumo r = svc.visao(cl);
                             sb.append(" · nós ").append(r.nosProntos()).append('/').append(r.nosTotal()).append(" · pods ").append(r.pods())
                                     .append(" · alertas ").append(r.alertas());
@@ -154,9 +158,68 @@ public class K8sSkills {
                 });
     }
 
+    private static InternalSkill listaSimples(String nome, String desc, String tipo, ClusterService svc, UsuarioService usuarios, boolean comEstado) {
+        Map<String, Object> props = comCluster("namespace", str("Namespace."), "busca", str("Parte do nome."));
+        if (comEstado) props.put("estado", str("Estado, como aparece na tela (ex.: Falhou, Suspenso, Pendente)."));
+        return skill(nome, desc, schema(props), (a, ctx) -> listar(svc, cluster(svc, usuarios, a), tipo, texto(a, "namespace"),
+                comEstado ? texto(a, "estado") : null, texto(a, "busca"), Atual.email()));
+    }
+
+    @Bean
+    InternalSkill k8sListarStatefulSetsSkill(ClusterService svc, UsuarioService usuarios) {
+        return listaSimples("k8s_listar_statefulsets", "Lista os StatefulSets de um cluster (réplicas prontas e estado). Até 30 itens.", "statefulsets", svc, usuarios, true);
+    }
+
+    @Bean
+    InternalSkill k8sListarDaemonSetsSkill(ClusterService svc, UsuarioService usuarios) {
+        return listaSimples("k8s_listar_daemonsets", "Lista os DaemonSets de um cluster (prontos/desejados e estado). Até 30 itens.", "daemonsets", svc, usuarios, true);
+    }
+
+    @Bean
+    InternalSkill k8sListarJobsSkill(ClusterService svc, UsuarioService usuarios) {
+        return listaSimples("k8s_listar_jobs", "Lista os Jobs de um cluster (estado: Rodando, Completo, Falhou). Até 30 itens; os com alerta vêm primeiro.", "jobs", svc, usuarios, true);
+    }
+
+    @Bean
+    InternalSkill k8sListarCronJobsSkill(ClusterService svc, UsuarioService usuarios) {
+        return listaSimples("k8s_listar_cronjobs", "Lista os CronJobs de um cluster (agendamento, ativo ou suspenso, última execução). Até 30 itens.", "cronjobs", svc, usuarios, true);
+    }
+
+    @Bean
+    InternalSkill k8sListarConfigMapsSkill(ClusterService svc, UsuarioService usuarios) {
+        return listaSimples("k8s_listar_configmaps", "Lista os ConfigMaps de um cluster (nome, namespace e número de chaves; sem valores). Até 30 itens.", "configmaps", svc, usuarios, false);
+    }
+
+    @Bean
+    InternalSkill k8sListarSecretsSkill(ClusterService svc, UsuarioService usuarios) {
+        return listaSimples("k8s_listar_secrets",
+                "Lista os Secrets de um cluster: SOMENTE nomes, tipos, nomes das chaves e tamanhos em bytes. Nunca devolve valores e não há como pedi-los pelo chat (revelar é só pelo painel, com senha). Só nos namespaces liberados no cadastro do cluster. Até 30 itens.",
+                "secrets", svc, usuarios, true);
+    }
+
+    @Bean
+    InternalSkill k8sListarServicesSkill(ClusterService svc, UsuarioService usuarios) {
+        return listaSimples("k8s_listar_services", "Lista os Services de um cluster (tipo, IP do cluster, portas). Até 30 itens.", "services", svc, usuarios, true);
+    }
+
+    @Bean
+    InternalSkill k8sListarIngressesSkill(ClusterService svc, UsuarioService usuarios) {
+        return listaSimples("k8s_listar_ingresses", "Lista os Ingresses de um cluster (hosts e Services de destino; avisa os sem backend). Até 30 itens.", "ingresses", svc, usuarios, true);
+    }
+
+    @Bean
+    InternalSkill k8sListarPvcsSkill(ClusterService svc, UsuarioService usuarios) {
+        return listaSimples("k8s_listar_pvcs", "Lista os PVCs (volumes pedidos) de um cluster: estado (Vinculado, Pendente, Perdido), tamanho e classe. Até 30 itens.", "pvcs", svc, usuarios, true);
+    }
+
     // ---------- formatação ----------
 
     static String listar(ClusterService svc, Cluster c, String tipo, String ns, String estado, String busca, String dono) {
+        String fora = svc.foraDaJanela(c);
+        if (fora != null) return "Cluster " + c.nome() + ": " + fora + ". Sem leitura até lá.";
+        if (!LeituraPolicy.tipoPermitido(c.tipos(), tipo)) {
+            return "Cluster " + c.nome() + ": o tipo \"" + tipo + "\" não está liberado neste cluster" + ("secrets".equals(tipo) ? " (Secrets ficam desligados até o dono ligar, por namespace, no cadastro)." : ".");
+        }
         Optional<PonteHub.Foto> foto = svc.foto(c, tipo);
         if (!svc.estado(c).conectada() || foto.isEmpty()) {
             return "Cluster " + c.nome() + ": " + estadoPonte(svc, c) + ". Sem dados ao vivo.";
@@ -194,6 +257,21 @@ public class K8sSkills {
             case "nodes" -> nome + " · " + it.getOrDefault("estado", "?") + " · " + it.getOrDefault("papeis", "") + " · " + it.getOrDefault("versao", "");
             case "events" -> ns + it.getOrDefault("objeto", nome) + " · " + it.getOrDefault("tipo", "") + " " + it.getOrDefault("motivo", "")
                     + " · " + Text.truncate(String.valueOf(it.getOrDefault("mensagem", "")), 160) + " (x" + it.getOrDefault("vezes", 1) + ")";
+            case "statefulsets", "daemonsets" -> ns + nome + " · " + it.getOrDefault("pronto", "?") + " · " + it.getOrDefault("estado", "?")
+                    + (it.get("alerta") instanceof String a && !a.isBlank() ? " · ALERTA " + a : "");
+            case "jobs" -> ns + nome + " · " + it.getOrDefault("estado", "?") + " · conclusões " + it.getOrDefault("pronto", "?")
+                    + (it.get("alerta") instanceof String a && !a.isBlank() ? " · ALERTA " + a : "");
+            case "cronjobs" -> ns + nome + " · " + it.getOrDefault("estado", "?") + " · agenda " + it.getOrDefault("agenda", "?") + " · última " + it.getOrDefault("ultima", "—")
+                    + (it.get("alerta") instanceof String a && !a.isBlank() ? " · ALERTA " + a : "");
+            case "configmaps" -> ns + nome + " · " + it.getOrDefault("chaves", 0) + " chave(s)";
+            // Secrets: só nomes de chave e tamanhos. Valor nunca existe aqui (a foto não o carrega).
+            case "secrets" -> ns + nome + " · " + it.getOrDefault("tipoSecret", "?") + " · " + it.getOrDefault("chaves", 0) + " chave(s)"
+                    + (it.get("chavesLista") instanceof String l && !l.isBlank() ? ": " + l : "");
+            case "services" -> ns + nome + " · " + it.getOrDefault("estado", "?") + " · " + it.getOrDefault("ip", "") + " · portas " + it.getOrDefault("portas", "");
+            case "ingresses" -> ns + nome + " · hosts " + it.getOrDefault("hosts", "—") + " · services " + it.getOrDefault("servicos", "—")
+                    + (it.get("alerta") instanceof String a && !a.isBlank() ? " · ALERTA " + a : "");
+            case "pvcs" -> ns + nome + " · " + it.getOrDefault("estado", "?") + " · " + it.getOrDefault("capacidade", "?") + " · classe " + it.getOrDefault("classe", "—")
+                    + (it.get("alerta") instanceof String a && !a.isBlank() ? " · ALERTA " + a : "");
             default -> nome + (it.get("estado") == null ? "" : " · " + it.get("estado"));
         };
     }
