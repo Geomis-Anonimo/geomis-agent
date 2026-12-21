@@ -18,6 +18,48 @@ export interface Politica {
   secretsNamespaces?: string[];
   /** Permite devolver o valor de UMA chave (o Geomis só pede com a senha do admin). */
   revelarSecrets?: boolean;
+  /** Fase 3: o que o dono liberou para escrever. Sem isto, nada é escrito. */
+  escrita?: PoliticaEscrita;
+}
+
+export interface PoliticaEscrita {
+  ligada: boolean;
+  namespaces: string[];
+  /** Grupos liberados: reiniciar, escalar, rollback, pausar, deployment, configmap, secret. */
+  acoes: string[];
+  maxReplicas: number;
+}
+
+/** Lista FIXA do que a Ponte sabe escrever. Cada ação mexe em um tipo e depende de um botão liga/desliga do cluster. */
+export const ACOES: Record<string, { grupo: string; tipo: "deployments" | "configmaps" | "secrets" }> = {
+  reiniciar: { grupo: "reiniciar", tipo: "deployments" },
+  escalar: { grupo: "escalar", tipo: "deployments" },
+  rollback: { grupo: "rollback", tipo: "deployments" },
+  pausar: { grupo: "pausar", tipo: "deployments" },
+  imagem: { grupo: "deployment", tipo: "deployments" },
+  env: { grupo: "deployment", tipo: "deployments" },
+  resources: { grupo: "deployment", tipo: "deployments" },
+  configmap: { grupo: "configmap", tipo: "configmaps" },
+  secret: { grupo: "secret", tipo: "secrets" },
+};
+/** Nunca recebem escrita, mesmo que o dono os escreva no cadastro. */
+export const NAMESPACES_SEM_ESCRITA = new Set([...NAMESPACES_SISTEMA, "geomis-ponte"]);
+
+/** null = pode escrever. Vale para preparar (dry-run) e aplicar. */
+export function recusaEscrita(p: Politica, ped: Pedido): string | null {
+  if (ped.verbo !== "preparar" && ped.verbo !== "aplicar") return "escrita só por preparar ou aplicar";
+  const e = p.escrita;
+  if (!e?.ligada) return "a escrita está desligada neste cluster";
+  const acao = String(ped.params?.acao ?? "");
+  const def = Object.prototype.hasOwnProperty.call(ACOES, acao) ? ACOES[acao] : undefined;
+  if (!def) return `ação "${acao.slice(0, 30)}" fora da lista`;
+  if (!e.acoes.includes(def.grupo)) return `ação "${acao}" desligada neste cluster`;
+  if (!nomeValido(ped.namespace) || !nomeValido(ped.nome)) return "namespace e nome obrigatórios";
+  const ns = ped.namespace;
+  if (NAMESPACES_SEM_ESCRITA.has(ns) || !e.namespaces.includes(ns) || !namespacePermitido(p, ns)) return `namespace "${ns}" fora da lista de escrita`;
+  if (!tipoPermitido(p, def.tipo)) return `${def.tipo} fora da lista`;
+  if (def.tipo === "secrets" && !namespacesDeSecrets(p).includes(ns)) return `namespace "${ns}" fora da lista de Secrets`;
+  return null;
 }
 
 export interface Pedido {
@@ -50,7 +92,9 @@ export function namespacesDeSecrets(p: Politica): string[] {
 
 /** null = pode. Senão, o motivo da recusa (vai para a auditoria e para o Geomis). */
 export function recusa(p: Politica, ped: Pedido): string | null {
-  if (!VERBOS_PERMITIDOS.has(ped.verbo)) return `verbo "${String(ped.verbo).slice(0, 20)}" recusado: a Ponte é somente leitura (get, list, watch)`;
+  // a escrita tem tipo e verbos próprios e passa por uma lista fixa de ações
+  if (ped.tipo === "escrita") return recusaEscrita(p, ped);
+  if (!VERBOS_PERMITIDOS.has(ped.verbo)) return `verbo "${String(ped.verbo).slice(0, 20)}" recusado: a leitura só usa get, list e watch`;
   if (ped.nome !== undefined && ped.nome !== "" && !nomeValido(ped.nome)) return "nome inválido";
   if (ped.namespace && !nomeValido(ped.namespace)) return "namespace inválido";
 

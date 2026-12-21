@@ -61,7 +61,7 @@ export async function executar(cfg: Config, deps: Deps, sinal: AbortSignal): Pro
   let pingMs: number | undefined;
   let falhas = 0;
 
-  async function chamar(rota: string, corpo: unknown, timeoutMs: number): Promise<any> {
+  async function chamar(rota: string, corpo: unknown, timeoutMs: number, atravessaSessao = false): Promise<any> {
     const url = new URL(base + rota);
     if (url.host !== cfg.geomisUrl.host) throw new Error("host inesperado"); // só o domínio do Geomis
     const res = await f(url, {
@@ -69,7 +69,7 @@ export async function executar(cfg: Config, deps: Deps, sinal: AbortSignal): Pro
       redirect: "error",
       headers: { "Content-Type": "application/json", "X-Ponte-Token": cfg.token },
       body: JSON.stringify(corpo),
-      signal: AbortSignal.any([sinal, AbortSignal.timeout(timeoutMs)]),
+      signal: atravessaSessao ? AbortSignal.timeout(timeoutMs) : AbortSignal.any([sinal, AbortSignal.timeout(timeoutMs)]),
     });
     if (res.status === 423) throw new ForaDaJanelaGeomis();
     if (res.status === 401 || res.status === 403) throw new NaoAutorizado();
@@ -78,10 +78,12 @@ export async function executar(cfg: Config, deps: Deps, sinal: AbortSignal): Pro
     return res.json().catch(() => ({}));
   }
 
-  async function responder(r: Resposta) {
-    if (sinal.aborted) return; // sessão encerrada (ex.: janela fechou): resposta em andamento é descartada
+  async function responder(resposta: Resposta) {
+    const { aplicacao, ...r } = resposta;
+    // sessão encerrada (ex.: janela fechou): leitura em andamento é descartada; o resultado de uma aplicação é sempre entregue
+    if (sinal.aborted && !aplicacao) return;
     try {
-      await chamar("/resposta", r, 15_000);
+      await chamar("/resposta", r, 15_000, aplicacao);
     } catch (e) {
       deps.audit.registrar("resposta_nao_entregue", { erro: motivo(e) });
     }

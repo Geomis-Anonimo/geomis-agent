@@ -12,20 +12,25 @@ import java.util.*;
 
 /**
  * Módulo DevOps, painel (REGRAS.md 24). Só o admin (SecurityConfig). Tudo é do dono logado ({@link Atual}):
- * outro dono recebe 404, nunca "proibido". Somente leitura: não existe rota que escreve no cluster.
+ * outro dono recebe 404, nunca "proibido". Aqui só há leitura; a escrita (proposta e aprovação) fica no {@link EscritaController}.
  */
 @RestController
 @RequestMapping("/api/devops")
 public class DevopsController {
     public record JanelaReq(Boolean ativa, List<Integer> dias, String inicio, String fim, String fuso) {}
     public record SegredosReq(List<String> namespaces, Boolean revelar) {}
-    /** {@code senha}: a senha do Geomis de quem salva; obrigatória só ao mudar a janela ou as permissões de Secrets. */
+    public record EscritaReq(Boolean ligada, List<String> namespaces, List<String> acoes, Integer maxReplicas, Integer maxPorHora) {}
+    /** {@code senha}: a senha do Geomis de quem salva; obrigatória só ao mudar a janela, as permissões de Secrets ou de escrita. */
     public record ClusterReq(String nome, String ambiente, String descricao, List<String> namespaces, List<String> tipos, List<String> ips,
-                             JanelaReq janela, SegredosReq segredos, String senha) {
+                             JanelaReq janela, SegredosReq segredos, EscritaReq escrita, String senha) {
         ClusterService.Dados dados() {
             Janela j = janela == null ? Janela.SEMPRE : Janela.de(Boolean.TRUE.equals(janela.ativa()), janela.dias(), janela.inicio(), janela.fim(), janela.fuso());
             Segredos s = segredos == null ? Segredos.NENHUM : new Segredos(segredos.namespaces(), Boolean.TRUE.equals(segredos.revelar()));
-            return new ClusterService.Dados(nome, ambiente, descricao, namespaces, tipos, ips, j, s);
+            Escrita w = escrita == null ? Escrita.DESLIGADA : new Escrita(Boolean.TRUE.equals(escrita.ligada()), escrita.namespaces(),
+                    escrita.acoes() == null ? Escrita.GRUPOS_PADRAO : escrita.acoes(),
+                    escrita.maxReplicas() == null ? Escrita.MAX_REPLICAS_PADRAO : escrita.maxReplicas(),
+                    escrita.maxPorHora() == null ? Escrita.MAX_POR_HORA_PADRAO : escrita.maxPorHora());
+            return new ClusterService.Dados(nome, ambiente, descricao, namespaces, tipos, ips, j, s, w);
         }
     }
     public record PadraoReq(Boolean padrao) {}
@@ -86,6 +91,9 @@ public class DevopsController {
         m.put("janela", jm);
         m.put("segredos", Map.of("namespaces", c.segredos().namespaces(), "revelar", c.segredos().revelar()));
         m.put("avisoSecrets", service.avisoSecrets(c));
+        Escrita w = c.escrita();
+        m.put("escrita", Map.of("ligada", w.ligada(), "namespaces", w.namespaces(), "acoes", w.acoes(), "maxReplicas", w.maxReplicas(), "maxPorHora", w.maxPorHora()));
+        m.put("ponteSomenteLeitura", service.somenteLeitura(c));
         m.put("ponte", ponte(c, e));
         if (e.conectada() && service.janelaAberta(c)) {
             VisaoGeral.Resumo r = service.visao(c);

@@ -31,6 +31,7 @@ class JdbcClusterStoreTest {
     @BeforeEach
     void limpa() {
         jdbc.update("DELETE FROM k8s_auditoria");
+        jdbc.update("DELETE FROM k8s_proposta");
         jdbc.update("DELETE FROM k8s_cluster");
     }
 
@@ -54,5 +55,38 @@ class JdbcClusterStoreTest {
         store.auditar("ana@x.com", null, "GAC", "ana@x.com", "painel", "teste", "x");
         assertEquals(1, store.auditoria("ana@x.com", null, 10).size());
         assertTrue(store.auditoria("bia@x.com", null, 10).isEmpty());
+    }
+
+    @Test
+    void permissoesDeEscritaEPropostasComUsoUnicoEUmaAbertaPorRecurso() {
+        var clusters = new JdbcClusterStore(jdbc);
+        Cluster c = clusters.criar(novo("ana@x.com", "GAC", "h9"));
+        assertEquals(Escrita.DESLIGADA, clusters.porId("ana@x.com", c.id()).orElseThrow().escrita());
+        Escrita w = new Escrita(true, List.of("prod"), List.of("reiniciar", "secret"), 7, 3);
+        clusters.atualizar(c.comDados(c.nome(), c.ambiente(), "", c.namespaces(), c.tipos(), c.ips(), c.janela(), c.segredos(), w));
+        assertEquals(w, clusters.porId("ana@x.com", c.id()).orElseThrow().escrita());
+
+        var store = new JdbcPropostaStore(jdbc);
+        Instant agora = Instant.now();
+        Proposta nova = new Proposta(null, "ana@x.com", c.id(), "GAC", "prod", "reiniciar", "deployments", "prod", "api", "Reiniciar", "{}", "h", "1", "",
+                false, "painel", "ana@x.com", "pendente", null, null, agora, agora.plusSeconds(300), null, null, null, null, null, null);
+        Proposta p = store.criar(nova);
+        assertThrows(org.springframework.dao.DuplicateKeyException.class, () -> store.criar(nova));
+        assertTrue(store.porId("bia@x.com", p.id()).isEmpty());
+        assertFalse(store.reivindicar("bia@x.com", p.id(), "bia@x.com", "painel", agora));
+        assertFalse(store.reivindicar("ana@x.com", p.id(), "ana@x.com", "painel", agora.plusSeconds(301)));
+        assertTrue(store.reivindicar("ana@x.com", p.id(), "ana@x.com", "painel", agora));
+        assertFalse(store.reivindicar("ana@x.com", p.id(), "ana@x.com", "painel", agora), "uso único");
+        assertFalse(store.rollout(c.id() + 1, p.id(), "concluido", ""), "só a Ponte do cluster");
+        assertTrue(store.rollout(c.id(), p.id(), "concluido", "1/1"));
+        store.concluir(p.id(), "aplicada", "acompanhando", null);
+        Proposta fim = store.porId("ana@x.com", p.id()).orElseThrow();
+        assertEquals("aplicada", fim.status());
+        assertEquals("concluido", fim.rollout());
+        assertEquals(1, store.escritasDesde("ana@x.com", c.id(), agora.minusSeconds(3600)));
+        assertEquals(1, store.listar("ana@x.com", true, 10).size());
+        assertTrue(store.abertas().isEmpty());
+        store.criar(nova); // encerrada, o recurso aceita outra
+        store.encerrarRollouts(agora);
     }
 }

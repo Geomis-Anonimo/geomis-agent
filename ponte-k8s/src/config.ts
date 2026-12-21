@@ -8,6 +8,8 @@ export interface Config {
   auditFile: string;
   /** WINDOW_START, WINDOW_END e TZ: fora dela a Ponte se desconecta e não lê o cluster. Sem eles, sempre ligada. */
   janela?: Janela;
+  /** READ_ONLY=true (padrão do .env.example): a Ponte não tem como escrever no cluster. */
+  somenteLeitura: boolean;
 }
 
 export class ConfigError extends Error {}
@@ -20,7 +22,7 @@ export function basePonte(geomisUrl: URL): string {
 
 /**
  * Lê o .env. A Ponte só abre conexão de SAÍDA, só para o domínio do Geomis, só por HTTPS (certificado verificado,
- * sem exceção) e só com READ_ONLY=true (fase 1 é somente leitura).
+ * sem exceção) e com READ_ONLY explícito (true = somente leitura).
  * http:// só vale para localhost/127.0.0.1 (desenvolvimento e testes).
  */
 export function loadConfig(env: Record<string, string | undefined>): Config {
@@ -39,8 +41,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
   if (geomisUrl.username || geomisUrl.password) throw new ConfigError("GEOMIS_URL não pode ter usuário e senha.");
   if (!/^geo_pt_[0-9a-f]{64}$/.test(token)) throw new ConfigError("GEOMIS_TOKEN ausente ou em formato inválido.");
-  if ((env.READ_ONLY ?? "").trim().toLowerCase() !== "true") {
-    throw new ConfigError("READ_ONLY precisa ser true: a Ponte é somente leitura.");
+  const readOnly = (env.READ_ONLY ?? "").trim().toLowerCase();
+  if (readOnly !== "true" && readOnly !== "false") {
+    throw new ConfigError("READ_ONLY precisa ser true (somente leitura) ou false (permite a escrita com aprovação).");
   }
   const clusterName = (env.CLUSTER_NAME ?? "").trim().slice(0, 60) || "cluster";
   let janela: Janela | undefined;
@@ -56,5 +59,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     kubeconfig: (env.KUBECONFIG_PATH ?? "/kube/config").trim(),
     auditFile: (env.AUDIT_FILE ?? "/var/log/ponte/auditoria.log").trim(),
     janela,
+    somenteLeitura: readOnly === "true",
   };
 }

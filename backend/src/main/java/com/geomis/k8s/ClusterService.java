@@ -42,9 +42,14 @@ public class ClusterService {
     static final int VALOR_MAX_BYTES = 65_536;
 
     public record Dados(String nome, String ambiente, String descricao, List<String> namespaces, List<String> tipos, List<String> ips,
-                        Janela janela, Segredos segredos) {
+                        Janela janela, Segredos segredos, Escrita escrita) {
         public Dados(String nome, String ambiente, String descricao, List<String> namespaces, List<String> tipos, List<String> ips) {
-            this(nome, ambiente, descricao, namespaces, tipos, ips, Janela.SEMPRE, Segredos.NENHUM);
+            this(nome, ambiente, descricao, namespaces, tipos, ips, Janela.SEMPRE, Segredos.NENHUM, Escrita.DESLIGADA);
+        }
+
+        public Dados(String nome, String ambiente, String descricao, List<String> namespaces, List<String> tipos, List<String> ips,
+                     Janela janela, Segredos segredos) {
+            this(nome, ambiente, descricao, namespaces, tipos, ips, janela, segredos, Escrita.DESLIGADA);
         }
     }
 
@@ -93,14 +98,15 @@ public class ClusterService {
     public Criado criar(String owner, String quem, Dados d, String senha) {
         if (store.listar(owner).size() >= MAX_CLUSTERS) throw new BusinessException("Limite de " + MAX_CLUSTERS + " clusters.");
         Dados v = validar(d);
-        boolean sensivel = v.janela().ativa() || v.tipos().contains("secrets") || v.segredos().revelar();
+        boolean sensivel = v.janela().ativa() || v.tipos().contains("secrets") || v.segredos().revelar() || v.escrita().ligada();
         if (sensivel) exigirSenha(owner, quem, senha, "criar");
         String token = PonteToken.gerar();
         Cluster c = store.criar(new Cluster(null, owner, v.nome(), v.ambiente(), v.descricao(), v.namespaces(), v.tipos(), v.ips(),
-                PonteToken.hash(token), PonteToken.fim(token), false, false, null, null, Instant.now(), v.janela(), v.segredos()));
+                PonteToken.hash(token), PonteToken.fim(token), false, false, null, null, Instant.now(), v.janela(), v.segredos(), v.escrita()));
         store.auditar(owner, c.id(), c.nome(), quem, "painel", "cluster_criado", c.ambiente());
         if (v.janela().ativa()) store.auditar(owner, c.id(), c.nome(), quem, "painel", "janela_alterada", v.janela().resumo());
         if (v.tipos().contains("secrets") || v.segredos().revelar()) store.auditar(owner, c.id(), c.nome(), quem, "painel", "secrets_permissao", resumoSecrets(v));
+        if (v.escrita().ligada()) store.auditar(owner, c.id(), c.nome(), quem, "painel", "escrita_permissao", resumoEscrita(v));
         return new Criado(c, token);
     }
 
@@ -115,12 +121,14 @@ public class ClusterService {
         boolean janelaMudou = !atual.janela().equals(v.janela());
         boolean secretsMudou = atual.tipos().contains("secrets") != v.tipos().contains("secrets")
                 || !atual.segredos().equals(v.segredos());
-        if (janelaMudou || secretsMudou) exigirSenha(owner, quem, senha, "editar");
-        Cluster novo = atual.comDados(v.nome(), v.ambiente(), v.descricao(), v.namespaces(), v.tipos(), v.ips(), v.janela(), v.segredos());
+        boolean escritaMudou = !atual.escrita().equals(v.escrita());
+        if (janelaMudou || secretsMudou || escritaMudou) exigirSenha(owner, quem, senha, "editar");
+        Cluster novo = atual.comDados(v.nome(), v.ambiente(), v.descricao(), v.namespaces(), v.tipos(), v.ips(), v.janela(), v.segredos(), v.escrita());
         store.atualizar(novo);
         store.auditar(owner, id, novo.nome(), quem, "painel", "cluster_editado", "");
         if (janelaMudou) store.auditar(owner, id, novo.nome(), quem, "painel", "janela_alterada", v.janela().resumo());
         if (secretsMudou) store.auditar(owner, id, novo.nome(), quem, "painel", "secrets_permissao", resumoSecrets(v));
+        if (escritaMudou) store.auditar(owner, id, novo.nome(), quem, "painel", "escrita_permissao", resumoEscrita(v));
         // a política mudou: a Ponte reconecta e recebe a nova (ela relê no próximo poll)
         return novo;
     }
@@ -129,8 +137,13 @@ public class ClusterService {
         return "listar=" + (v.tipos().contains("secrets") ? String.join("+", v.segredos().namespaces()) : "não") + " revelar=" + (v.segredos().revelar() ? "sim" : "não");
     }
 
+    private static String resumoEscrita(Dados v) {
+        Escrita e = v.escrita();
+        return e.ligada() ? "ns=" + String.join("+", e.namespaces()) + " ações=" + String.join("+", e.acoes()) + " réplicas<=" + e.maxReplicas() + " por_hora=" + e.maxPorHora() : "desligada";
+    }
+
     /** Reautenticação: a senha do Geomis de quem está logado. Com limite de tentativas; nunca registra a senha. */
-    private void exigirSenha(String owner, String quem, String senha, String contexto) {
+    void exigirSenha(String owner, String quem, String senha, String contexto) {
         if (!limite.tentar("senha:" + quem, SENHA_POR_MINUTO, relogio.get()))
             throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS, "Muitas tentativas de senha. Espere um minuto.");
         if (senha == null || senha.isEmpty() || !senhaConfere.test(quem, senha)) {
@@ -233,7 +246,26 @@ public class ClusterService {
         if (lista && sns.isEmpty()) throw new BusinessException("Para listar Secrets, informe os namespaces permitidos (Secrets são lidos por namespace).");
         if (!lista) sns = List.of();
         if (seg.revelar() && !lista) throw new BusinessException("Para permitir revelar valores, ligue antes \"Listar Secrets\".");
-        return new Dados(nome, d.ambiente(), desc, ns, tipos, ips, janela, new Segredos(sns, seg.revelar() && lista));
+        return new Dados(nome, d.ambiente(), desc, ns, tipos, ips, janela, new Segredos(sns, seg.revelar() && lista), validarEscrita(d.escrita(), ns));
+    }
+
+    static Escrita validarEscrita(Escrita e, List<String> namespacesDeLeitura) {
+        if (e == null) return Escrita.DESLIGADA;
+        List<String> ns = e.namespaces() == null ? List.of() : e.namespaces().stream().map(String::trim).filter(x -> !x.isEmpty()).distinct().toList();
+        if (ns.size() > 20) throw new BusinessException("No máximo 20 namespaces de escrita.");
+        for (String n : ns) {
+            if (!LeituraPolicy.nomeValido(n)) throw new BusinessException("Namespace de escrita inválido: " + n);
+            if (Escrita.NAMESPACES_SEM_ESCRITA.contains(n)) throw new BusinessException("Namespaces de sistema nunca recebem escrita: " + n);
+            if (!LeituraPolicy.namespacePermitido(namespacesDeLeitura, n)) throw new BusinessException("O namespace " + n + " não está na lista de namespaces do cluster.");
+        }
+        List<String> acoes = e.acoes() == null ? List.of() : e.acoes().stream().distinct().toList();
+        for (String a : acoes) if (!Escrita.GRUPOS.contains(a)) throw new BusinessException("Ação fora da lista: " + a + ".");
+        if (e.maxReplicas() < 1 || e.maxReplicas() > 1000) throw new BusinessException("Máximo de réplicas entre 1 e 1000.");
+        if (e.maxPorHora() < 1 || e.maxPorHora() > 200) throw new BusinessException("Limite de escritas por hora entre 1 e 200.");
+        if (e.ligada() && ns.isEmpty()) throw new BusinessException("Para permitir escrita, informe os namespaces de escrita.");
+        // ordem fixa: ligar e desligar um botão não conta como mudança
+        List<String> ordenadas = Escrita.GRUPOS.stream().filter(acoes::contains).toList();
+        return new Escrita(e.ligada(), ns, ordenadas, e.maxReplicas(), e.maxPorHora());
     }
 
     // ---------- Ponte ----------
@@ -316,7 +348,7 @@ public class ClusterService {
                 store.auditar(c.owner(), c.id(), c.nome(), "sistema", "sistema", "janela_aberta", c.janela().resumo());
             } else {
                 store.auditar(c.owner(), c.id(), c.nome(), "sistema", "sistema", "janela_fechada", "volta às " + c.janela().voltaAs(agora));
-                hub.desconectar(c.id());
+                hub.fecharJanela(c.id()); // uma aplicação já enviada termina e é informada
             }
         }
         Set<Long> ids = new HashSet<>();
@@ -362,6 +394,10 @@ public class ClusterService {
 
     public PonteHub.Estado estado(Cluster c) {
         return hub.estado(c.id());
+    }
+
+    public Boolean somenteLeitura(Cluster c) {
+        return hub.somenteLeitura(c.id());
     }
 
     public long versao(Cluster c) {

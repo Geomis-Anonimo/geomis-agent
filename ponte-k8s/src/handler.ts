@@ -1,5 +1,6 @@
 import type { Audit } from "./audit.js";
 import type { KubeApi } from "./kube.js";
+import { aplicar, ErroEscrita, preparar, type Aplicado } from "./escrita.js";
 import { caminho } from "./leitura.js";
 import { listarTipo } from "./leitura.js";
 import { mascarar, mascararConfigMap, mascararObjeto, sanitizarSecret } from "./mask.js";
@@ -12,6 +13,15 @@ export interface Resposta {
   dados?: unknown;
   erro?: string;
   motivo?: "recusado";
+  /** Resposta de uma aplicação: é entregue mesmo que a janela feche no meio (o patch já foi). */
+  aplicacao?: boolean;
+}
+
+export interface Escrita {
+  /** Chave do HMAC do hash da proposta (o token da Ponte). */
+  chave: string;
+  /** Depois de um patch aplicado num Deployment: acompanhar o rollout. */
+  aoAplicar?: (a: Aplicado) => void;
 }
 
 export const LIMITES = { porMinuto: 150, maxBytesObjeto: 1_500_000, maxBytesLog: 262_144, linhasMax: 1000, linhasPadrao: 200, timeoutMs: 15_000, maxBytesValor: 65_536 };
@@ -30,7 +40,7 @@ function valorDe(bytes: Buffer): { valor?: string; binario: boolean; bytes: numb
  * Atende um pedido de leitura do Geomis. Ordem: verbo → tipo → namespace → nome → taxa → cluster → tamanho → máscara.
  * Tudo que for recusado é registrado na auditoria local e devolvido com motivo "recusado".
  */
-export function criarHandler(kube: KubeApi, audit: Audit, politica: () => Politica, agora: () => number = Date.now, dentroDaJanela: () => boolean = () => true) {
+export function criarHandler(kube: KubeApi, audit: Audit, politica: () => Politica, agora: () => number = Date.now, dentroDaJanela: () => boolean = () => true, escrita?: Escrita) {
   const recentes: number[] = [];
 
   return async function tratar(ped: Pedido): Promise<Resposta> {
@@ -53,6 +63,31 @@ export function criarHandler(kube: KubeApi, audit: Audit, politica: () => Politi
     while (recentes.length && t - recentes[0] > 60_000) recentes.shift();
     if (recentes.length >= LIMITES.porMinuto) return nega(429, "limite de leituras por minuto da Ponte", "recusado");
     recentes.push(t);
+
+    if (ped.tipo === "escrita") {
+      // READ_ONLY=true: não existe método de escrita no cliente do cluster, e nada é nem simulado
+      if (!kube.patch || !escrita) return nega(403, "a Ponte está em modo somente leitura (READ_ONLY=true)", "recusado");
+      const aplicacao = ped.verbo === "aplicar";
+      // só o que foi pedido (ação e alvo) é auditado, nunca valores
+      const registro = { acao: String(ped.params?.acao).slice(0, 20), alvo: `${ped.namespace}/${ped.nome}`.slice(0, 300) };
+      try {
+        const ctx = { kube, politica: politica(), chave: escrita.chave };
+        if (!aplicacao) {
+          const dados = await preparar(ctx, ped);
+          audit.registrar("proposta_preparada", { ...registro, hash: dados.hash });
+          return { id, ok: true, status: 200, dados };
+        }
+        audit.registrar("aprovacao_recebida", { ...registro, proposta: Number(ped.params?.proposta), hash: String(ped.params?.hash).slice(0, 64) });
+        const feito = await aplicar(ctx, ped);
+        audit.registrar("aplicado", { ...registro, hash: feito.hash });
+        escrita.aoAplicar?.(feito);
+        return { id, ok: true, status: 200, dados: { aplicado: true, rollout: feito.acompanhar }, aplicacao };
+      } catch (e) {
+        const erro = e instanceof ErroEscrita ? e : new ErroEscrita(502, "falha ao falar com o cluster");
+        audit.registrar(erro.recusado ? "recusado" : "erro", { ...registro, verbo: ped.verbo, motivo: erro.message.slice(0, 200) });
+        return { id, ok: false, status: erro.status, erro: erro.message.slice(0, 300), motivo: erro.recusado ? "recusado" : undefined, aplicacao };
+      }
+    }
 
     try {
       if (ped.tipo === "secrets/valor") {

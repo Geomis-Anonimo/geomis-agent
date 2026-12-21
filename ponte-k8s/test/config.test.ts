@@ -9,10 +9,12 @@ test("config válida", () => {
   const c = loadConfig(ok);
   assert.equal(c.geomisUrl.host, "geomis.exemplo.com");
   assert.equal(c.kubeconfig, "/kube/config");
+  assert.equal(c.somenteLeitura, true);
+  assert.equal(loadConfig({ ...ok, READ_ONLY: "false" }).somenteLeitura, false);
 });
 
-test("recusa READ_ONLY diferente de true, http fora de localhost, token ruim e URL com senha", () => {
-  assert.throws(() => loadConfig({ ...ok, READ_ONLY: "false" }), /READ_ONLY/);
+test("recusa READ_ONLY ausente ou inválido, http fora de localhost, token ruim e URL com senha", () => {
+  assert.throws(() => loadConfig({ ...ok, READ_ONLY: "nao" }), /READ_ONLY/);
   assert.throws(() => loadConfig({ ...ok, READ_ONLY: undefined }), /READ_ONLY/);
   assert.throws(() => loadConfig({ ...ok, GEOMIS_URL: "http://geomis.exemplo.com" }), /https/);
   assert.throws(() => loadConfig({ ...ok, GEOMIS_TOKEN: "x" }), /GEOMIS_TOKEN/);

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Ponte do módulo DevOps do Geomis: roda dentro da rede do cluster e abre conexão de saída. Somente leitura (fase 1).",
+  "description": "Ponte do módulo DevOps do Geomis: roda dentro da rede do cluster e abre conexão de saída. Somente leitura por padrão; escrita com aprovação se READ_ONLY=false.",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",

@@ -5,11 +5,12 @@ import { api, fmt } from "@/lib/api";
 import { toYaml } from "@/lib/yaml";
 import { useShareContext } from "@/lib/workspace";
 import { Badge, Button, Card, Empty, Field, Notice, Toggle, inputCls, useAction } from "@/components/ui";
+import { ACOES_ESCRITA, AcoesDeEscrita, ESCRITA_PADRAO, PropostaTela, PropostasLista, type EscritaCfg } from "./devops-escrita";
 import { ChavesDoSecret, JANELA_PADRAO, JanelaForm, Ligacoes, ROTULO_TIPO, VariaveisDeAmbiente, textoRetrato, type Alvo, type JanelaCfg } from "./devops-extras";
 
 /**
- * Módulo DevOps, fases 1 e 2 (REGRAS.md 24): clusters Kubernetes lidos por uma Ponte que conecta de dentro da rede do cluster.
- * Somente leitura (a única exceção: revelar o valor de UMA chave de Secret, com senha, 30 s na tela). Só o admin vê.
+ * Módulo DevOps (REGRAS.md 24): clusters Kubernetes lidos por uma Ponte que conecta de dentro da rede do cluster.
+ * A escrita (fase 3, desligada por padrão) só acontece por proposta com diff aprovado. Só o admin vê.
  * Nada de HTML cru: tudo é texto do React.
  */
 
@@ -18,7 +19,7 @@ type Retrato = { em: string; nosProntos: number; nosTotal: number; pods: number;
 type Ponte = { estado: Estado; pingMs: number | null; visto: string | null; voltaAs?: string; retrato?: Retrato };
 type Cluster = {
   id: number; nome: string; ambiente: string; descricao: string; namespaces: string[]; tipos: string[]; ips: string[]; padrao: boolean;
-  tokenAtivo: boolean; revogado: boolean; tokenFim: string | null; ponte: Ponte; janela: JanelaCfg; segredos: { namespaces: string[]; revelar: boolean }; avisoSecrets: string | null; nos?: { prontos: number; total: number }; pods?: number; alertas?: number; temDados: boolean;
+  tokenAtivo: boolean; revogado: boolean; tokenFim: string | null; ponte: Ponte; janela: JanelaCfg; segredos: { namespaces: string[]; revelar: boolean }; avisoSecrets: string | null; escrita: EscritaCfg; ponteSomenteLeitura: boolean | null; nos?: { prontos: number; total: number }; pods?: number; alertas?: number; temDados: boolean;
 };
 type Item = Record<string, string | number | boolean | null>;
 type Lista = { itens: Item[]; total: number; filtrados: number; atualizadoEm: string | null; ponte: Ponte };
@@ -29,7 +30,7 @@ type Visao = {
 };
 type Obj = Record<string, any>;
 type Secao = "visao" | "nodes" | "pods" | "deployments" | "events" | "namespaces" | "statefulsets" | "daemonsets" | "jobs" | "cronjobs" | "configmaps" | "secrets" | "services" | "ingresses" | "pvcs" | "pvs" | "storageclasses";
-type Tela = { v: "lista" } | { v: "novo" } | { v: "editar"; id: number } | { v: "cluster"; id: number };
+type Tela = { v: "lista" } | { v: "novo" } | { v: "editar"; id: number } | { v: "cluster"; id: number } | { v: "propostas"; historico: boolean } | { v: "proposta"; id: number; voltar: Tela };
 
 const AMBIENTES = ["prod", "hml", "dev", "outro"] as const;
 /** O que a Ponte pode ler (Secrets têm cartão próprio, desligado por padrão). */
@@ -108,15 +109,23 @@ function PonteEstado({ p, curtoTxt }: { p: Ponte; curtoTxt?: boolean }) {
 
 export function DevopsView() {
   const [tela, setTela] = useState<Tela>({ v: "lista" });
-  if (tela.v === "lista") return <Clusters onNovo={() => setTela({ v: "novo" })} onAbrir={(c) => setTela(c.ponte.estado === "aguardando" ? { v: "editar", id: c.id } : { v: "cluster", id: c.id })} onLigar={(c) => setTela({ v: "editar", id: c.id })} />;
+  // link do chat e das notificações: /devops?proposta=N
+  useEffect(() => {
+    const id = Number(new URLSearchParams(window.location.search).get("proposta"));
+    if (Number.isInteger(id) && id > 0) setTela({ v: "proposta", id, voltar: { v: "propostas", historico: false } });
+  }, []);
+  const abrirProposta = (id: number) => setTela((atual) => ({ v: "proposta", id, voltar: atual.v === "proposta" ? atual.voltar : atual }));
+  if (tela.v === "proposta") return <PropostaTela id={tela.id} onVoltar={() => setTela(tela.voltar)} onProposta={abrirProposta} />;
+  if (tela.v === "propostas") return <PropostasLista historico={tela.historico} onVoltar={() => setTela({ v: "lista" })} onTrocar={(historico) => setTela({ v: "propostas", historico })} onProposta={abrirProposta} />;
+  if (tela.v === "lista") return <Clusters onPropostas={(historico) => setTela({ v: "propostas", historico })} onNovo={() => setTela({ v: "novo" })} onAbrir={(c) => setTela(c.ponte.estado === "aguardando" ? { v: "editar", id: c.id } : { v: "cluster", id: c.id })} onLigar={(c) => setTela({ v: "editar", id: c.id })} />;
   if (tela.v === "novo") return <ClusterForm onVoltar={() => setTela({ v: "lista" })} onAbrir={(id) => setTela({ v: "cluster", id })} />;
   if (tela.v === "editar") return <ClusterForm id={tela.id} onVoltar={() => setTela({ v: "lista" })} onAbrir={(id) => setTela({ v: "cluster", id })} />;
-  return <Lens id={tela.id} onLista={() => setTela({ v: "lista" })} onTrocar={(id) => setTela({ v: "cluster", id })} onNovo={() => setTela({ v: "novo" })} onConfig={() => setTela({ v: "editar", id: tela.id })} />;
+  return <Lens id={tela.id} onPropostas={(historico) => setTela({ v: "propostas", historico })} onProposta={abrirProposta} onLista={() => setTela({ v: "lista" })} onTrocar={(id) => setTela({ v: "cluster", id })} onNovo={() => setTela({ v: "novo" })} onConfig={() => setTela({ v: "editar", id: tela.id })} />;
 }
 
 // ================================================================== seleção de cluster
 
-function Clusters({ onNovo, onAbrir, onLigar }: { onNovo: () => void; onAbrir: (c: Cluster) => void; onLigar: (c: Cluster) => void }) {
+function Clusters({ onNovo, onAbrir, onLigar, onPropostas }: { onNovo: () => void; onAbrir: (c: Cluster) => void; onLigar: (c: Cluster) => void; onPropostas: (historico: boolean) => void }) {
   const [lista, setLista] = useState<Cluster[] | null>(null);
   const [erro, setErro] = useState("");
   const ler = useCallback(() => api<Cluster[]>("devops/clusters").then((l) => { setLista(l); setErro(""); }).catch((e) => setErro((e as Error).message)), []);
@@ -124,7 +133,12 @@ function Clusters({ onNovo, onAbrir, onLigar }: { onNovo: () => void; onAbrir: (
   useRepetir(ler, 5000);
   return (
     <div>
-      <h1 className="font-display text-2xl font-semibold">Clusters</h1>
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="font-display text-2xl font-semibold">Clusters</h1>
+        <span className="flex-1" />
+        <Button size="sm" variant="outline" onClick={() => onPropostas(false)}>Propostas</Button>
+        <Button size="sm" variant="ghost" onClick={() => onPropostas(true)}>Histórico</Button>
+      </div>
       <p className="mb-4 mt-1 text-sm text-muted">Escolha um cluster. Cada cluster tem a sua própria Ponte (conexão de saída: o Geomis nunca se conecta ao cluster).</p>
       <Notice msg={erro ? { kind: "err", text: erro } : null} />
       <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
@@ -193,12 +207,18 @@ const ACAO: Record<string, string> = {
   ver_services: "Service consultado", ver_ingresses: "Ingress consultado", ver_pvcs: "PVC consultado", ver_pvs: "PV consultado", ver_storageclasses: "StorageClass consultada",
   ver_secrets: "Secret lido (chaves e tamanhos)", revelar_secret: "Valor de chave de Secret REVELADO", revelar_env: "Valor de variável de ambiente REVELADO",
   revelar_negado: "Revelação recusada (senha incorreta)", revelar_falhou: "Revelação falhou", revelar_limite: "Revelação recusada (limite por minuto)", senha_recusada: "Senha recusada ao salvar",
-  janela_aberta: "Janela de conexão abriu", janela_fechada: "Janela de conexão fechou", janela_alterada: "Janela de conexão alterada", secrets_permissao: "Permissões de Secrets alteradas",
+  janela_aberta: "Janela de conexão abriu", escrita_permissao: "Permissões de escrita alteradas", proposta_criada: "Proposta criada", proposta_aprovada: "Proposta aprovada",
+  proposta_aplicada: "Mudança aplicada", proposta_recusada: "Proposta recusada", proposta_expirada: "Proposta expirada", proposta_conflito: "Proposta em conflito", proposta_falhou: "Aplicação falhou",
+  aprovacao_negada: "Aprovação recusada (senha incorreta)", proposta_recusada_ponte: "Ponte recusou a proposta", rollout_concluido: "Rollout concluído", rollout_falhou: "Rollout falhou", janela_fechada: "Janela de conexão fechou", janela_alterada: "Janela de conexão alterada", secrets_permissao: "Permissões de Secrets alteradas",
 };
 /** Leitura e revelação de Secrets aparecem em destaque na auditoria. */
-const DESTAQUE = new Set(["ver_secrets", "revelar_secret", "revelar_env", "revelar_negado", "revelar_falhou", "revelar_limite", "secrets_permissao"]);
+const DESTAQUE = new Set(["escrita_permissao", "proposta_aplicada", "proposta_falhou", "aprovacao_negada", "ver_secrets", "revelar_secret", "revelar_env", "revelar_negado", "revelar_falhou", "revelar_limite", "secrets_permissao"]);
 
-/** Resumo do que exige senha ao salvar (janela e Secrets): se mudar, a senha do Geomis é pedida. */
+/** Resumo do que exige senha ao salvar (janela, Secrets e escrita): se mudar, a senha do Geomis é pedida. */
+function chaveEscrita(e: EscritaCfg, ns: string): string {
+  return JSON.stringify([e.ligada, ns.split(",").map((x) => x.trim()).filter(Boolean), [...e.acoes].sort(), e.maxReplicas, e.maxPorHora]);
+}
+
 function chaveSensivel(j: JanelaCfg, listar: boolean, ns: string, revelar: boolean): string {
   return JSON.stringify([j.ativa, [...j.dias].sort(), j.inicio, j.fim, j.fuso, listar, ns.split(",").map((x) => x.trim()).filter(Boolean), listar && revelar]);
 }
@@ -218,6 +238,9 @@ function ClusterForm({ id, onVoltar, onAbrir }: { id?: number; onVoltar: () => v
   const [secretsNs, setSecretsNs] = useState("");
   const [revelar, setRevelar] = useState(false);
   const [senha, setSenha] = useState("");
+  const [escrita, setEscrita] = useState<EscritaCfg>(ESCRITA_PADRAO);
+  const [escritaNs, setEscritaNs] = useState("");
+  const [baseEscrita, setBaseEscrita] = useState<string>("");
   const [base, setBase] = useState<string>("");
   const [audit, setAudit] = useState<Auditoria[]>([]);
   const { busy, msg, setMsg, run } = useAction();
@@ -226,6 +249,7 @@ function ClusterForm({ id, onVoltar, onAbrir }: { id?: number; onVoltar: () => v
     setCluster(c); setNome(c.nome); setAmbiente(c.ambiente); setDescricao(c.descricao);
     setNs(c.namespaces.join(", ")); setIps(c.ips.join(", ")); setTipos(c.tipos.filter((t) => t !== "secrets"));
     setJanela(c.janela); setListarSecrets(c.tipos.includes("secrets")); setSecretsNs(c.segredos.namespaces.join(", ")); setRevelar(c.segredos.revelar);
+    setEscrita(c.escrita); setEscritaNs(c.escrita.namespaces.join(", ")); setBaseEscrita(chaveEscrita(c.escrita, c.escrita.namespaces.join(", ")));
     setBase(chaveSensivel(c.janela, c.tipos.includes("secrets"), c.segredos.namespaces.join(", "), c.segredos.revelar));
   }, []);
   useEffect(() => { if (id != null) api<Cluster>(`devops/clusters/${id}`).then(carregar).catch((e) => setMsg({ kind: "err", text: (e as Error).message })); }, [id, carregar, setMsg]);
@@ -237,13 +261,14 @@ function ClusterForm({ id, onVoltar, onAbrir }: { id?: number; onVoltar: () => v
   const lista = (t: string) => t.split(",").map((x) => x.trim()).filter(Boolean);
   // janela e permissões de Secrets são mudanças sensíveis: pedem a senha do Geomis
   const agoraSensivel = chaveSensivel(janela, listarSecrets, secretsNs, revelar);
-  const pedeSenha = cluster ? agoraSensivel !== base : janela.ativa || listarSecrets || revelar;
+  const pedeSenha = cluster ? agoraSensivel !== base || chaveEscrita(escrita, escritaNs) !== baseEscrita : janela.ativa || listarSecrets || revelar || escrita.ligada;
   const corpo = () => ({
     nome, ambiente, descricao,
     namespaces: lista(ns),
     tipos: listarSecrets ? [...tipos, "secrets"] : tipos, ips: lista(ips),
     janela: { ativa: janela.ativa, dias: janela.dias, inicio: janela.inicio, fim: janela.fim, fuso: janela.fuso },
     segredos: { namespaces: listarSecrets ? lista(secretsNs) : [], revelar: listarSecrets && revelar },
+    escrita: { ...escrita, namespaces: lista(escritaNs) },
     ...(pedeSenha ? { senha } : {}),
   });
   const salvar = () => run(async () => {
@@ -297,7 +322,7 @@ function ClusterForm({ id, onVoltar, onAbrir }: { id?: number; onVoltar: () => v
               <input className={inputCls} value={ns} onChange={(e) => setNs(e.target.value)} placeholder="todos" />
             </Field>
             <div>
-              <span className="mb-1 block text-xs font-medium text-muted">O que a Ponte pode ler (somente leitura)</span>
+              <span className="mb-1 block text-xs font-medium text-muted">O que a Ponte pode ler</span>
               {TIPOS.map((t) => {
                 const on = t.tipos.every((x) => tipos.includes(x));
                 return (
@@ -331,8 +356,38 @@ function ClusterForm({ id, onVoltar, onAbrir }: { id?: number; onVoltar: () => v
               <JanelaForm valor={janela} onChange={setJanela} />
               {cluster && !janela.ativa && <p className="mt-2 text-[11px] text-faint">Sempre ligado.</p>}
             </div>
+            <div className="rounded-lg border border-line p-3">
+              <b className="text-sm">Escrita (desligada por padrão)</b>
+              <label className="flex items-center justify-between gap-3 py-2 text-sm text-muted">
+                <span>Permitir escrita neste cluster<small className="block text-[11px] text-faint">Exige também READ_ONLY=false no .env da Ponte e o Role de escrita no cluster. Toda mudança passa por diff e aprovação.</small></span>
+                <Toggle checked={escrita.ligada} onChange={(v) => setEscrita({ ...escrita, ligada: v })} label="Permitir escrita neste cluster" />
+              </label>
+              {escrita.ligada && (
+                <div className="space-y-3">
+                  {cluster?.ponteSomenteLeitura && <div className="rounded-lg bg-[color-mix(in_srgb,var(--color-warn)_15%,transparent)] px-3 py-2 text-xs text-warn">A Ponte está com READ_ONLY=true: ela vai recusar qualquer escrita.</div>}
+                  <Field label="Namespaces de escrita (separados dos de leitura)" hint="Separe por vírgula. kube-system e outros de sistema nunca recebem escrita.">
+                    <input className={inputCls} value={escritaNs} onChange={(e) => setEscritaNs(e.target.value)} placeholder="teste" />
+                  </Field>
+                  <div>
+                    <span className="mb-1 block text-xs font-medium text-muted">Ações permitidas</span>
+                    {ACOES_ESCRITA.map((a) => (
+                      <label key={a.id} className="flex items-center justify-between gap-3 border-t border-line py-1.5 text-sm text-muted">
+                        <span>{a.rotulo}{a.dica && <small className="block text-[11px] text-faint">{a.dica}</small>}</span>
+                        <Toggle checked={escrita.acoes.includes(a.id)} onChange={(v) => setEscrita({ ...escrita, acoes: v ? [...escrita.acoes, a.id] : escrita.acoes.filter((x) => x !== a.id) })} label={a.rotulo} />
+                      </label>
+                    ))}
+                    <div className="border-t border-line py-1.5 text-[11px] text-faint">Terminal (exec) e port-forward: desligados (não disponíveis). Excluir, aplicar YAML livre, cordon e drain: indisponíveis.</div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Máximo de réplicas ao escalar"><input className={inputCls} type="number" min={1} max={1000} value={escrita.maxReplicas} onChange={(e) => setEscrita({ ...escrita, maxReplicas: Number(e.target.value) })} /></Field>
+                    <Field label="Escritas por hora" hint="Uma proposta pendente por recurso."><input className={inputCls} type="number" min={1} max={200} value={escrita.maxPorHora} onChange={(e) => setEscrita({ ...escrita, maxPorHora: Number(e.target.value) })} /></Field>
+                  </div>
+                  <p className="text-[11px] text-warn">Escrita só dentro da janela de conexão. Fora dela nenhuma proposta é aplicada e as pendentes expiram.</p>
+                </div>
+              )}
+            </div>
             {pedeSenha && (
-              <Field label="Sua senha do Geomis" hint="Obrigatória para mudar a janela de conexão ou as permissões de Secrets. Não é guardada.">
+              <Field label="Sua senha do Geomis" hint="Obrigatória para mudar a janela de conexão, as permissões de Secrets ou de escrita. Não é guardada.">
                 <input className={inputCls} type="password" autoComplete="new-password" maxLength={72} value={senha} onChange={(e) => setSenha(e.target.value)} />
               </Field>
             )}
@@ -423,7 +478,7 @@ const MENU: { grupo: string; itens: { id: Secao; rotulo: string }[] }[] = [
   { grupo: "Cluster", itens: [{ id: "events", rotulo: "Eventos" }, { id: "namespaces", rotulo: "Namespaces" }] },
 ];
 
-function Lens({ id, onLista, onTrocar, onNovo, onConfig }: { id: number; onLista: () => void; onTrocar: (id: number) => void; onNovo: () => void; onConfig: () => void }) {
+function Lens({ id, onLista, onTrocar, onNovo, onConfig, onPropostas, onProposta }: { id: number; onLista: () => void; onTrocar: (id: number) => void; onNovo: () => void; onConfig: () => void; onPropostas: (historico: boolean) => void; onProposta: (id: number) => void }) {
   const [clusters, setClusters] = useState<Cluster[]>([]);
   const [secao, setSecao] = useState<Secao>("visao");
   const [visao, setVisao] = useState<Visao | null>(null);
@@ -460,6 +515,8 @@ function Lens({ id, onLista, onTrocar, onNovo, onConfig }: { id: number; onLista
         {cluster && <Badge tone={cluster.ambiente === "prod" ? "accent" : "neutral"}>{cluster.ambiente}</Badge>}
         <PonteEstado p={ponte} />
         <span className="flex-1" />
+        <Button size="sm" variant="outline" onClick={() => onPropostas(false)}>Propostas</Button>
+        <Button size="sm" variant="ghost" onClick={() => onPropostas(true)}>Histórico</Button>
         <Button size="sm" variant="ghost" onClick={onConfig}>Ponte e token</Button>
       </div>
 
@@ -469,7 +526,7 @@ function Lens({ id, onLista, onTrocar, onNovo, onConfig }: { id: number; onLista
           {clusters.map((c) => <button key={c.id} onClick={() => onTrocar(c.id)} className={`shrink-0 rounded-full border px-3 py-1 text-xs ${c.id === id ? "border-accent text-accent" : "border-line text-muted"}`}>{c.nome}</button>)}
         </div>
         <VisaoGeralTela visao={visao} ponte={ponte} />
-        <p className="font-mono text-[11px] text-faint">No celular: seleção de cluster, visão geral e alertas. Listas completas ficam no desktop.</p>
+        <p className="font-mono text-[11px] text-faint">No celular: clusters, visão geral, alertas e propostas (ver e aprovar; Secrets só no computador). Listas completas ficam no desktop.</p>
       </div>
 
       <div className="hidden min-h-0 flex-1 overflow-hidden rounded-xl border border-line bg-panel md:flex">
@@ -500,7 +557,7 @@ function Lens({ id, onLista, onTrocar, onNovo, onConfig }: { id: number; onLista
         <div className="min-w-0 flex-1 overflow-hidden">
           {secao === "visao"
             ? <div className="thin-scroll h-full overflow-y-auto p-4"><VisaoGeralTela visao={visao} ponte={ponte} /></div>
-            : <ListaRecurso key={`${id}-${secao}`} clusterId={id} clusterNome={cluster?.nome ?? ""} podeRevelar={!!cluster?.segredos.revelar} tipo={secao} tick={tick} ponte={ponte} alvo={alvo?.tipo === secao ? alvo : null} ir={ir} />}
+            : <ListaRecurso key={`${id}-${secao}`} cluster={cluster} onProposta={onProposta} clusterId={id} clusterNome={cluster?.nome ?? ""} podeRevelar={!!cluster?.segredos.revelar} tipo={secao} tick={tick} ponte={ponte} alvo={alvo?.tipo === secao ? alvo : null} ir={ir} />}
         </div>
       </div>
     </div>
@@ -602,8 +659,8 @@ const TITULO: Record<string, string> = {
 };
 const SEM_NS = new Set(["nodes", "namespaces", "pvs", "storageclasses"]);
 
-function ListaRecurso({ clusterId, clusterNome, podeRevelar, tipo, tick, ponte, alvo, ir }: {
-  clusterId: number; clusterNome: string; podeRevelar: boolean; tipo: string; tick: number; ponte: Ponte; alvo: (Alvo & { n: number }) | null; ir: (a: Alvo) => void;
+function ListaRecurso({ cluster, onProposta, clusterId, clusterNome, podeRevelar, tipo, tick, ponte, alvo, ir }: {
+  cluster: Cluster | null; onProposta: (id: number) => void; clusterId: number; clusterNome: string; podeRevelar: boolean; tipo: string; tick: number; ponte: Ponte; alvo: (Alvo & { n: number }) | null; ir: (a: Alvo) => void;
 }) {
   const [q, setQ] = useState("");
   const [ns, setNs] = useState("");
@@ -673,15 +730,15 @@ function ListaRecurso({ clusterId, clusterNome, podeRevelar, tipo, tick, ponte, 
           {dados && <p className="px-3.5 py-3 font-mono text-[11px] text-faint">{tipo === "secrets" ? "Leitura de Secret é auditada · " : ""}{ponte.estado === "conectada" ? "Atualiza ao vivo" : ponte.estado === "foraDaJanela" ? "Fora da janela" : "Sem dados ao vivo"} · mostrando {dados.itens.length} de {dados.filtrados}{dados.filtrados !== dados.total ? ` (filtro; ${dados.total} no total)` : ""}</p>}
         </div>
       </div>
-      {sel && <Detalhe clusterId={clusterId} clusterNome={clusterNome} podeRevelar={podeRevelar} tipo={tipo} item={sel} tick={tick} onFechar={() => setSel(null)} ir={ir} />}
+      {sel && <Detalhe cluster={cluster} onProposta={onProposta} clusterId={clusterId} clusterNome={clusterNome} podeRevelar={podeRevelar} tipo={tipo} item={sel} tick={tick} onFechar={() => setSel(null)} ir={ir} />}
     </div>
   );
 }
 
 type Aba = "resumo" | "yaml" | "eventos" | "logs" | "chaves" | "usado";
 
-function Detalhe({ clusterId, clusterNome, podeRevelar, tipo, item, tick, onFechar, ir }: {
-  clusterId: number; clusterNome: string; podeRevelar: boolean; tipo: string; item: Item; tick: number; onFechar: () => void; ir: (a: Alvo) => void;
+function Detalhe({ cluster, onProposta, clusterId, clusterNome, podeRevelar, tipo, item, tick, onFechar, ir }: {
+  cluster: Cluster | null; onProposta: (id: number) => void; clusterId: number; clusterNome: string; podeRevelar: boolean; tipo: string; item: Item; tick: number; onFechar: () => void; ir: (a: Alvo) => void;
 }) {
   const [aba, setAba] = useState<Aba>(tipo === "pods" ? "logs" : tipo === "secrets" ? "chaves" : "resumo");
   const [obj, setObj] = useState<Obj | null>(null);
@@ -717,6 +774,7 @@ function Detalhe({ clusterId, clusterNome, podeRevelar, tipo, item, tick, onFech
       <div className="my-2 break-all font-semibold">{nome}</div>
       {tipo === "secrets" && <span className="mr-1.5"><Badge tone="warn">valores mascarados</Badge></span>}
       {(estado || item.alerta) && <span className={`font-mono text-[11px] ${tom(estado)}`}>{[estado, item.alerta].filter(Boolean).join(" · ")}</span>}
+      {cluster && <AcoesDeEscrita key={`${tipo}/${ns}/${nome}`} cluster={cluster} tipo={tipo} namespace={ns} nome={nome} obj={obj} onProposta={onProposta} />}
       <div className="my-2.5 flex gap-3.5 border-b border-line text-[12.5px] text-muted">
         {abas.map(([id, r]) => <button key={id} onClick={() => setAba(id)} className={`pb-1.5 ${aba === id ? "border-b-2 border-accent text-accent" : ""}`}>{r}</button>)}
       </div>

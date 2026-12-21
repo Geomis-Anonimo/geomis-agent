@@ -1,7 +1,7 @@
-# DevOps — regras do módulo (fases 1 e 2, somente leitura)
+# DevOps — regras do módulo (leitura e escrita com aprovação)
 
 Módulo **DevOps**: acompanhar clusters Kubernetes (k3s) de forma parecida com o Lens. Resumo e ponteiro em `REGRAS.md`, seção 24.
-Código: `backend/src/main/java/com/geomis/k8s/**`, `web/views/devops.tsx`, `web/app/api/ponte/**`, `ponte-k8s/**`, migrações `V30__devops_clusters.sql` e `V31__devops_fase2.sql`.
+Código: `backend/src/main/java/com/geomis/k8s/**`, `web/views/devops.tsx`, `web/app/api/ponte/**`, `ponte-k8s/**`, migrações `V30__devops_clusters.sql`, `V31__devops_fase2.sql` e `V32__devops_fase3.sql`.
 
 ## 1. Como funciona
 
@@ -34,7 +34,7 @@ navegador ──► painel (BFF) ──► backend ◄── painel (BFF) ◄─
 
 - Tipos: `nodes`, `pods`, `deployments`, `events`, `namespaces`, `statefulsets`, `daemonsets`, `jobs`, `cronjobs`, `configmaps`, `secrets`, `services`, `ingresses`, `pvcs`, `pvs`, `storageclasses` (+ `pods/log`). Cada cluster liga/desliga tipos dentro dessa lista. Cluster novo liga todos **menos `secrets`** (ver seção 9); cluster da fase 1 mantém os tipos que já tinha.
 - Namespaces: vazio = todos menos `kube-system`, `kube-public`, `kube-node-lease`; lista explícita = só os listados (incluir `kube-system` é decisão do dono).
-- Verbos: `get`, `list`, `watch`. O cliente do cluster na Ponte só implementa `GET`; o hub do backend recusa outro verbo antes de enfileirar.
+- Verbos de leitura: `get`, `list`, `watch`. Com `READ_ONLY=true` o cliente do cluster na Ponte só implementa `GET`; o hub do backend recusa outro verbo antes de enfileirar (a exceção é `preparar`/`aplicar` do tipo `escrita`, seção 12).
 - Valida nomes no padrão do Kubernetes (sem `/`, `..`, maiúsculas).
 
 ## 5. Máscara de segredos
@@ -45,6 +45,7 @@ Logs de pod passam pela máscara na Ponte e de novo no backend: `Authorization`,
 
 - **Clusters**: cards (nome, ambiente, estado da Ponte, nós, pods, alertas) e "Cadastrar cluster"; atualiza a cada 5 s.
 - **Cadastrar / ligar a Ponte**: formulário, token (uma vez), passo a passo, "Aguardando a Ponte conectar…" (atualiza a cada 3 s), cluster padrão do chat, gerar token novo, revogar, remover, auditoria do cluster.
+- **Propostas, Histórico e proposta**: seção 12.
 - **Dentro do cluster** (desktop): barra de clusters, menu (Visão geral e Nós; Cargas de trabalho: Pods, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs; Configuração: ConfigMaps, Secrets; Rede: Services, Ingresses; Armazenamento: PVCs, PVs, StorageClasses; Cluster: Eventos, Namespaces; tipo não liberado fica desabilitado), lista com busca e filtros de namespace e estado, painel de detalhe (Resumo com ligações com clique, YAML somente leitura, Eventos, Logs com 100–1000 linhas e "Acompanhar" a cada 3 s; Secrets: Chaves, YAML, Eventos e Usado por).
 - **Celular**: seleção de cluster, visão geral e alertas (com o estado "fora da janela"). As listas completas ficam só no desktop.
 - Sem HTML cru (tudo é texto do React) e tema claro/escuro pelos tokens do Geomis.
@@ -80,3 +81,32 @@ Por cluster: liga/desliga, dias, início, fim e fuso (padrão `America/Sao_Paulo
 - Eventos: os 300 mais recentes; listas do painel: 2000 linhas (Ponte pagina a leitura; até 5000 itens por tipo).
 - Kubeconfig por comando (exec/auth-provider) e TLS sem verificação não são aceitos.
 - Teste ponta a ponta com um cluster real é do dono, na homologação.
+
+## 12. Fase 3: escrita com proposta, diff e aprovação
+
+```
+painel/chat ─► EscritaService ─► (fila) ─► Ponte: preparar  = JSON Patch + conferência de caminhos + dry-run + diff + hash
+                    │  aprovação (uso único, 5 min)
+                    └─────────────► (fila) ─► Ponte: aplicar   = remonta, confere resourceVersion e hash, PATCH, acompanha o rollout
+```
+
+| Ação | Botão liga/desliga | O que o patch pode mudar |
+|---|---|---|
+| reiniciar | reiniciar | anotação `kubectl.kubernetes.io/restartedAt` do pod template |
+| escalar | escalar | `spec.replicas` (0 a máximo; 0 pede confirmação) |
+| rollback | rollback | `spec.template` (volta ao ReplicaSet da revisão anterior ou escolhida) |
+| pausar/retomar | pausar | `spec.paused` |
+| imagem | deployment | `image` do container escolhido |
+| env | deployment | as variáveis pedidas (criar, alterar, remover; `valueFrom` não) |
+| resources | deployment | `requests`/`limits` de `cpu` e `memory` pedidos |
+| configmap | configmap | chaves existentes pedidas |
+| secret | secret (desligado) | chaves existentes pedidas; só painel com senha |
+
+- **Cadastro** (mudar pede senha): permitir escrita (desligada), namespaces de escrita (dentro dos de leitura; sistema e `geomis-ponte` nunca; Secrets também exigem "Listar Secrets" no namespace), ações, máximo de réplicas (10), escritas por hora (20). Contam no limite as aplicações enviadas na última hora (inclusive as que falharam).
+- **Rotas** (só admin, tudo por dono): `POST /api/devops/clusters/{id}/propostas`, `GET /api/devops/propostas[?historico=true]`, `GET /api/devops/propostas/{id}`, `POST .../{id}/aprovar|recusar|desfazer`. Não há rota de excluir nem de YAML.
+- **Status**: pendente, aplicando, aplicada, recusada, expirada (prazo, janela, cluster removido, backend reiniciado), conflito, falhou. Rollout: acompanhando, concluído, falhou, não se aplica, sem resposta (12 min). A Ponte acompanha o rollout por até 10 min.
+- **Protocolo**: pedidos `verbo` `preparar`/`aplicar`, `tipo` `escrita` na mesma fila da leitura; o rollout volta por `POST /ponte/resposta` com `id: "rollout"`. Nenhuma rota de entrada nova.
+- **Segredos**: env e ConfigMap sensíveis aparecem mascarados no diff ("valor atual/novo, oculto"); o texto mascarado não é aceito como valor novo; valor sensível não tem desfazer. Diff de Secret só com chaves e tamanhos, conferido de novo no backend.
+- **RBAC**: `ponte-k8s/k8s/role-escrita.yaml` (opcional, por namespace; Secrets em bloco separado). O manifesto de leitura não muda.
+- **Limitações**: qualquer mudança no objeto (até só de status) troca o resourceVersion e invalida a proposta (refazer); com o rollout em andamento isso é comum. ConfigMap/env/Secret: não cria nem remove chave (env pode criar e remover). Só containers principais (sem initContainers). Valor em várias linhas de Secret precisa marcar "várias linhas". Pedidos ficam na memória (um backend só; reiniciar expira as pendentes). Trocar o token da Ponte invalida as pendentes. Ponte antiga (sem a fase 3) recusa a escrita: atualize com `docker compose up -d --build`. Não há rollback automático.
+

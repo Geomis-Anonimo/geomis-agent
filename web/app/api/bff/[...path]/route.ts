@@ -142,7 +142,7 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["PUT", new RegExp(`^noticias/(categorias|fontes|palavras)/${ID}$`)],
   ["DELETE", new RegExp(`^noticias/(categorias|fontes|palavras)/${ID}$`)],
   ["POST", new RegExp(`^noticias/fontes/${ID}/testar$`)],
-  // DevOps (REGRAS.md 24): só leitura do cluster; cadastro e token só do admin (o backend exige ROLE_ADMIN)
+  // DevOps (REGRAS.md 24): leitura do cluster e, na fase 3, propostas com aprovação; só do admin (o backend exige ROLE_ADMIN)
   ["GET", /^devops\/clusters$/],
   ["POST", /^devops\/clusters$/],
   ["GET", new RegExp(`^devops/clusters/${ID}$`)],
@@ -153,6 +153,11 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["GET", new RegExp(`^devops/clusters/${ID}/recursos/${DEVOPS_TIPO}$`)],
   // revelar o valor de UMA chave de Secret ou de uma env mascarada: POST (senha e valor nunca na URL), só admin, com senha no corpo
   ["POST", new RegExp(`^devops/clusters/${ID}/(secrets|envs)/revelar$`)],
+  // escrita (fase 3): propor, aprovar (diff aprovado; senha no corpo para Secret), recusar e desfazer. Não há excluir.
+  ["POST", new RegExp(`^devops/clusters/${ID}/propostas$`)],
+  ["GET", /^devops\/propostas$/],
+  ["GET", new RegExp(`^devops/propostas/${ID}$`)],
+  ["POST", new RegExp(`^devops/propostas/${ID}/(aprovar|recusar|desfazer)$`)],
 ];
 
 /** Corpo maior só onde precisa (arquivos de docs e sites, importação de pasta). */
@@ -168,7 +173,7 @@ const STREAM = new RegExp(`^agent/conversations/${UUID}/stream$`);
 const STREAM_TIMEOUT_MS = 5 * 60_000;
 
 /** Chat e ações que podem chamar MCP/GitHub demoram mais. */
-const SLOW = /^(agent\/(chat|attachments|images)|approvals\/\d+\/approve|mcp\/servers(\/\d+\/refresh)?|sites\/[a-z0-9-]{1,40}\/versao|notifications\/test|lembretes\/\d+\/testar)$/;
+const SLOW = /^(agent\/(chat|attachments|images)|approvals\/\d+\/approve|mcp\/servers(\/\d+\/refresh)?|sites\/[a-z0-9-]{1,40}\/versao|notifications\/test|lembretes\/\d+\/testar|devops\/clusters\/\d+\/propostas|devops\/propostas\/\d+\/(aprovar|desfazer))$/;
 
 /** Parâmetros de query aceitos (qualquer outro é descartado). */
 const QUERY: Record<string, RegExp> = {
@@ -202,6 +207,7 @@ const QUERY: Record<string, RegExp> = {
   estado: /^[\p{L} ·-]{1,20}$/u,
   linhas: /^\d{1,4}$/,
   anterior: /^(true|false)$/,
+  historico: /^(true|false)$/,
 };
 
 // Sem ".", "/" ou "%": nada de path traversal. "_" e maiúsculas por causa das chaves de ferramenta.

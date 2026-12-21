@@ -253,7 +253,7 @@ class DevopsFase2Test {
     void pontecontrollerRecusaForaDaJanelaComTokenValidoEAceitaDentro() {
         Janela j = Janela.de(true, List.of(1, 2, 3, 4, 5, 6, 7), "06:00", "22:00", "America/Sao_Paulo");
         var criado = svc.criar(ANA, ANA, new ClusterService.Dados("GAC", "prod", "", List.of(), List.of("pods"), List.of(), j, Segredos.NENHUM), SENHA);
-        var ctl = new PonteController(svc, hub);
+        var ctl = new PonteController(svc, hub, new EscritaService(svc, store, new MemoriaPropostaStore(), hub, (e, s) -> false, p -> {}));
         var ok = ctl.conectar(criado.token(), "1.1.1.1", Map.of("pingMs", 5));
         assertEquals("GAC", ok.get("cluster"));
         assertTrue(((Map<?, ?>) ok.get("politica")).containsKey("secretsNamespaces"));

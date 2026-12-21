@@ -24,14 +24,23 @@ public class PonteController {
 
     private final ClusterService service;
     private final PonteHub hub;
+    private final EscritaService escrita;
     private final Map<String, Deque<Instant>> falhas = new ConcurrentHashMap<>();
 
-    public PonteController(ClusterService service, PonteHub hub) {
+    public PonteController(ClusterService service, PonteHub hub, EscritaService escrita) {
+        this.escrita = escrita;
         this.service = service;
         this.hub = hub;
     }
 
     private Cluster autenticar(String token, String ip) {
+        Cluster c = autenticarToken(token, ip);
+        // Janela de conexão: a regra que manda. Fora dela a Ponte é recusada (423), mesmo com token válido.
+        service.exigirJanela(c);
+        return c;
+    }
+
+    private Cluster autenticarToken(String token, String ip) {
         String chave = ip == null ? "?" : ip;
         Deque<Instant> f = falhas.computeIfAbsent(chave, k -> new ArrayDeque<>());
         Instant agora = Instant.now();
@@ -45,8 +54,6 @@ public class PonteController {
             if (falhas.size() > 5000) falhas.clear();
             throw new BusinessException(HttpStatus.UNAUTHORIZED, "Não autorizado.");
         }
-        // Janela de conexão: a regra que manda. Fora dela a Ponte é recusada (423), mesmo com token válido.
-        service.exigirJanela(c.get());
         return c.get();
     }
 
@@ -60,6 +67,8 @@ public class PonteController {
         m.put("tipos", c.tipos());
         m.put("secretsNamespaces", c.tipos().contains("secrets") ? c.segredos().namespaces() : List.of());
         m.put("revelarSecrets", c.segredos().revelar() && c.tipos().contains("secrets"));
+        Escrita e = c.escrita();
+        m.put("escrita", Map.of("ligada", e.ligada(), "namespaces", e.namespaces(), "acoes", e.acoes(), "maxReplicas", e.maxReplicas()));
         return m;
     }
 
@@ -71,6 +80,7 @@ public class PonteController {
         Cluster c = autenticar(token, ip);
         service.ponteViva(c, inteiro(body == null ? null : body.get("pingMs")), ip);
         service.acessoSecrets(c, body == null ? null : body.get("acessoSecrets"));
+        if (body != null && body.get("somenteLeitura") instanceof Boolean ro) hub.somenteLeitura(c.id(), ro);
         return Map.of("cluster", c.nome(), "politica", politica(c), "esperaSegundos", ESPERA.toSeconds());
     }
 
@@ -82,6 +92,7 @@ public class PonteController {
         Cluster c = autenticar(token, ip);
         service.ponteViva(c, inteiro(body == null ? null : body.get("pingMs")), ip);
         service.acessoSecrets(c, body == null ? null : body.get("acessoSecrets"));
+        if (body != null && body.get("somenteLeitura") instanceof Boolean ro) hub.somenteLeitura(c.id(), ro);
         List<PonteHub.Pedido> pedidos = hub.aguardar(c.id(), ESPERA);
         List<Map<String, Object>> out = new ArrayList<>();
         for (PonteHub.Pedido p : pedidos) {
@@ -102,8 +113,14 @@ public class PonteController {
     public ResponseEntity<Void> resposta(@RequestHeader(value = HEADER_TOKEN, required = false) String token,
                                          @RequestHeader(value = "X-Client-IP", required = false) String ip,
                                          @RequestBody Map<String, Object> body) {
-        Cluster c = autenticar(token, ip);
+        Cluster c = autenticarToken(token, ip);
         String id = body.get("id") instanceof String s ? s : "";
+        // Resultado de uma aplicação (ou do rollout) é aceito mesmo fora da janela: o patch já foi enviado.
+        if ("rollout".equals(id) && body.get("rollout") instanceof Map<?, ?> r) {
+            escrita.rollout(c, r);
+            return ResponseEntity.noContent().build();
+        }
+        if (!hub.aplicacaoPendente(c.id(), id)) service.exigirJanela(c);
         boolean ok = Boolean.TRUE.equals(body.get("ok"));
         Integer status = inteiro(body.get("status"));
         String erro = body.get("erro") instanceof String s ? s.substring(0, Math.min(300, s.length())) : null;

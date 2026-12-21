@@ -14,15 +14,19 @@ import java.util.List;
 public class ApprovalCommands {
 
     @Bean
-    Command aprovarAcao(ApprovalService approvals) {
+    Command aprovarAcao(ApprovalService approvals, List<AcaoExterna> externas) {
         return new Command() {
             public String name() { return "/aprovar-acao"; }
             public String usage() { return "/aprovar-acao <número>"; }
             public String description() { return "Aprova e executa uma ação que o agente pediu"; }
             public String run(Context ctx) {
-                Long id = parseId(ctx.args());
+                String args = ctx.args() == null ? "" : ctx.args().trim();
+                // "parar": confirmação reforçada de escalar para 0 (só vale para ações de módulo)
+                boolean parar = args.toLowerCase().endsWith(" parar");
+                Long id = parseId(parar ? args.substring(0, args.length() - " parar".length()) : args);
                 if (id == null) return "⚠️ Uso: /aprovar-acao <número>. Veja os pendentes com /listar-acoes";
                 try {
+                    for (AcaoExterna e : externas) if (e.tem(id)) return e.aprovar(id, parar ? "parar" : "");
                     return approvals.approve(id);
                 } catch (BusinessException e) {
                     return "⚠️ " + e.getMessage();
@@ -32,7 +36,7 @@ public class ApprovalCommands {
     }
 
     @Bean
-    Command recusarAcao(ApprovalService approvals) {
+    Command recusarAcao(ApprovalService approvals, List<AcaoExterna> externas) {
         return new Command() {
             public String name() { return "/recusar-acao"; }
             public String usage() { return "/recusar-acao <número>"; }
@@ -41,6 +45,7 @@ public class ApprovalCommands {
                 Long id = parseId(ctx.args());
                 if (id == null) return "⚠️ Uso: /recusar-acao <número>";
                 try {
+                    for (AcaoExterna e : externas) if (e.tem(id)) return e.recusar(id);
                     return approvals.deny(id);
                 } catch (BusinessException e) {
                     return "⚠️ " + e.getMessage();
@@ -50,13 +55,15 @@ public class ApprovalCommands {
     }
 
     @Bean
-    Command listarAcoes(ApprovalService approvals) {
+    Command listarAcoes(ApprovalService approvals, List<AcaoExterna> externas) {
         return new Command() {
             public String name() { return "/listar-acoes"; }
             public String description() { return "Lista as ações aguardando sua aprovação"; }
             public String run(Context ctx) {
                 List<ToolApproval> list = approvals.pending();
-                if (list.isEmpty()) return "Nenhuma ação aguardando aprovação.";
+                String outras = externas.stream().map(AcaoExterna::pendentes).filter(t -> !t.isBlank())
+                        .collect(java.util.stream.Collectors.joining("\n"));
+                if (list.isEmpty() && outras.isBlank()) return "Nenhuma ação aguardando aprovação.";
                 StringBuilder sb = new StringBuilder("🔐 Aguardando aprovação\n");
                 for (ToolApproval a : list) {
                     long min = Math.max(0, Duration.between(OffsetDateTime.now(), a.getExpiresAt()).toMinutes());
@@ -66,6 +73,7 @@ public class ApprovalCommands {
                               ? ToolPolicy.summarize(ApprovalSummary.of(a.getToolKey(), a.getArgsJson()), 300)
                               : ToolPolicy.summarize(a.getArgsJson(), 200));
                 }
+                if (!outras.isBlank()) sb.append('\n').append(outras);
                 return sb.append("\n\n/aprovar-acao <n> ou /recusar-acao <n>").toString();
             }
         };

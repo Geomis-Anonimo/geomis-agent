@@ -9,13 +9,21 @@ export interface KubeResp {
   truncated: boolean;
 }
 
+/** Uma operação de JSON Patch (RFC 6902). */
+export interface Op {
+  op: "add" | "replace" | "remove" | "test";
+  path: string;
+  value?: unknown;
+}
+
 /**
- * Cliente do cluster. SÓ EXISTE GET: não há método para escrever, então nem um bug consegue alterar o cluster.
- * Em testes, é trocado por um falso.
+ * Cliente do cluster. Com READ_ONLY=true SÓ EXISTE GET: o método patch nem é criado, então nem um bug consegue alterar o cluster.
+ * Com READ_ONLY=false existe o PATCH (JSON Patch), e só ele: não há POST, PUT nem DELETE. Em testes, é trocado por um falso.
  */
 export interface KubeApi {
   get(path: string, o?: { timeoutMs?: number; maxBytes?: number }): Promise<KubeResp>;
   watch(path: string, onLinha: (linha: string) => void, sinal: AbortSignal): Promise<void>;
+  patch?(path: string, ops: Op[], o?: { dryRun?: boolean; timeoutMs?: number; maxBytes?: number }): Promise<KubeResp>;
 }
 
 interface Alvo {
@@ -56,7 +64,7 @@ export function lerKubeconfig(caminho: string): Alvo {
   };
 }
 
-export function clienteKube(alvo: Alvo): KubeApi {
+export function clienteKube(alvo: Alvo, somenteLeitura = true): KubeApi {
   const opts = (path: string): https.RequestOptions => ({
     host: alvo.host,
     port: alvo.port,
@@ -67,11 +75,10 @@ export function clienteKube(alvo: Alvo): KubeApi {
     key: alvo.key,
     headers: { Accept: "application/json", ...(alvo.token ? { Authorization: `Bearer ${alvo.token}` } : {}) },
   });
-  return {
-    get(path, o = {}) {
+  const pedir = (ro: https.RequestOptions, corpo: string | undefined, o: { timeoutMs?: number; maxBytes?: number }): Promise<KubeResp> => {
       const maxBytes = o.maxBytes ?? 2_000_000;
       return new Promise((ok, falha) => {
-        const req = https.request(opts(path), (res) => {
+        const req = https.request(ro, (res) => {
           const partes: Buffer[] = [];
           let total = 0;
           let truncated = false;
@@ -93,8 +100,12 @@ export function clienteKube(alvo: Alvo): KubeApi {
         });
         req.setTimeout(o.timeoutMs ?? 15_000, () => req.destroy(new Error("tempo esgotado ao falar com o cluster")));
         req.on("error", falha);
-        req.end();
+        req.end(corpo);
       });
+  };
+  const api: KubeApi = {
+    get(path, o = {}) {
+      return pedir(opts(path), undefined, o);
     },
     watch(path, onLinha, sinal) {
       return new Promise((ok, falha) => {
@@ -124,4 +135,13 @@ export function clienteKube(alvo: Alvo): KubeApi {
       });
     },
   };
+  if (!somenteLeitura) {
+    api.patch = (path, ops, o = {}) => {
+      const corpo = JSON.stringify(ops);
+      const base = opts(`${path}${o.dryRun ? "?dryRun=All" : ""}`);
+      const headers = { ...(base.headers as Record<string, string>), "Content-Type": "application/json-patch+json", "Content-Length": String(Buffer.byteLength(corpo)) };
+      return pedir({ ...base, method: "PATCH", headers }, corpo, o);
+    };
+  }
+  return api;
 }
