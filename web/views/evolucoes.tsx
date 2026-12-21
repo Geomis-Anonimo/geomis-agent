@@ -349,9 +349,10 @@ function NovoPedido({ inicial, docPasta, modulos, onClose, onCriado }: {
             </select>
           </Field>
         )}
-        <Field label="O que mudar" hint="Descreva como você quer. O agente pergunta se ficar ambíguo.">
-          <textarea className={`${inputCls} min-h-[160px]`} value={texto} maxLength={20_000} onChange={(e) => setTexto(e.target.value)}
+        <Field label="O que mudar" hint="Descreva como você quer, com quantos detalhes precisar (até 20 mil caracteres). Arraste o canto para aumentar o campo.">
+          <textarea className={`${inputCls} min-h-[40dvh] resize-y`} value={texto} maxLength={20_000} onChange={(e) => setTexto(e.target.value)}
             placeholder="Ex.: Quero uma coluna Revisão entre Fazendo e Feito, com a mesma cor de Bloqueado…" />
+          <p className="mt-1 text-right text-xs text-muted">{texto.length.toLocaleString("pt-BR")} / 20.000 caracteres</p>
         </Field>
         <p className="text-xs text-muted">
           O agente pode mexer em qualquer parte, inclusive no core (login, permissões, pipeline, dependências): se mexer,
