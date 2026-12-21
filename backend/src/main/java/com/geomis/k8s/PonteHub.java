@@ -35,6 +35,9 @@ public class PonteHub {
 
     public record Foto(List<Map<String, Object>> itens, Instant em) {}
 
+    /** O que a Ponte achou de acesso a Secrets da service account além do liberado (só nomes de namespace). */
+    public record AcessoSecrets(boolean global, List<String> namespaces) {}
+
     private static final class Canal {
         final BlockingQueue<Pedido> fila = new LinkedBlockingQueue<>();
         final ConcurrentHashMap<String, CompletableFuture<Resposta>> pendentes = new ConcurrentHashMap<>();
@@ -44,6 +47,7 @@ public class PonteHub {
         volatile Instant visto;
         volatile Integer ping;
         volatile long epoca;
+        volatile AcessoSecrets acessoSecrets;
     }
 
     private final ConcurrentHashMap<Long, Canal> canais = new ConcurrentHashMap<>();
@@ -116,6 +120,15 @@ public class PonteHub {
             if (k.length() <= 30) out.put(k, v);
         }
         return out;
+    }
+
+    public void acessoSecrets(long clusterId, AcessoSecrets a) {
+        canal(clusterId).acessoSecrets = a;
+    }
+
+    public AcessoSecrets acessoSecrets(long clusterId) {
+        Canal c = canais.get(clusterId);
+        return c == null ? null : c.acessoSecrets;
     }
 
     // ---------- lado do Geomis (painel e chat) ----------

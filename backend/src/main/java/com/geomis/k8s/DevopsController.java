@@ -2,7 +2,9 @@ package com.geomis.k8s;
 
 import com.geomis.common.BusinessException;
 import com.geomis.usuarios.Atual;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
@@ -15,12 +17,25 @@ import java.util.*;
 @RestController
 @RequestMapping("/api/devops")
 public class DevopsController {
-    public record ClusterReq(String nome, String ambiente, String descricao, List<String> namespaces, List<String> tipos, List<String> ips) {
-        ClusterService.Dados dados() { return new ClusterService.Dados(nome, ambiente, descricao, namespaces, tipos, ips); }
+    public record JanelaReq(Boolean ativa, List<Integer> dias, String inicio, String fim, String fuso) {}
+    public record SegredosReq(List<String> namespaces, Boolean revelar) {}
+    /** {@code senha}: a senha do Geomis de quem salva; obrigatória só ao mudar a janela ou as permissões de Secrets. */
+    public record ClusterReq(String nome, String ambiente, String descricao, List<String> namespaces, List<String> tipos, List<String> ips,
+                             JanelaReq janela, SegredosReq segredos, String senha) {
+        ClusterService.Dados dados() {
+            Janela j = janela == null ? Janela.SEMPRE : Janela.de(Boolean.TRUE.equals(janela.ativa()), janela.dias(), janela.inicio(), janela.fim(), janela.fuso());
+            Segredos s = segredos == null ? Segredos.NENHUM : new Segredos(segredos.namespaces(), Boolean.TRUE.equals(segredos.revelar()));
+            return new ClusterService.Dados(nome, ambiente, descricao, namespaces, tipos, ips, j, s);
+        }
     }
     public record PadraoReq(Boolean padrao) {}
+    public record RevelarSecretReq(String namespace, String nome, String chave, String senha) {}
+    public record RevelarEnvReq(String tipo, String namespace, String nome, String container, String env, String senha) {}
 
-    private static final Map<String, String> KIND = Map.of("pods", "Pod", "nodes", "Node", "deployments", "Deployment", "namespaces", "Namespace");
+    private static final Map<String, String> KIND = Map.ofEntries(Map.entry("pods", "Pod"), Map.entry("nodes", "Node"), Map.entry("deployments", "Deployment"),
+            Map.entry("namespaces", "Namespace"), Map.entry("statefulsets", "StatefulSet"), Map.entry("daemonsets", "DaemonSet"), Map.entry("jobs", "Job"),
+            Map.entry("cronjobs", "CronJob"), Map.entry("configmaps", "ConfigMap"), Map.entry("secrets", "Secret"), Map.entry("services", "Service"),
+            Map.entry("ingresses", "Ingress"), Map.entry("pvcs", "PersistentVolumeClaim"), Map.entry("pvs", "PersistentVolume"), Map.entry("storageclasses", "StorageClass"));
     static final int MAX_LINHAS_TELA = 2000;
 
     private final ClusterService service;
@@ -29,13 +44,20 @@ public class DevopsController {
         this.service = service;
     }
 
-    static Map<String, Object> ponte(Cluster c, PonteHub.Estado e) {
+    /** Estado da Ponte. Fora da janela é "foraDaJanela" (não é erro nem offline) e mostra quando volta e o último retrato. */
+    Map<String, Object> ponte(Cluster c, PonteHub.Estado e) {
         Instant visto = e.visto() != null && (c.ultimaConexao() == null || e.visto().isAfter(c.ultimaConexao())) ? e.visto() : c.ultimaConexao();
-        String estado = e.conectada() ? "conectada" : (visto == null ? "aguardando" : "offline");
+        boolean fora = !service.janelaAberta(c);
+        String estado = fora ? "foraDaJanela" : e.conectada() ? "conectada" : (visto == null ? "aguardando" : "offline");
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("estado", estado);
-        m.put("pingMs", e.conectada() ? e.pingMs() : null);
+        m.put("pingMs", !fora && e.conectada() ? e.pingMs() : null);
         m.put("visto", visto == null ? null : visto.toString());
+        if (fora) {
+            m.put("voltaAs", c.janela().voltaAs(service.agora()));
+            service.retrato(c).ifPresent(r -> m.put("retrato", Map.of("em", r.em().toString(), "nosProntos", r.nosProntos(), "nosTotal", r.nosTotal(),
+                    "pods", r.pods(), "alertas", r.alertas())));
+        }
         return m;
     }
 
@@ -53,8 +75,19 @@ public class DevopsController {
         m.put("tokenAtivo", c.temTokenAtivo());
         m.put("revogado", c.revogado());
         m.put("tokenFim", c.tokenFim());
+        Janela j = c.janela();
+        Map<String, Object> jm = new LinkedHashMap<>();
+        jm.put("ativa", j.ativa());
+        jm.put("dias", j.dias());
+        jm.put("inicio", j.inicioTxt());
+        jm.put("fim", j.fimTxt());
+        jm.put("fuso", j.fuso());
+        jm.put("aberta", service.janelaAberta(c));
+        m.put("janela", jm);
+        m.put("segredos", Map.of("namespaces", c.segredos().namespaces(), "revelar", c.segredos().revelar()));
+        m.put("avisoSecrets", service.avisoSecrets(c));
         m.put("ponte", ponte(c, e));
-        if (e.conectada()) {
+        if (e.conectada() && service.janelaAberta(c)) {
             VisaoGeral.Resumo r = service.visao(c);
             m.put("nos", Map.of("prontos", r.nosProntos(), "total", r.nosTotal()));
             m.put("pods", r.pods());
@@ -74,7 +107,7 @@ public class DevopsController {
     @PostMapping("/clusters")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> criar(@RequestBody ClusterReq req) {
-        ClusterService.Criado c = service.criar(Atual.email(), Atual.email(), req.dados());
+        ClusterService.Criado c = service.criar(Atual.email(), Atual.email(), req.dados(), req.senha());
         return Map.of("cluster", view(c.cluster()), "token", c.token());
     }
 
@@ -85,7 +118,7 @@ public class DevopsController {
 
     @PutMapping("/clusters/{id}")
     public Map<String, Object> editar(@PathVariable long id, @RequestBody ClusterReq req) {
-        return view(service.editar(Atual.email(), Atual.email(), id, req.dados()));
+        return view(service.editar(Atual.email(), Atual.email(), id, req.dados(), req.senha()));
     }
 
     @DeleteMapping("/clusters/{id}")
@@ -130,9 +163,13 @@ public class DevopsController {
         m.put("podsPorEstado", r.podsPorEstado());
         m.put("alertas", r.alertas());
         m.put("alertasLista", r.alertasLista());
+        m.put("avisoSecrets", service.avisoSecrets(c));
         m.put("eventosRecentes", r.eventosRecentes());
         m.put("deployments", r.deployments());
         m.put("namespaces", r.namespaces());
+        Map<String, Integer> contagens = new LinkedHashMap<>();
+        for (String t : LeituraPolicy.TIPOS) service.foto(c, t).ifPresent(f -> contagens.put(t, f.itens().size()));
+        m.put("contagens", contagens);
         m.put("temDados", r.temDados());
         return m;
     }
@@ -197,6 +234,38 @@ public class DevopsController {
                 .filter(e -> alvo.equals(e.get("objeto")) && (namespace == null || namespace.isBlank() || namespace.equals(e.get("namespace"))))
                 .sorted(Comparator.comparing((Map<String, Object> e) -> String.valueOf(e.getOrDefault("ultima", ""))).reversed())
                 .limit(50).toList();
+    }
+
+    /** Ligações com clique entre recursos (Service → pods, Ingress → Service, PVC → pods, pod → dono, "Usado por"). */
+    @GetMapping("/clusters/{id}/ligacoes")
+    public List<Ligacoes.Grupo> ligacoes(@PathVariable long id, @RequestParam String tipo, @RequestParam(required = false) String namespace, @RequestParam String nome) {
+        return service.ligacoes(service.exigir(Atual.email(), id), tipo, namespace, nome);
+    }
+
+    /**
+     * Revela o valor de UMA chave de Secret. POST (a senha e o valor nunca vão na URL); resposta sem cache. O valor só existe
+     * nesta resposta: não é gravado em log, banco, histórico nem cache, e a IA nunca o vê.
+     */
+    @PostMapping("/clusters/{id}/secrets/revelar")
+    public ResponseEntity<Map<String, Object>> revelarSecret(@PathVariable long id, @RequestBody RevelarSecretReq req) {
+        Cluster c = service.exigir(Atual.email(), id);
+        return semCache(service.revelarSecret(c, Atual.email(), req.senha(), req.namespace(), req.nome(), req.chave()));
+    }
+
+    /** Valor direto de uma variável de ambiente mascarada (pod ou Deployment). Mesmas travas da revelação de Secret. */
+    @PostMapping("/clusters/{id}/envs/revelar")
+    public ResponseEntity<Map<String, Object>> revelarEnv(@PathVariable long id, @RequestBody RevelarEnvReq req) {
+        Cluster c = service.exigir(Atual.email(), id);
+        return semCache(service.revelarEnv(c, Atual.email(), req.senha(), req.tipo(), req.namespace(), req.nome(), req.container(), req.env()));
+    }
+
+    private static ResponseEntity<Map<String, Object>> semCache(ClusterService.Revelado v) {
+        Map<String, Object> corpo = new LinkedHashMap<>();
+        corpo.put("valor", v.valor());
+        corpo.put("binario", v.binario());
+        corpo.put("bytes", v.bytes());
+        corpo.put("segundos", 30);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).header("Pragma", "no-cache").body(corpo);
     }
 
     @GetMapping("/clusters/{id}/auditoria")

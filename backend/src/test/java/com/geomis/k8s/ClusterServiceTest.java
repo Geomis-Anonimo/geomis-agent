@@ -22,7 +22,7 @@ class ClusterServiceTest {
         store = new MemoriaClusterStore();
         hub = new PonteHub();
         hub.relogio(() -> agora);
-        svc = new ClusterService(store, hub);
+        svc = new ClusterService(store, hub, (email, senha) -> "senha-certa-123".equals(senha));
         svc.relogio(() -> agora);
     }
 
@@ -158,6 +158,6 @@ class ClusterServiceTest {
         assertThrows(BusinessException.class, () -> svc.criar(ANA, ANA, new ClusterService.Dados("A", "prod", "", List.of("Ruim Ns"), List.of(), List.of())));
         var ok = svc.criar(ANA, ANA, new ClusterService.Dados(" A ", "dev", "", List.of(), List.of(), List.of())).cluster();
         assertEquals("A", ok.nome());
-        assertEquals(LeituraPolicy.TIPOS, ok.tipos());
+        assertEquals(LeituraPolicy.TIPOS_PADRAO, ok.tipos());
     }
 }

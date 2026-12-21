@@ -21,6 +21,8 @@ export interface Deps {
   /** A cada vez que (re)conecta com sucesso. */
   aoConectar?: () => void;
   tratar(p: Pedido): Promise<Resposta>;
+  /** Campos extras no corpo de /conectar e /poll (ex.: acessoSecrets). */
+  extra?(): Record<string, unknown>;
   audit: Audit;
   aoPolitica(p: Politica): void;
 }
@@ -35,6 +37,8 @@ const dormirPadrao = (ms: number, sinal: AbortSignal) =>
   });
 
 class NaoAutorizado extends Error {}
+/** O Geomis recusou porque o cluster está fora da janela de conexão (423). Não é erro de token. */
+class ForaDaJanelaGeomis extends Error {}
 
 /** O fetch do Node só diz "fetch failed"; o motivo real (DNS, TLS, redirecionamento) vem em cause. */
 function motivo(e: unknown): string {
@@ -67,6 +71,7 @@ export async function executar(cfg: Config, deps: Deps, sinal: AbortSignal): Pro
       body: JSON.stringify(corpo),
       signal: AbortSignal.any([sinal, AbortSignal.timeout(timeoutMs)]),
     });
+    if (res.status === 423) throw new ForaDaJanelaGeomis();
     if (res.status === 401 || res.status === 403) throw new NaoAutorizado();
     if (res.status === 204 || res.status === 410) return null;
     if (!res.ok) throw new Error(`Geomis respondeu ${res.status}`);
@@ -74,6 +79,7 @@ export async function executar(cfg: Config, deps: Deps, sinal: AbortSignal): Pro
   }
 
   async function responder(r: Resposta) {
+    if (sinal.aborted) return; // sessão encerrada (ex.: janela fechou): resposta em andamento é descartada
     try {
       await chamar("/resposta", r, 15_000);
     } catch (e) {
@@ -84,7 +90,7 @@ export async function executar(cfg: Config, deps: Deps, sinal: AbortSignal): Pro
   async function medirPing() {
     const t = Date.now();
     try {
-      await chamar("/conectar", { pingMs }, 10_000);
+      await chamar("/conectar", { pingMs, ...(deps.extra?.() ?? {}) }, 10_000);
       pingMs = Date.now() - t;
     } catch { /* o laço principal trata */ }
   }
@@ -92,7 +98,7 @@ export async function executar(cfg: Config, deps: Deps, sinal: AbortSignal): Pro
   while (!sinal.aborted) {
     try {
       const t0 = Date.now();
-      const oi = await chamar("/conectar", { pingMs }, 15_000);
+      const oi = await chamar("/conectar", { pingMs, ...(deps.extra?.() ?? {}) }, 15_000);
       pingMs = Date.now() - t0;
       if (oi?.politica) deps.aoPolitica(oi.politica);
       deps.audit.registrar("conectou", { pingMs });
@@ -102,7 +108,7 @@ export async function executar(cfg: Config, deps: Deps, sinal: AbortSignal): Pro
       const ping = setInterval(() => { void medirPing(); }, PING_A_CADA_MS);
       try {
         while (!sinal.aborted) {
-          const r = await chamar("/poll", { pingMs }, POLL_TIMEOUT_MS);
+          const r = await chamar("/poll", { pingMs, ...(deps.extra?.() ?? {}) }, POLL_TIMEOUT_MS);
           falhas = 0;
           if (r?.politica) deps.aoPolitica(r.politica);
           for (const p of (r?.pedidos ?? []) as Pedido[]) {
@@ -116,7 +122,11 @@ export async function executar(cfg: Config, deps: Deps, sinal: AbortSignal): Pro
     } catch (e) {
       if (sinal.aborted) break;
       falhas++;
-      if (e instanceof NaoAutorizado) {
+      if (e instanceof ForaDaJanelaGeomis) {
+        deps.audit.registrar("geomis_fora_da_janela");
+        console.log("O Geomis informou que este cluster está fora da janela de conexão. Aguardando.");
+        await dormir(30_000, sinal);
+      } else if (e instanceof NaoAutorizado) {
         deps.audit.registrar("token_recusado", { tentativa: falhas });
         console.error("O Geomis recusou o token (401/403). Confira GEOMIS_TOKEN ou gere um token novo em DevOps.");
         await dormir(Math.max(30_000, atrasoBackoff(falhas + 3, rnd)), sinal); // token revogado: não martela o Geomis

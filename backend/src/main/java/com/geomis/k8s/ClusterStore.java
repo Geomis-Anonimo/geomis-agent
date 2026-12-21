@@ -17,6 +17,9 @@ public interface ClusterStore {
     /** Só a Ponte usa: o dono ainda não é conhecido; o hash do token é que identifica o cluster. */
     Optional<Cluster> porTokenHash(String hash);
 
+    /** Só o agendador da janela usa: todos os clusters de todos os donos (nenhum dado volta ao painel por aqui). */
+    List<Cluster> listarTodos();
+
     /** Atualiza os dados e o token do cluster do dono. */
     void atualizar(Cluster c);
 

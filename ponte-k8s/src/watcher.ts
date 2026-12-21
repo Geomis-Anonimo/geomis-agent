@@ -1,7 +1,7 @@
 import type { Audit } from "./audit.js";
 import type { KubeApi } from "./kube.js";
 import { caminho, escopos, listarTipo } from "./leitura.js";
-import { TIPOS, type Politica } from "./policy.js";
+import { namespacesDeSecrets, TIPOS, type Politica } from "./policy.js";
 import type { Item } from "./summarize.js";
 
 export interface Observacao {
@@ -35,7 +35,7 @@ export function observar(kube: KubeApi, politica: () => Politica, empurrar: (tip
     let falhas = 0;
     while (!ctl.signal.aborted) {
       const p = politica();
-      if (!p.tipos.includes(tipo)) { await dormir(5000, ctl.signal); continue; }
+      if (!p.tipos.includes(tipo) || (tipo === "secrets" && namespacesDeSecrets(p).length === 0)) { await dormir(5000, ctl.signal); continue; }
       let ocupado = false;
       let sujo = false;
       const atualizar = async () => {
@@ -57,6 +57,11 @@ export function observar(kube: KubeApi, politica: () => Politica, empurrar: (tip
       try {
         await atualizar();
         falhas = 0;
+        if (tipo === "secrets") {
+          // Secrets: sem watch (o fluxo de eventos traria os valores até a Ponte); só releitura periódica do resumo
+          await dormir(RENOVAR_MS, ctl.signal);
+          continue;
+        }
         const inicio = Date.now();
         let timer: NodeJS.Timeout | undefined;
         const agendar = () => {
