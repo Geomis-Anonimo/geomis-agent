@@ -15,7 +15,8 @@ import java.util.Optional;
 @Repository
 public class JdbcClusterStore implements ClusterStore {
     private static final String COLS = "id, owner, nome, ambiente, descricao, namespaces, tipos, ips, token_hash, token_fim, revogado, padrao, ultima_conexao, ping_ms, criado_em, "
-            + "janela_ativa, janela_dias, janela_inicio, janela_fim, janela_fuso, secrets_ns, secrets_revelar";
+            + "janela_ativa, janela_dias, janela_inicio, janela_fim, janela_fuso, secrets_ns, secrets_revelar, "
+            + "escrita_ligada, escrita_ns, escrita_acoes, max_replicas, max_escritas_hora";
     private final JdbcTemplate jdbc;
 
     private static final RowMapper<Cluster> MAP = (rs, i) -> {
@@ -28,7 +29,9 @@ public class JdbcClusterStore implements ClusterStore {
                 rs.getBoolean("revogado"), rs.getBoolean("padrao"), uc == null ? null : uc.toInstant(),
                 pingOuNull, rs.getTimestamp("criado_em").toInstant(),
                 Janela.deCsv(rs.getBoolean("janela_ativa"), rs.getString("janela_dias"), rs.getString("janela_inicio"), rs.getString("janela_fim"), rs.getString("janela_fuso")),
-                new Segredos(LeituraPolicy.lista(rs.getString("secrets_ns")), rs.getBoolean("secrets_revelar")));
+                new Segredos(LeituraPolicy.lista(rs.getString("secrets_ns")), rs.getBoolean("secrets_revelar")),
+                new Escrita(rs.getBoolean("escrita_ligada"), LeituraPolicy.lista(rs.getString("escrita_ns")), LeituraPolicy.lista(rs.getString("escrita_acoes")),
+                        rs.getInt("max_replicas"), rs.getInt("max_escritas_hora")));
     };
 
     public JdbcClusterStore(JdbcTemplate jdbc) {
@@ -41,8 +44,9 @@ public class JdbcClusterStore implements ClusterStore {
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement(
                     "INSERT INTO k8s_cluster (owner, nome, ambiente, descricao, namespaces, tipos, ips, token_hash, token_fim, revogado, padrao, "
-                            + "janela_ativa, janela_dias, janela_inicio, janela_fim, janela_fuso, secrets_ns, secrets_revelar) "
-                            + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS);
+                            + "janela_ativa, janela_dias, janela_inicio, janela_fim, janela_fuso, secrets_ns, secrets_revelar, "
+                            + "escrita_ligada, escrita_ns, escrita_acoes, max_replicas, max_escritas_hora) "
+                            + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS);
             int n = 1;
             ps.setString(n++, c.owner());
             ps.setString(n++, c.nome());
@@ -61,7 +65,12 @@ public class JdbcClusterStore implements ClusterStore {
             ps.setString(n++, c.janela().fimTxt());
             ps.setString(n++, c.janela().fuso());
             ps.setString(n++, String.join(",", c.segredos().namespaces()));
-            ps.setBoolean(n, c.segredos().revelar());
+            ps.setBoolean(n++, c.segredos().revelar());
+            ps.setBoolean(n++, c.escrita().ligada());
+            ps.setString(n++, String.join(",", c.escrita().namespaces()));
+            ps.setString(n++, String.join(",", c.escrita().acoes()));
+            ps.setInt(n++, c.escrita().maxReplicas());
+            ps.setInt(n, c.escrita().maxPorHora());
             return ps;
         }, keys);
         Number id = (Number) keys.getKeys().get("id");
@@ -91,12 +100,15 @@ public class JdbcClusterStore implements ClusterStore {
     @Override
     public void atualizar(Cluster c) {
         jdbc.update("UPDATE k8s_cluster SET nome=?, ambiente=?, descricao=?, namespaces=?, tipos=?, ips=?, token_hash=?, token_fim=?, revogado=?, "
-                        + "janela_ativa=?, janela_dias=?, janela_inicio=?, janela_fim=?, janela_fuso=?, secrets_ns=?, secrets_revelar=? "
+                        + "janela_ativa=?, janela_dias=?, janela_inicio=?, janela_fim=?, janela_fuso=?, secrets_ns=?, secrets_revelar=?, "
+                        + "escrita_ligada=?, escrita_ns=?, escrita_acoes=?, max_replicas=?, max_escritas_hora=? "
                         + "WHERE owner = ? AND id = ?",
                 c.nome(), c.ambiente(), c.descricao(), String.join(",", c.namespaces()), String.join(",", c.tipos()),
                 String.join(",", c.ips()), c.tokenHash(), c.tokenFim(), c.revogado(),
                 c.janela().ativa(), c.janela().diasCsv(), c.janela().inicioTxt(), c.janela().fimTxt(), c.janela().fuso(),
-                String.join(",", c.segredos().namespaces()), c.segredos().revelar(), c.owner(), c.id());
+                String.join(",", c.segredos().namespaces()), c.segredos().revelar(),
+                c.escrita().ligada(), String.join(",", c.escrita().namespaces()), String.join(",", c.escrita().acoes()),
+                c.escrita().maxReplicas(), c.escrita().maxPorHora(), c.owner(), c.id());
     }
 
     @Override

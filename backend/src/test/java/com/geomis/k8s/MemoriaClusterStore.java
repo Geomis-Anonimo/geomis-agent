@@ -35,12 +35,12 @@ class MemoriaClusterStore implements ClusterStore {
     public void definirPadrao(String owner, Long id) {
         dados.replaceAll((k, c) -> !c.owner().equals(owner) ? c : new Cluster(c.id(), c.owner(), c.nome(), c.ambiente(), c.descricao(),
                 c.namespaces(), c.tipos(), c.ips(), c.tokenHash(), c.tokenFim(), c.revogado(), id != null && id.equals(c.id()),
-                c.ultimaConexao(), c.pingMs(), c.criadoEm(), c.janela(), c.segredos()));
+                c.ultimaConexao(), c.pingMs(), c.criadoEm(), c.janela(), c.segredos(), c.escrita()));
     }
     public void marcarConexao(long id, Instant quando, Integer ping) {
         Cluster c = dados.get(id);
         if (c != null) dados.put(id, new Cluster(c.id(), c.owner(), c.nome(), c.ambiente(), c.descricao(), c.namespaces(), c.tipos(), c.ips(),
-                c.tokenHash(), c.tokenFim(), c.revogado(), c.padrao(), quando, ping, c.criadoEm(), c.janela(), c.segredos()));
+                c.tokenHash(), c.tokenFim(), c.revogado(), c.padrao(), quando, ping, c.criadoEm(), c.janela(), c.segredos(), c.escrita()));
     }
     public void auditar(String owner, Long clusterId, String clusterNome, String quem, String origem, String acao, String detalhe) {
         auditoria.add(owner + "|" + clusterNome + "|" + quem + "|" + origem + "|" + acao + "|" + detalhe);

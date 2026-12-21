@@ -88,11 +88,16 @@ test("limite de taxa por minuto", async () => {
   assert.equal((await tratar({ id: "y", verbo: "get", tipo: "pods", namespace: "prod", nome: "p1" })).ok, true);
 });
 
-test("o cliente do cluster só sabe fazer GET (nenhum verbo de escrita no código)", async () => {
+test("com READ_ONLY o cliente do cluster só sabe fazer GET; sem ele, só ganha o PATCH (nunca POST, PUT ou DELETE)", async () => {
   const { readFileSync } = await import("node:fs");
   const fonte = readFileSync(new URL("../src/kube.ts", import.meta.url), "utf8");
-  assert.ok(!/method:\s*"(POST|PUT|PATCH|DELETE)"/i.test(fonte));
-  assert.equal((fonte.match(/method:\s*"/g) ?? []).length, 1);
+  assert.ok(!/method:\s*"(POST|PUT|DELETE)"/i.test(fonte));
+  assert.equal((fonte.match(/method:\s*"/g) ?? []).length, 2);
+  const { clienteKube } = await import("../src/kube.js");
+  const alvo = { host: "127.0.0.1", port: 1 };
+  assert.equal(clienteKube(alvo).patch, undefined);
+  assert.equal(clienteKube(alvo, true).patch, undefined);
+  assert.equal(typeof clienteKube(alvo, false).patch, "function");
 });
 
 test("pod com vários containers: sem container informado, tenta de novo com o padrão do pod", async () => {

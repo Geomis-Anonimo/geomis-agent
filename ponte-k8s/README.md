@@ -1,4 +1,4 @@
-# Ponte do Geomis (módulo DevOps, fase 2 — somente leitura)
+# Ponte do Geomis (módulo DevOps, fase 3 — leitura e escrita com aprovação)
 
 A Ponte roda **dentro da rede do cluster** e abre uma conexão **de saída** para o Geomis. O Geomis nunca se conecta ao
 cluster e nenhuma porta de entrada é aberta. Um cluster = uma Ponte = um token.
@@ -26,8 +26,8 @@ A tela do cluster no Geomis muda de "Aguardando a Ponte conectar…" para "Ponte
 - Atende pedidos de leitura do Geomis: `get` de nós, pods, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, ConfigMaps,
   Secrets, Services, Ingresses, PVCs, PVs, StorageClasses, eventos e namespaces, e `logs` de pod.
 - Observa o cluster (watch) e empurra um resumo quando algo muda.
-- **Somente leitura:** só existe `GET` no código do cliente do cluster; verbos diferentes de `get`, `list` e `watch` são
-  recusados e registrados. `READ_ONLY=true` é obrigatório (senão a Ponte nem inicia).
+- **Somente leitura por padrão** (`READ_ONLY=true`): o cliente do cluster só tem `GET`; leituras só aceitam `get`, `list` e
+  `watch`; qualquer pedido de escrita é recusado e registrado. Para escrever, veja "Ligar a escrita".
 - Lista fixa de tipos, liberada por cluster no Geomis. Namespaces de sistema (`kube-system`, `kube-public`, `kube-node-lease`)
   ficam fora, a menos que o dono os inclua no cadastro do cluster.
 - **Secrets** (desligados por padrão): a lista e o detalhe saem só com nomes de chave e tamanho em bytes (`•••• (18 B)`), nunca
@@ -45,6 +45,24 @@ A tela do cluster no Geomis muda de "Aguardando a Ponte conectar…" para "Ponte
 - Máscara de segredos nos logs (Authorization, Bearer, token, password, secret, api key, chaves privadas, senha em URL) e nos
   valores de variáveis de ambiente dos recursos (por nome sensível ou por valor que parece segredo). ConfigMaps mostram valores com a mesma máscara.
 - Auditoria local em `./logs/auditoria.log` (uma linha JSON por evento; nunca grava token, valor de Secret nem conteúdo de log).
+
+## Ligar a escrita (opcional)
+
+Comece por um namespace de teste.
+
+1. No cluster: `kubectl apply -f k8s/role-escrita.yaml` (troque `teste` pelo namespace; um par Role/RoleBinding por
+   namespace). O manifesto de leitura não muda. Secrets têm um bloco separado, comentado.
+2. No `.env` da Ponte: `READ_ONLY=false`, e `docker compose up -d`.
+3. No Geomis: **DevOps › Ponte e token**: ligue "Permitir escrita neste cluster", informe os namespaces de escrita, as ações,
+   o máximo de réplicas e o limite por hora (pede a senha).
+
+O que a Ponte aceita escrever (lista fixa): reiniciar rollout, escalar, rollback, pausar/retomar, imagem, env e resources de
+Deployment, chaves existentes de ConfigMap e de Secret. Não há delete, apply de YAML, cordon, drain, exec nem port-forward.
+
+Para cada pedido ela monta um **JSON Patch** (nunca um apply), confere que só o pedido muda, faz **dry-run no servidor** e
+devolve o diff com um hash (HMAC com o token). Ao aplicar, remonta, exige o mesmo hash e o mesmo `resourceVersion`, aplica,
+acompanha o rollout e informa "concluído" ou "falhou" (sem rollback automático). Valores de Secret nunca vão para o diff nem
+para a auditoria. Trocar o token invalida as propostas pendentes. Para voltar a somente leitura: `READ_ONLY=true`.
 
 ## Desenvolvimento
 

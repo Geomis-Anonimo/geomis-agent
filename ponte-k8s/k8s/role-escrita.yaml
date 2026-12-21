@@ -1,0 +1,65 @@
+# OPCIONAL (fase 3): ESCRITA, só nos namespaces de escrita. NÃO altera o manifesto de leitura (service-account-readonly.yaml):
+# aplique aquele primeiro e depois este. Vale para a mesma service account (geomis-ponte).
+#
+# Copie o par Role + RoleBinding uma vez por namespace de escrita cadastrado no Geomis e troque "teste" pelo namespace.
+# Nunca use ClusterRole para escrever. Não há "create" nem "delete": a Ponte só faz PATCH em recursos que já existem.
+# Os "replicasets" são só leitura (get, list): o rollback precisa da revisão anterior.
+#
+#   kubectl apply -f role-escrita.yaml
+#
+# Depois, no .env da Ponte, READ_ONLY=false e: docker compose up -d
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: geomis-ponte-escrita
+  namespace: teste
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "deployments/scale"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: geomis-ponte-escrita
+  namespace: teste
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: geomis-ponte-escrita
+subjects:
+  - kind: ServiceAccount
+    name: geomis-ponte
+    namespace: geomis-ponte
+# EDITAR SECRETS (só se o dono ligar "Editar Secret"): descomente. Precisa também de "Listar Secrets" no mesmo namespace
+# no Geomis. O RBAC vale para TODOS os Secrets do namespace.
+# ---
+# apiVersion: rbac.authorization.k8s.io/v1
+# kind: Role
+# metadata:
+#   name: geomis-ponte-escrita-secrets
+#   namespace: teste
+# rules:
+#   - apiGroups: [""]
+#     resources: ["secrets"]
+#     verbs: ["get", "list", "patch", "update"]
+# ---
+# apiVersion: rbac.authorization.k8s.io/v1
+# kind: RoleBinding
+# metadata:
+#   name: geomis-ponte-escrita-secrets
+#   namespace: teste
+# roleRef:
+#   apiGroup: rbac.authorization.k8s.io
+#   kind: Role
+#   name: geomis-ponte-escrita-secrets
+# subjects:
+#   - kind: ServiceAccount
+#     name: geomis-ponte
+#     namespace: geomis-ponte

@@ -25,7 +25,12 @@ public class PonteHub {
     public static final int MAX_ITENS = 5000;
     public static final int MAX_BYTES_RESPOSTA = 2_000_000;
 
-    public record Pedido(String id, String verbo, String tipo, String namespace, String nome, Map<String, Object> params) {}
+    public record Pedido(String id, String verbo, String tipo, String namespace, String nome, Map<String, Object> params) {
+        /** Os parâmetros podem carregar valores (ex.: Secret): nunca aparecem em texto. */
+        @Override public String toString() { return "Pedido[" + verbo + " " + tipo + " " + namespace + "/" + nome + "]"; }
+
+        boolean aplicacao() { return "escrita".equals(tipo) && "aplicar".equals(verbo); }
+    }
 
     public record Resposta(boolean ok, int status, Object dados, String erro) {
         public static Resposta erro(int status, String msg) { return new Resposta(false, status, null, msg); }
@@ -41,6 +46,9 @@ public class PonteHub {
     private static final class Canal {
         final BlockingQueue<Pedido> fila = new LinkedBlockingQueue<>();
         final ConcurrentHashMap<String, CompletableFuture<Resposta>> pendentes = new ConcurrentHashMap<>();
+        /** Pedidos de aplicar ainda sem resposta: sobrevivem ao fechamento da janela. */
+        final Set<String> aplicacoes = ConcurrentHashMap.newKeySet();
+        volatile Boolean somenteLeitura;
         final ConcurrentHashMap<String, Foto> fotos = new ConcurrentHashMap<>();
         final Deque<Instant> recentes = new ArrayDeque<>();
         final AtomicLong versao = new AtomicLong();
@@ -163,7 +171,8 @@ public class PonteHub {
 
     /** Envia um pedido de leitura e espera a resposta. Falha rápido se a Ponte está offline. */
     public Resposta chamar(long clusterId, Pedido p, Duration limite) {
-        if (!LeituraPolicy.verboPermitido(p.verbo())) throw new BusinessException(HttpStatus.FORBIDDEN, "Só leitura: get, list e watch.");
+        boolean escrita = "escrita".equals(p.tipo()) && ("preparar".equals(p.verbo()) || "aplicar".equals(p.verbo()));
+        if (!escrita && !LeituraPolicy.verboPermitido(p.verbo())) throw new BusinessException(HttpStatus.FORBIDDEN, "Só leitura: get, list e watch.");
         Canal c = canal(clusterId);
         if (!conectada(c)) throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "A Ponte deste cluster está offline.");
         Instant agora = relogio.get();
@@ -175,6 +184,7 @@ public class PonteHub {
         if (c.pendentes.size() >= MAX_PENDENTES) throw new BusinessException(HttpStatus.TOO_MANY_REQUESTS, "Há leituras demais em andamento neste cluster.");
         CompletableFuture<Resposta> f = new CompletableFuture<>();
         c.pendentes.put(p.id(), f);
+        if (p.aplicacao()) c.aplicacoes.add(p.id());
         c.fila.add(p);
         try {
             return f.get(limite.toMillis(), TimeUnit.MILLISECONDS);
@@ -187,8 +197,45 @@ public class PonteHub {
         } catch (ExecutionException e) {
             throw new BusinessException(HttpStatus.BAD_GATEWAY, "Falha ao ler o cluster.");
         } finally {
+            c.fila.remove(p);
+            c.aplicacoes.remove(p.id());
             c.pendentes.remove(p.id());
         }
+    }
+
+    /** true se o id é de uma aplicação em andamento neste cluster (a resposta vale mesmo fora da janela). */
+    public boolean aplicacaoPendente(long clusterId, String pedidoId) {
+        Canal c = canais.get(clusterId);
+        return c != null && c.aplicacoes.contains(pedidoId);
+    }
+
+    /**
+     * A janela fechou: descarta fila e fotos e responde o que estava pendente, menos as aplicações já entregues à Ponte
+     * (o patch pode ter sido enviado; ele termina e a Ponte informa o resultado).
+     */
+    public void fecharJanela(long clusterId) {
+        Canal c = canais.get(clusterId);
+        if (c == null) return;
+        c.epoca++;
+        Set<String> naFila = new HashSet<>();
+        for (Pedido p : c.fila) naFila.add(p.id());
+        c.fila.clear();
+        c.pendentes.forEach((id, f) -> {
+            if (naFila.contains(id) || !c.aplicacoes.contains(id)) f.complete(Resposta.erro(503, "Ponte desconectada (fora da janela)."));
+        });
+        c.fotos.clear();
+        c.visto = null;
+        c.versao.incrementAndGet();
+    }
+
+    public void somenteLeitura(long clusterId, Boolean v) {
+        canal(clusterId).somenteLeitura = v;
+    }
+
+    /** READ_ONLY informado pela Ponte; nulo = ainda não informou (Ponte antiga). */
+    public Boolean somenteLeitura(long clusterId) {
+        Canal c = canais.get(clusterId);
+        return c == null ? null : c.somenteLeitura;
     }
 
     /** Token revogado/regenerado ou cluster removido: derruba a conexão, a fila e as fotos. */

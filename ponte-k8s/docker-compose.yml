@@ -11,11 +11,12 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      READ_ONLY: "true"
+      # somente leitura por padrão; para permitir a escrita com aprovação, READ_ONLY=false no .env
+      READ_ONLY: "${READ_ONLY:-true}"
       KUBECONFIG_PATH: /kube/config
       AUDIT_FILE: /var/log/ponte/auditoria.log
     volumes:
-      # kubeconfig de uma service account SOMENTE LEITURA (não o admin do k3s), montado como leitura
+      # kubeconfig da service account da Ponte (não o admin do k3s), montado como leitura
       - ${KUBECONFIG_HOST_PATH:-./kubeconfig-readonly.yaml}:/kube/config:ro
       - ./logs:/var/log/ponte
     read_only: true
