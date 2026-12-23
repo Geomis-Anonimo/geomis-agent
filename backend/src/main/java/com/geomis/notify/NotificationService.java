@@ -52,6 +52,7 @@ public class NotificationService {
     private final SettingsService settings;
     private final CredentialCipher cipher;
     private final AgentMessenger messenger;
+    private final CaixaNotificacoes caixa;
     private final Executor executor;
     private final String vapidSubject;
     private final HttpClient http = HttpClient.newBuilder()
@@ -62,7 +63,8 @@ public class NotificationService {
     public NotificationService(NotificationRuleRepository rules, PushSubscriptionRepository subscriptions,
                                SettingsService settings, CredentialCipher cipher, AgentMessenger messenger,
                                @Qualifier("webhookExecutor") Executor executor,
-                               com.geomis.config.GeomisProperties props) {
+                               com.geomis.config.GeomisProperties props, CaixaNotificacoes caixa) {
+        this.caixa = caixa;
         this.rules = rules;
         this.subscriptions = subscriptions;
         this.settings = settings;
@@ -109,7 +111,7 @@ public class NotificationService {
                     yield true;
                 }
                 case DISCORD -> sendDiscord("**" + n.title() + "**\n" + n.body());
-                case PUSH -> sendPushAll(n) > 0;
+                case PUSH -> sendPushGuardando(n);
             };
         } catch (Exception e) {
             log.warn("Canal {} falhou: {}", ch, e.getClass().getSimpleName());
@@ -225,6 +227,27 @@ public class NotificationService {
     @Transactional
     public void removeDevice(long id) {
         subscriptions.deleteById(id);
+    }
+
+    /**
+     * Guarda no sininho antes de enviar (o painel já acha o aviso quando o push chega) e desfaz se nenhum
+     * aparelho confirmou: assim as novas tentativas de um lembrete não repetem o item. Falha no sininho
+     * nunca impede o push.
+     */
+    private boolean sendPushGuardando(Notice n) throws Exception {
+        Optional<Long> guardado = Optional.empty();
+        try {
+            guardado = caixa.guardar(n.event().name(), n.title(), n.body(), n.url());
+        } catch (Exception e) {
+            log.warn("Sininho não gravou: {}", e.getClass().getSimpleName());
+        }
+        boolean entregue = false;
+        try {
+            entregue = sendPushAll(n) > 0;
+        } finally {
+            if (!entregue) guardado.ifPresent(caixa::remover);
+        }
+        return entregue;
     }
 
     int sendPushAll(Notice n) throws Exception {

@@ -116,6 +116,7 @@ class MultiusuarioIntegracaoTest {
     @Autowired CofreDeSegredos cofre;
     @Autowired SenhaService senhas;
     @Autowired LoginService login;
+    @Autowired com.geomis.notify.CaixaNotificacoes caixa;
     @MockitoSpyBean LoginMailer mailer;
     @MockitoSpyBean CaptchaVerifier captcha;
 
@@ -166,6 +167,28 @@ class MultiusuarioIntegracaoTest {
         assertFalse(Atual.como(ANA, () -> catalogo.all()).isEmpty());
         assertEquals(antes, jdbc.queryForObject("SELECT count(*) FROM tool_permission WHERE owner = ?", Integer.class, ADMIN));
         assertTrue(Atual.como(ANA, () -> catalogo.permission("geomis__antiga")).isEmpty());
+    }
+
+    @Test
+    void sininhoEDeCadaUsuario() {
+        Long doAdmin = Atual.como(ADMIN, () -> caixa.guardar("ALERTA", "só do admin", "texto", "/").orElseThrow());
+        Atual.como(ANA, () -> {
+            caixa.guardar("ALERTA", "só da Ana", "texto", "/");
+            caixa.marcarLida(doAdmin);
+            caixa.remover(doAdmin);
+            caixa.marcarTodasLidas();
+            caixa.limpar();
+            assertTrue(caixa.listar().isEmpty());
+        });
+        Atual.como(ADMIN, () -> {
+            var itens = caixa.listar();
+            assertEquals(List.of("só do admin"), itens.stream().map(i -> i.getTitle()).toList());
+            assertNull(itens.get(0).getReadAt());
+            for (int i = 0; i < 105; i++) caixa.guardar("ALERTA", "n" + i, "texto", "/");
+            assertEquals(100, caixa.listar().size());
+            caixa.limpar();
+        });
+        assertTrue(caixa.guardar("ALERTA", "sem usuário", "texto", "/").isEmpty());
     }
 
     @Test

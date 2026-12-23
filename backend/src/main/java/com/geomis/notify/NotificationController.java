@@ -25,13 +25,45 @@ public class NotificationController {
     public record DeviceDto(Long id, String label, String service, OffsetDateTime createdAt) {}
     public record KeyDto(String publicKey) {}
     public record ResultDto(boolean ok) {}
+    public record ItemDto(Long id, String event, String title, String body, String url, OffsetDateTime createdAt, boolean read) {}
+    public record InboxDto(long naoLidas, List<ItemDto> itens) {}
 
     private final NotificationService service;
     private final com.geomis.settings.SettingsService settings;
+    private final CaixaNotificacoes caixa;
 
-    public NotificationController(NotificationService service, com.geomis.settings.SettingsService settings) {
+    public NotificationController(NotificationService service, com.geomis.settings.SettingsService settings,
+                                  CaixaNotificacoes caixa) {
+        this.caixa = caixa;
         this.service = service;
         this.settings = settings;
+    }
+
+    // ---------- sininho ----------
+
+    @GetMapping("/inbox")
+    public InboxDto inbox() {
+        List<ItemDto> itens = caixa.listar().stream().map(i -> new ItemDto(i.getId(), i.getEvent(), i.getTitle(), i.getBody(),
+                i.getUrl(), i.getCreatedAt(), i.getReadAt() != null)).toList();
+        return new InboxDto(itens.stream().filter(i -> !i.read()).count(), itens);
+    }
+
+    @PostMapping("/inbox/{id}/lida")
+    public InboxDto lida(@PathVariable long id) {
+        caixa.marcarLida(id);
+        return inbox();
+    }
+
+    @PostMapping("/inbox/lidas")
+    public InboxDto lidas() {
+        caixa.marcarTodasLidas();
+        return inbox();
+    }
+
+    @DeleteMapping("/inbox")
+    public InboxDto limpar() {
+        caixa.limpar();
+        return inbox();
     }
 
     @GetMapping

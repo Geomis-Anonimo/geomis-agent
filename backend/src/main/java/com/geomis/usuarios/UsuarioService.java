@@ -34,7 +34,8 @@ public class UsuarioService {
     static final List<String> TABELAS_DO_USUARIO = List.of(
             "monitor_alert", "monitor_rule", "tool_event", "tool_approval", "tool_permission", "mcp_server",
             "tarefa", "projeto", "squad", "empresa", "lembrete", "doc_node", "doc_versao", "site", "notification_rule",
-            "push_subscription", "agent_write_target", "agent_scheduled_message", "whatsapp_group", "app_setting");
+            "push_subscription", "agent_write_target", "agent_scheduled_message", "whatsapp_group", "app_setting",
+            "notificacao");
 
     private final AppUserRepository users;
     private final AuthSessionRepository sessions;

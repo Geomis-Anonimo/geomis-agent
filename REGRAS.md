@@ -225,7 +225,8 @@ Squad e projeto são achados pelo slug ou pelo nome, sem acento. Comandos de rem
   `notification_rule`, `push_subscription`, `agent_write_target`, `agent_scheduled_message`, `whatsapp_group`, `empresa`,
   `agent_attachment`, `evolucao_pedido`, `evolucao_mensagem`, `app_user`, `ai_credential`, `sistema_config`,
   `whatsapp_instancia`, `agent_conversation_share`, `sugestao`, `secret_vault`, `metrica_*` (seção 22),
-  `noticia_*` (seção 23: categorias, fontes, notícias, estado por usuário, palavras, avisos e ajustes).
+  `noticia_*` (seção 23: categorias, fontes, notícias, estado por usuário, palavras, avisos e ajustes),
+  `notificacao` (sininho, seção 16).
 - **Dono dos dados**: as tabelas de dados do usuário têm a coluna `owner` (e-mail), preenchida pelo Hibernate (seção 19.2).
 - **Não** guardamos todas as mensagens. Só regras, alertas (trecho da mensagem) e IDs enviados.
 - Remoção de regra é soft delete (`active = false`).
@@ -885,7 +886,12 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - Push: Web Push padrão (RFC 8291 + VAPID), implementado só com o JDK. Chaves VAPID geradas na primeira vez e
   guardadas criptografadas. Só aceita assinaturas de serviços conhecidos (Google, Mozilla, Apple, Microsoft).
   Aparelho desinscrito (404/410) é removido sozinho. Até 20 aparelhos.
-- O service worker só mostra notificações (não guarda páginas em cache) e só abre caminhos do próprio painel.
+- O service worker só mostra notificações (não guarda páginas em cache) e só abre caminhos do próprio painel. Com o
+  painel aberto, ele também avisa a aba para atualizar o sininho.
+- **Sininho:** todo aviso entregue por push (ao menos um aparelho confirmou) fica guardado por usuário (tabela
+  `notificacao`), ao lado do botão de tema (rodapé da barra lateral no computador; menu "+" no celular, com o total de
+  não lidas também no "+"). Mostra título e texto (até 2000 caracteres), permite abrir a tela do aviso, marcar como
+  lida (uma ou todas) e limpar. Ficam os 100 mais recentes; abrir a lista não marca nada como lido.
 
 ## 17. Deploy (Kubernetes)
 
