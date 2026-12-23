@@ -10,6 +10,7 @@ import { Logo } from "./logo";
 import { useMe } from "@/lib/me";
 import { api } from "@/lib/api";
 import { TrocaObrigatoria } from "@/components/trocar-senha";
+import { ListaNotificacoes, useSininho } from "./sininho";
 import { MODULES, visibleModules } from "./modules";
 
 /** Barra de módulos desta pessoa: Evoluções e Usuários só aparecem para o admin. */
@@ -26,6 +27,14 @@ export function Shell({ children, sitesDomain, sitesScheme }: { children: React.
   const [more, setMore] = useState(false);
   const [naoLidas, setNaoLidas] = useState(0);
   useEffect(() => setTheme(getTheme()), []);
+  const sininho = useSininho(!me?.trocarSenha);
+  const [avisos, setAvisos] = useState(false);
+  const totalAvisos = sininho.naoLidas > 99 ? "99+" : String(sininho.naoLidas);
+  const rotuloSininho = sininho.naoLidas > 0 ? `Notificações (${sininho.naoLidas} não lidas)` : "Notificações";
+  const abrirAvisos = () => { setMore(false); setAvisos(true); sininho.recarregar(); };
+  const bolinha = sininho.naoLidas > 0 && (
+    <span className="absolute -right-2 -top-1.5 rounded-full bg-accent px-1 py-0.5 text-[9px] font-semibold leading-none text-accent-ink" aria-hidden="true">{totalAvisos}</span>
+  );
 
   // Contador de notícias não lidas (REGRAS.md 23): a tela de Notícias avisa quando muda; aqui só relê de tempos em tempos
   useEffect(() => {
@@ -100,6 +109,9 @@ export function Shell({ children, sitesDomain, sitesScheme }: { children: React.
             <button onClick={cycleTheme} className="rounded-lg p-2 text-muted hover:bg-raised hover:text-ink" aria-label="Alternar tema" title="Alternar tema">
               <Icon name={theme === "dark" ? "sun" : "moon"} />
             </button>
+            <button onClick={abrirAvisos} className="rounded-lg p-2 text-muted hover:bg-raised hover:text-ink" aria-label={rotuloSininho} title="Notificações">
+              <span className="relative block"><Icon name="sino" />{bolinha}</span>
+            </button>
             <button onClick={logout} className="ml-auto flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted hover:bg-raised hover:text-ink">
               <Icon name="logout" className="h-3.5 w-3.5" /> Sair
             </button>
@@ -139,6 +151,7 @@ export function Shell({ children, sitesDomain, sitesScheme }: { children: React.
           </div>
           <div className="mt-3 flex border-t border-line pt-2">
             <button tabIndex={more ? 0 : -1} onClick={cycleTheme} className="flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm text-muted"><Icon name={theme === "dark" ? "sun" : "moon"} /> Tema</button>
+            <button tabIndex={more ? 0 : -1} onClick={abrirAvisos} aria-label={rotuloSininho} className="flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm text-muted"><span className="relative"><Icon name="sino" />{bolinha}</span> Avisos</button>
             <button tabIndex={more ? 0 : -1} onClick={logout} className="flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm text-muted"><Icon name="logout" /> Sair</button>
           </div>
         </div>
@@ -149,13 +162,15 @@ export function Shell({ children, sitesDomain, sitesScheme }: { children: React.
               onClick={() => setMore((m) => !m)}
               aria-label={more ? "Fechar módulos" : "Abrir módulos"}
               aria-expanded={more}
-              className="-mt-5 mb-1.5 flex h-14 w-14 items-center justify-center rounded-full bg-accent text-accent-ink shadow-lg ring-4 ring-panel transition active:scale-95"
+              className="relative -mt-5 mb-1.5 flex h-14 w-14 items-center justify-center rounded-full bg-accent text-accent-ink shadow-lg ring-4 ring-panel transition active:scale-95"
             >
               <Icon name="plus" className={`h-7 w-7 transition-transform duration-200 ${more ? "rotate-45" : ""}`} />
+              {!more && sininho.naoLidas > 0 && <span className="absolute -right-1 -top-1 rounded-full bg-panel px-1.5 py-0.5 text-[10px] font-semibold leading-none text-accent ring-1 ring-accent" aria-label={`${sininho.naoLidas} notificações não lidas`}>{totalAvisos}</span>}
             </button>
           </div>
           {shortcuts.slice(half).map(shortcut)}
         </nav>
+        {avisos && <ListaNotificacoes sininho={sininho} onClose={() => setAvisos(false)} />}
       </div>
     </WorkspaceProvider>
   );

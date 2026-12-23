@@ -22,6 +22,7 @@ const P: Record<string, string> = {
   splitV: "M4 4h16v16H4zM4 12h16",
   close: "M6 6l12 12M18 6 6 18",
   sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
+  sino: "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4",
   moon: "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5",
   logout: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10",
   folder: "M3 6h6l2 2h10v11H3z",

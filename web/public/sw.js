@@ -12,12 +12,16 @@ self.addEventListener("push", (event) => {
   // Só caminhos do próprio painel: uma notificação nunca abre site de fora
   const url = typeof data.url === "string" && data.url.startsWith("/") && !data.url.startsWith("//") ? data.url : "/";
   event.waitUntil(
-    self.registration.showNotification(String(data.title).slice(0, 120), {
-      body: String(data.body).slice(0, 1500),
-      icon: "/icons/icon-192.png",
-      badge: "/icons/icon-192.png",
-      data: { url },
-    }),
+    Promise.all([
+      self.registration.showNotification(String(data.title).slice(0, 120), {
+        body: String(data.body).slice(0, 1500),
+        icon: "/icons/icon-192.png",
+        badge: "/icons/icon-192.png",
+        data: { url },
+      }),
+      // Painel aberto: atualiza o sininho na hora
+      self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => list.forEach((c) => c.postMessage("geomis:push"))),
+    ]),
   );
 });
 

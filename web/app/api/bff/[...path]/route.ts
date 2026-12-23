@@ -122,6 +122,11 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["PUT", /^sistema\/whatsapp$/],
   // notificações
   ["GET", /^notifications$/],
+  // sininho: avisos que saíram por push (REGRAS.md 16)
+  ["GET", /^notifications\/inbox$/],
+  ["POST", /^notifications\/inbox\/lidas$/],
+  ["POST", new RegExp(`^notifications/inbox/${ID}/lida$`)],
+  ["DELETE", /^notifications\/inbox$/],
   ["PUT", /^notifications\/(rules|discord)$/],
   ["POST", /^notifications\/test$/],
   ["GET", /^notifications\/push\/(key|devices)$/],
