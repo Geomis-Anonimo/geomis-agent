@@ -13,7 +13,7 @@ x-hardening: &hardening
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     <<: *hardening
     restart: unless-stopped
     environment:
