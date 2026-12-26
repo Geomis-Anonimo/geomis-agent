@@ -23,6 +23,19 @@ public final class Series {
 
     static final Map<String, Volume> VOLUME = Map.of("app.p95_ms", new Volume("app.req_min", 10));
 
+    /** Séries de estado: 1 = bem, 0 = em erro. Não têm faixa normal; zero seguido por N minutos é crítico. */
+    public static final String WHATSAPP_CONEXAO = "whatsapp.conexao";
+    public static final String API_SAUDE = "api.saude";
+    public static final String BANCO_SAUDE = "db.saude";
+
+    /** @param ruim texto da anomalia; {@code exigeAntes}: só alarma se já esteve bem (número nunca conectado não é queda). */
+    public record Estado(String ruim, boolean exigeAntes) {}
+
+    static final Map<String, Estado> ESTADOS = Map.of(
+            WHATSAPP_CONEXAO, new Estado("desconectado", true),
+            API_SAUDE, new Estado("em erro", false),
+            BANCO_SAUDE, new Estado("em erro", false));
+
     public record No(String id, String rotulo, String principal) {}
 
     public static final List<No> NOS = List.of(
@@ -86,7 +99,11 @@ public final class Series {
             new Serie("evolucoes.abertas", "evolucoes", "Pedidos em andamento", "pedidos", Limites.NENHUM,
                     Regra.acima(2, 5)),
             new Serie("evolucoes.falhas", "evolucoes", "Pedidos que falharam", "pedidos", new Limites(null, 3.0),
-                    Regra.acima(1, 2)));
+                    Regra.acima(1, 2)),
+            // estado por último em cada nó: não toma o lugar dos indicadores e do gráfico padrão
+            new Serie(WHATSAPP_CONEXAO, "whatsapp", "Conexão do WhatsApp", "", Limites.NENHUM, Regra.acima(1, 2)),
+            new Serie(API_SAUDE, "api", "Estado da Geomis API", "", Limites.NENHUM, Regra.acima(1, 2)),
+            new Serie(BANCO_SAUDE, "banco", "Estado do banco de dados", "", Limites.NENHUM, Regra.acima(1, 2)));
 
     public static Optional<Serie> achar(String id) {
         return TODAS.stream().filter(s -> s.id().equals(id)).findFirst();

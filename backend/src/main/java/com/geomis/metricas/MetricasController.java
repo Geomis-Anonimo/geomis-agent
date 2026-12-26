@@ -126,7 +126,10 @@ public class MetricasController {
             m.put("metrica", Map.of("rotulo", principal.rotulo(), "unidade", principal.unidade(), "valor", ultimo.map(Ponto::valor).orElse(-1.0)));
             m.put("temValor", ultimo.isPresent());
             List<AnomaliaService.Anomalia> doNo = ativas.stream().filter(a -> a.no().equals(no.id()) && "aberta".equals(a.estado())).toList();
-            m.put("estado", doNo.stream().anyMatch(a -> Gravidade.CRITICO.equals(a.severidade())) ? "erro" : !doNo.isEmpty() ? "lento" : ultimo.isPresent() ? "saudavel" : "sem_dados");
+            // sonda de saúde em erro já pinta o nó; a anomalia crítica só abre depois de N minutos assim
+            boolean sondaEmErro = Series.doNo(no.id()).stream().filter(s -> s.id().equals(Series.API_SAUDE) || s.id().equals(Series.BANCO_SAUDE))
+                    .anyMatch(s -> infra.ultimo(s.id(), agora.minus(Duration.ofMinutes(2))).map(p -> p.valor() < 1).orElse(false));
+            m.put("estado", sondaEmErro || doNo.stream().anyMatch(a -> Gravidade.CRITICO.equals(a.severidade())) ? "erro" : !doNo.isEmpty() ? "lento" : ultimo.isPresent() ? "saudavel" : "sem_dados");
             nos.add(m);
         }
         Map<String, Object> out = new LinkedHashMap<>();

@@ -20,7 +20,7 @@ WhatsApp, evoluções de código/documentação do agente; lembretes, monitorame
 | custo e tipo | `real` (informado pelo provedor), `estimado` (tabela de preços), `eq` (assinatura), `sem_preco` |
 | data/hora | |
 
-**Infraestrutura (só admin)** — a cada 30 s, 25 séries em 9 nós:
+**Infraestrutura (só admin)** — a cada 30 s, 28 séries em 9 nós:
 
 - servidor/API: CPU, memória (heap da API), disco usado (`/`), rede (KB/s, `/proc/net/dev`), requisições/min, latência p95, erros 5xx/min;
 - proxy: requisições/min que chegaram com cabeçalho `X-Forwarded-*` (o proxy não é visto por dentro);
@@ -28,6 +28,7 @@ WhatsApp, evoluções de código/documentação do agente; lembretes, monitorame
 - WhatsApp: mensagens do agente (5 min), mensagens recebidas por minuto (contadas na chegada, sem as do próprio dono) e falhas de envio agendado (24 h);
 - MCP: chamadas e erros de ferramentas (5 min), aprovações pendentes;
 - banco: conexões, consultas por minuto (comandos que o app manda ao banco, sem olhar o SQL; a própria coleta fica de fora), queries ativas há mais de 5 s, tamanho;
+- estado (1 = bem, 0 = em erro): conexão do WhatsApp principal, saúde da API e do banco;
 - lembretes: disparos (10 min), disparos com falha (24 h);
 - evoluções de código: pedidos em andamento e que falharam.
 
@@ -82,20 +83,28 @@ O volume mínimo vale para a faixa, não para o limite fixo (a exceção é a la
 Limites fixos: p95 2000 ms; 5xx 5/min; CPU, memória e disco 90%; erros de IA 5/min; latência de IA 60 s; falhas de envio 3; erros de MCP 10;
 aprovações pendentes 10; conexões 80; queries lentas 3; falhas de lembretes 2; falhas de evoluções 3.
 
-**Parada (queda a zero)** — séries: requisições na API, consultas no banco e mensagens do WhatsApp recebidas.
+**Parada (queda a zero)**, desligada por padrão — séries: requisições na API, consultas no banco e mensagens do WhatsApp recebidas.
 
 | Situação | Dispara quando | Parâmetros (padrão) |
 |---|---|---|
-| Base forte (3+ datas comparáveis) | valor ≤ quase zero por 3 min **e** média do dia e hora > mínimo da série | `parada_minutos` 3, `parada_quase_zero` 0, `parada_min_requisicoes` / `_consultas` / `_whatsapp` 5 |
+| Base forte (3+ datas comparáveis) | valor ≤ quase zero por 3 min **e** média do dia e hora > mínimo da série | `parada_minutos` 3, `parada_quase_zero` 0, `parada_min_requisicoes` / `_consultas` / `_whatsapp` **0 (desligada)** |
 | Base fraca | valor ≤ quase zero por 10 min em horário comercial (seg–sex, sem feriado) **e** a série teve movimento nos últimos 7 dias | `parada_base_fraca_minutos` 10, `comercial_inicio` 8, `comercial_fim` 18 |
 
-- Mínimo 0 desliga a parada da série. A contagem usa leituras de 30 s × 2, ou seja, os valores vêm de 2 em 2 por minuto.
+- Mínimo 0 (padrão) desliga a parada da série; para ligar, informe o volume esperado por minuto (ex.: 5) em Ajustes. A contagem usa leituras de 30 s × 2, ou seja, os valores vêm de 2 em 2 por minuto.
 - Feriado usa a base dos domingos e não é horário comercial; madrugada tem esperado baixo.
 - Enquanto a parada está em aberto, continuar zerada a mantém aberta, mesmo em hora de pouco movimento. Com movimento de volta, segue o fechamento normal.
 - Queda que não chega a zero continua sem alarme (só o tamanho do banco alarma na queda).
 
-**Gravidade** — **crítico**: parada, limite fixo estourado, ou distância z ≥ 2k (nível "erro") em nó essencial (Banco, Geomis API).
-**Aviso**: o resto (fora da faixa sem estourar limite fixo). A anomalia guarda a maior gravidade que teve.
+**Estado** — sondas diretas; `0` seguido por `estado_minutos` (3) abre um **crítico**, sem faixa normal. Voltar a `1` segue o fechamento normal.
+
+| Série | Em erro quando | Observação |
+|---|---|---|
+| `whatsapp.conexao` | o número principal não está `open` na Evolution (inclui Evolution sem resposta em 5 s) | só abre se esteve conectado nos últimos 7 dias; sem Evolution configurada não há leitura |
+| `db.saude` | `SELECT 1` falha ou passa de 5 s | pinta o nó Banco de "Erro" na hora |
+| `api.saude` | metade ou mais das requisições do ciclo (30 s) com 5xx | sem requisições no ciclo conta como normal; pinta o nó da API |
+
+**Gravidade** — **crítico**: estado em erro, parada ou limite fixo estourado.
+**Aviso**: o resto (fora da faixa sem estourar limite fixo), inclusive desvio de 6 ou mais no Banco ou na API. A anomalia guarda a maior gravidade que teve.
 
 **Cascata Banco → API → Cliente**: anomalia da API ou do Cliente que começou até 10 minutos antes ou depois de uma em nível mais fundo é marcada como
 efeito dela (a origem é a mais funda; no empate, a mais antiga). O incidente leva a gravidade do item mais grave, conta como um problema e avisa uma vez
@@ -172,12 +181,13 @@ o cartão mostra "Sem dados" e explica. Para ver o uso, monte a pasta no contêi
 - A lista de feriados é nacional (sem estaduais e municipais). A cascata é por nó e horário: não prova causa.
 - Direção, piso de desvio e volume mínimo por série são fixos no código.
 - Anomalias cobrem a infraestrutura (admin); não há detecção de anomalia do consumo de IA de cada usuário.
-- Falhas de envio do WhatsApp e conexão da instância são medidas só pelo que está no banco (envios agendados com falha); não há sonda da conexão em si.
+- A conexão do WhatsApp é verificada só no número principal. Desconectar de propósito também gera o crítico (silencie ou ignore), e ele fica em aberto até reconectar. O aviso não chega pelo próprio WhatsApp desconectado.
+- A verificação de estado do banco não registra uma queda total (não há onde gravar): ela pega lentidão e falhas parciais; a queda total é do monitor externo.
 - Proxy/TLS é inferido pelos cabeçalhos `X-Forwarded-*` das requisições.
 - Origem "lembretes" e "documentos" não existem para IA: esses módulos não chamam o modelo hoje.
 - O teste de ponta a ponta na tela (animação, mobile, tema claro/escuro) é do dono, na homologação.
-- **A detecção roda dentro da API e guarda no mesmo banco.** API ou banco fora do ar não geram anomalia nem aviso; a parada cobre "a API está no ar e o movimento sumiu". Para queda do processo, use um monitor externo.
-- "Consultas por minuto" conta os comandos do app, incluindo as rotinas agendadas: na prática quase nunca chega a zero com o app no ar.
-- Com base fraca, um sistema de pouco uso pode ficar 10 min sem requisição ou mensagem em horário comercial e gerar crítico. Zere o mínimo da série para desligar.
-- Mensagens recebidas somam todas as contas; o mínimo de 5/min é alto para uso pessoal (ajuste em Ajustes).
+- **A detecção roda dentro da API e guarda no mesmo banco.** API ou banco fora do ar não geram anomalia nem aviso; use um monitor externo apontado para `/health` (README, "Monitor externo").
+- "Consultas por minuto" conta os comandos do app, incluindo as rotinas agendadas: na prática quase nunca chega a zero com o app no ar (por isso a parada vem desligada).
+- Com a parada ligada e base fraca, um sistema de pouco uso pode ficar 10 min sem requisição ou mensagem em horário comercial e gerar crítico.
+- Mensagens recebidas somam todas as contas.
 - Série sem leitura (sonda falhando) mantém a anomalia aberta.

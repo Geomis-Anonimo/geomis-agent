@@ -60,6 +60,17 @@ navegador ──HTTPS──▶ Ingress / proxy ──▶ web (Next.js: painel, B
 8. **Configurações → Notificações**: escolha os canais, cole o webhook do Discord e ative o push no celular
    (no iPhone, primeiro "Adicionar à Tela de Início").
 
+## Monitor externo
+
+As anomalias são detectadas pela própria API: se ela, o banco ou o servidor caírem, ninguém avisa. Para isso, use um
+serviço de uptime fora do servidor (ex.: UptimeRobot, Better Stack ou Uptime Kuma em outra máquina):
+
+- URL: `https://<endereço do painel>/health` (método GET, sem login nem cabeçalho);
+- esperado: HTTP 200 com `"status":"ok"`. HTTP 503, erro de conexão ou tempo esgotado = fora do ar;
+- intervalo sugerido: 1 a 5 minutos, avisando depois de 2 falhas seguidas, por um canal que não dependa deste servidor.
+
+A resposta traz só `status` e `versao`. A homologação desligada também responde como fora do ar.
+
 ## Desenvolvimento
 
 ```bash

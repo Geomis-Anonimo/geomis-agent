@@ -122,10 +122,13 @@ class MetricasBancoTest {
         var cfg = new MetricasConfig(jdbc);
         var store = new JdbcUsoIaStore(jdbc);
         var anomalias = new AnomaliaService(jdbc, infra, cfg, null, null, null);
-        new Sondas(jdbc, infra, new RequestStats(), new MetricasColetor(store, new PrecoService(jdbc)), anomalias, cfg, store).coletar();
+        var conexao = org.mockito.Mockito.mock(ConexaoWhatsApp.class);
+        org.mockito.Mockito.when(conexao.ler()).thenReturn(java.util.Optional.of(true));
+        new Sondas(jdbc, infra, new RequestStats(), new MetricasColetor(store, new PrecoService(jdbc)), anomalias, cfg, store,
+                new SaudeSistema(jdbc.getDataSource()), conexao).coletar();
         for (String serie : new String[]{"db.conexoes", "db.queries_lentas", "db.tamanho_mb", "mcp.chamadas", "mcp.erros", "mcp.aprovacoes_pendentes",
                 "whatsapp.mensagens", "whatsapp.falhas_envio", "lembretes.disparos", "lembretes.falhas", "evolucoes.abertas", "evolucoes.falhas",
-                "app.req_min", "ia.chamadas_min", "servidor.memoria"}) {
+                "app.req_min", "ia.chamadas_min", "servidor.memoria", "api.saude", "db.saude", "whatsapp.conexao"}) {
             assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM metrica_amostra WHERE serie = ?", Integer.class, serie), serie);
         }
     }

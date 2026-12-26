@@ -8,7 +8,8 @@ import java.util.Map;
 
 /**
  * Alarme de parada, a queda a zero (REGRAS.md 22.7). Vale só para as séries de {@link #MINIMO_ESPERADO}; nas demais, e em
- * qualquer queda que não chegue a zero, continua sem alarme. Sem acesso a banco: só contas.
+ * qualquer queda que não chegue a zero, continua sem alarme. Vem desligada (mínimo 0): no uso pessoal o zero é normal.
+ * Sem acesso a banco: só contas.
  */
 public final class Parada {
     private Parada() {}

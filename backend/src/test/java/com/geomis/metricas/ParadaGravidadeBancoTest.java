@@ -51,6 +51,8 @@ class ParadaGravidadeBancoTest {
         for (String t : new String[]{"metrica_anomalia", "metrica_amostra", "metrica_agregado", "metrica_config"}) jdbc.update("DELETE FROM " + t);
         infra = new InfraStore(jdbc);
         cfg = new MetricasConfig(jdbc);
+        // a parada vem desligada: os testes dela ligam
+        cfg.salvar(Map.of("parada_min_requisicoes", "5", "parada_min_consultas", "5", "parada_min_whatsapp", "5"));
         avisos = mock(NotificationService.class);
         GeomisProperties props = mock(GeomisProperties.class);
         when(props.allowedEmailSet()).thenReturn(Set.of("admin@exemplo.test"));
@@ -180,6 +182,57 @@ class ParadaGravidadeBancoTest {
         assertTrue(enviados().get(0).title().contains("resumo de 2 avisos"));
         svc.avaliar(SEXTA_14H.plus(13, ChronoUnit.HOURS), Map.of());
         assertEquals(1, enviados().size()); // nada novo, nada enviado
+    }
+
+    @Test
+    void paradaVemDesligada() {
+        jdbc.update("DELETE FROM metrica_config");
+        baseForte("app.req_min", SEXTA_14H, 40);
+        baseForte("db.queries_min", SEXTA_14H, 400);
+        baseForte("whatsapp.recebidas_min", SEXTA_14H, 40);
+        for (int s = 0; s <= 900; s += 30) {
+            svc.avaliar(SEXTA_14H.plusSeconds(s), Map.of("app.req_min", 0.0, "db.queries_min", 0.0, "whatsapp.recebidas_min", 0.0));
+        }
+        assertTrue(svc.listar("todas").isEmpty());
+    }
+
+    @Test
+    void whatsappDesconectadoPorTresMinutosECriticoEFechaAoReconectar() {
+        // número nunca conectado não alarma
+        leituras("whatsapp.conexao", SEXTA_14H, 0, 600, 0);
+        assertTrue(svc.listar("todas").isEmpty());
+
+        infra.gravar("whatsapp.conexao", SEXTA_14H.minusSeconds(60), 1);
+        leituras("whatsapp.conexao", SEXTA_14H, 630, 780, 0);
+        assertTrue(svc.listar("ativas").isEmpty()); // ainda não deu 3 minutos
+        leituras("whatsapp.conexao", SEXTA_14H, 810, 840, 0);
+        var a = svc.listar("ativas").get(0);
+        assertEquals("critico", a.severidade());
+        assertEquals("estado", a.base());
+        assertEquals("desconectado", a.comparacao());
+        assertEquals(1, enviados().size());
+        assertTrue(enviados().get(0).title().contains("desconectado"));
+
+        leituras("whatsapp.conexao", SEXTA_14H, 870, 1170, 1);
+        assertEquals(1, svc.listar("resolvidas").size());
+    }
+
+    @Test
+    void estadoDoBancoOuDaApiEmErroPorTresMinutosECritico() {
+        for (int s = 0; s <= 180; s += 30) svc.avaliar(SEXTA_14H.plusSeconds(s), Map.of("db.saude", 0.0, "api.saude", 0.0));
+        var ativas = svc.listar("ativas");
+        assertEquals(2, ativas.size());
+        assertTrue(ativas.stream().allMatch(a -> "critico".equals(a.severidade())));
+        assertEquals(1, Cascata.problemasAbertos(ativas)); // banco → API: um problema
+        assertEquals(1, enviados().size());
+    }
+
+    @Test
+    void desvioMuitoForteNoBancoEApenasAviso() {
+        baseForte("db.conexoes", SEXTA_14H, 10);
+        leituras("db.conexoes", SEXTA_14H, 0, 180, 70); // muitos desvios, abaixo do limite fixo de 80
+        assertEquals("aviso", svc.listar("ativas").get(0).severidade());
+        assertTrue(enviados().isEmpty());
     }
 
     @Test

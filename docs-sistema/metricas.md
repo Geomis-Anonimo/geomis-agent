@@ -17,24 +17,26 @@ Média diária de IA: no Consumo de IA, média de 7 e de 30 dias completos por p
 
 Anomalias (admin): a cada 30 s o sistema lê CPU, memória, disco, rede, requisições, latência p95, erros 5xx, IA, WhatsApp (inclusive mensagens recebidas), MCP, banco (inclusive consultas por minuto), lembretes e evoluções.
 
-É anomalia ficar 3 minutos fora da faixa normal (média ± 3 desvios do mesmo dia da semana e hora nas últimas 4 semanas, feriado como domingo, mínimo de 3 datas) ou acima do limite fixo. Parada (queda a zero) de requisições, consultas ou mensagens recebidas alarma quando o volume esperado passa do mínimo; com base fraca, só 10 minutos zerados em horário comercial.
+É anomalia ficar 3 minutos fora da faixa normal (média ± 3 desvios do mesmo dia da semana e hora nas últimas 4 semanas, feriado como domingo, mínimo de 3 datas) ou acima do limite fixo. Por 3 minutos seguidos, também é crítico o WhatsApp principal desconectado, o banco sem responder ou metade ou mais das requisições com erro 5xx. A parada (queda a zero) de requisições, consultas ou mensagens recebidas vem desligada e pode ser ligada em Ajustes.
 
-Gravidade crítico (parada, limite fixo, ou erro forte em Banco ou API) avisa na hora; aviso entra num resumo, no máximo um a cada 6 h. Fecha sozinha após 5 minutos normais. A cascata Banco → API → Cliente conta como um problema com a maior gravidade. O detalhe mostra valor atual, faixa esperada, direção, base usada, datas comparáveis, base fraca, feriado, gravidade e duração.
+Gravidade crítico (estado em erro, parada ou limite fixo) avisa na hora; aviso, inclusive desvio estatístico forte, entra num resumo, no máximo um a cada 6 h. Fecha sozinha após 5 minutos normais. A cascata Banco → API → Cliente conta como um problema com a maior gravidade. O detalhe mostra valor atual, faixa esperada, direção, base usada, datas comparáveis, base fraca, feriado, gravidade e duração.
 
 O contador separa críticos e avisos. Canais: evento "Métricas" em Configurações → Notificações.
+
+Monitor externo: `/health` público no painel, só com status e versão (200 ou 503); como apontar um serviço de uptime está no README do repositório.
 
 Claude Code (admin, estimativa): soma os tokens dos registros locais e mostra sessão de 5 h, semana e Opus, com o reset da sessão e o aviso de ritmo ("100% às 19:52, reset às 20:20"). Limites e reset semanal são informados pelo dono; sem acesso aos registros, o cartão diz "sem dados" e o motivo.
 
 ## Histórico
-Alarme de parada (queda a zero), gravidade crítico ou aviso com resumo, fechamento automático configurável, detalhe da anomalia, gráfico diário de IA com CSV e visão total do admin.
+Alarme de parada, gravidade, fechamento automático, detalhe da anomalia e gráfico diário de IA com CSV e total do admin; parada desligada por padrão, verificação de estado do WhatsApp, banco e API, e /health para monitor externo.
 
 ## Regras
 Só contagens e metadados, nada sai do servidor. Consumo de IA isolado por dono (o total somado é só do admin); infraestrutura só para o admin. Retenção: bruto 7 dias, por minuto 30 dias, por hora 1 ano (configurável). Se o registro falhar, a chamada de IA segue normalmente. Detalhes e fórmulas em docs/metricas-regras.md e REGRAS.md seção 22.
 
 ## Limitações conhecidas
-A detecção roda dentro da API: com API ou banco fora do ar nada é avisado (use monitor externo). Com base fraca, pouco uso pode gerar alarme de parada; consultas quase nunca zeram. Não há anomalia do consumo por usuário nem feriados locais. A cascata não prova causa e o proxy é inferido.
+A detecção roda dentro da API: com API ou banco fora do ar nada é avisado (use um monitor externo em /health). Só o WhatsApp principal é verificado, e desconectar de propósito também alarma; o aviso não chega pelo próprio WhatsApp. Com a parada ligada, pouco uso pode gerar alarme falso. Não há anomalia do consumo por usuário nem feriados locais. A cascata não prova causa e o proxy é inferido.
 
 Claude Code é estimativa (sem registros em contêiner), saldo e cota não são consultados e os preços começam vazios.
 
 ## Backlog / ideias
-Monitor externo para a API ou o banco fora do ar
+Apontar um serviço de uptime para /health

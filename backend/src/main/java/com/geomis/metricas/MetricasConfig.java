@@ -28,9 +28,10 @@ public class MetricasConfig {
         NUMERICAS.put("resumo_avisos_horas", new double[]{6, 0, 168});
         NUMERICAS.put("parada_minutos", new double[]{3, 1, 120});
         NUMERICAS.put("parada_quase_zero", new double[]{0, 0, 1e6});
-        NUMERICAS.put("parada_min_requisicoes", new double[]{5, 0, 1e6});
-        NUMERICAS.put("parada_min_consultas", new double[]{5, 0, 1e6});
-        NUMERICAS.put("parada_min_whatsapp", new double[]{5, 0, 1e6});
+        NUMERICAS.put("parada_min_requisicoes", new double[]{0, 0, 1e6});
+        NUMERICAS.put("parada_min_consultas", new double[]{0, 0, 1e6});
+        NUMERICAS.put("parada_min_whatsapp", new double[]{0, 0, 1e6});
+        NUMERICAS.put("estado_minutos", new double[]{3, 1, 120});
         NUMERICAS.put("parada_base_fraca_minutos", new double[]{10, 1, 240});
         NUMERICAS.put("comercial_inicio", new double[]{8, 0, 23});
         NUMERICAS.put("comercial_fim", new double[]{18, 1, 24});

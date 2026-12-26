@@ -17,7 +17,7 @@ type Fluxo = { nos: No[]; anomaliasAbertas: number; criticas: number; avisos: nu
 type Anomalia = {
   id: number; serie: string; no: string; rotulo: string; unidade: string; severidade: Gravidade;
   estado: "aberta" | "observando" | "resolvida"; valor: number; comparacao: string; causa: string | null; inicio: string;
-  silenciadaAte: string | null; tarefaId: number | null; base: "faixa" | "limite"; raizId: number | null;
+  silenciadaAte: string | null; tarefaId: number | null; base: "faixa" | "limite" | "estado"; raizId: number | null;
   esperado: number | null; gravidadeIncidente: Gravidade;
   detalhe: {
     atual: number | null; faixaMin: number | null; faixaMax: number | null; acima: boolean; datas: number | null;
@@ -295,7 +295,9 @@ function DetalheNo({ id, nome, nos, onBack, onChanged }: { id: string; nome: str
                 ) : undefined}>
                 <Linha serie={principal} />
                 <p className="mt-2 text-[11px] text-faint">
-                  {principal.aprendendo
+                  {["whatsapp.conexao", "api.saude", "db.saude"].includes(principal.id)
+                    ? "Verificação de estado: 1 = normal, 0 = em erro (desconectado, no caso do WhatsApp)."
+                    : principal.aprendendo
                     ? `Faixa normal em aprendizado (poucos dias comparáveis): vale só o limite fixo${principal.limiteFixo !== null ? ` de ${nf.format(principal.limiteFixo)} ${principal.unidade}` : " (esta série não tem limite fixo)"}.`
                     : "Área azul = o que é normal no mesmo dia da semana e hora (feriado conta como domingo)."}
                 </p>
@@ -319,16 +321,19 @@ function DetalheNo({ id, nome, nos, onBack, onChanged }: { id: string; nome: str
 // ---------- anomalias ----------
 function DetalheAnomalia({ a }: { a: Anomalia }) {
   const d = a.detalhe;
-  const esperado = a.base === "limite"
+  const estado = a.base === "estado";
+  const esperado = estado ? (a.serie === "whatsapp.conexao" ? "conectado" : "sem erro") : a.base === "limite"
     ? (a.esperado === null ? "sem volume esperado (base fraca)" : `até ${valor(a.esperado, a.unidade)}`)
     : d.faixaMin !== null && d.faixaMax !== null ? `de ${valor(d.faixaMin, a.unidade)} a ${valor(d.faixaMax, a.unidade)}`
       : valor(a.esperado, a.unidade);
   const itens: [string, string][] = [
     ["Métrica", a.rotulo],
-    ["Valor atual", a.estado === "resolvida" ? `— (último fora: ${valor(a.valor, a.unidade)})` : valor(d.atual, a.unidade)],
+    ["Valor atual", estado
+      ? (a.estado === "resolvida" ? "—" : d.atual === null ? "sem leitura" : d.atual < 1 ? a.comparacao : "normalizado")
+      : a.estado === "resolvida" ? `— (último fora: ${valor(a.valor, a.unidade)})` : valor(d.atual, a.unidade)],
     ["Faixa esperada", esperado],
-    ["Direção", d.parada ? "abaixo (parada)" : d.acima ? "acima" : "abaixo"],
-    ["Base usada", a.base === "limite" ? "limite fixo" : "estatística do mesmo dia e hora"],
+    ["Direção", estado ? "—" : d.parada ? "abaixo (parada)" : d.acima ? "acima" : "abaixo"],
+    ["Base usada", estado ? "estado (verificação direta)" : a.base === "limite" ? "limite fixo" : "estatística do mesmo dia e hora"],
     ["Datas comparáveis", d.datas === null ? "—" : String(d.datas)],
     ["Feriado", d.feriado ? "sim" : "não"],
     ["Gravidade", SEV_TXT[a.severidade] + (a.gravidadeIncidente !== a.severidade ? ` (incidente: ${SEV_TXT[a.gravidadeIncidente]})` : "")],
@@ -367,7 +372,7 @@ function ListaAnomalias({ itens, admin, busy, run, onChanged }: {
               <span className="ml-auto font-mono text-[11px] text-faint">desde {fmt(a.inicio)}</span>
             </div>
             <p className="mt-1.5 text-[12.5px] leading-snug text-muted">
-              <span className="font-mono text-ink">{valor(a.valor, a.unidade)}</span> · {a.comparacao}
+              {a.base !== "estado" && <><span className="font-mono text-ink">{valor(a.valor, a.unidade)}</span> · </>}{a.comparacao}
               <span className="text-faint">{a.base === "limite" ? " (limite fixo)" : ""} · {duracao(a.detalhe.duracaoS)}</span>
             </p>
             {efeito(a) && <p className="mt-0.5 text-xs text-muted">Efeito em cascata de: {itens.find((o) => o.id === a.raizId)?.rotulo}.</p>}
@@ -417,7 +422,7 @@ function AbaAnomalias({ fluxo, nos, onChanged }: { fluxo: Fluxo | null; nos: Rec
 function Aprendendo() {
   return (
     <p className="rounded-xl bg-accent-soft px-3.5 py-2.5 text-xs leading-snug text-ink">
-      Faixa normal em aprendizado: enquanto não houver dias suficientes para comparar (padrão: 3 ocorrências do mesmo dia da semana e hora), só valem os limites fixos e a parada (zero por 10 minutos em horário comercial). Feriados contam como domingo.
+      Faixa normal em aprendizado: enquanto não houver dias suficientes para comparar (padrão: 3 ocorrências do mesmo dia da semana e hora), só valem os limites fixos e as verificações de estado (WhatsApp, API e banco). Feriados contam como domingo.
     </p>
   );
 }
@@ -972,11 +977,12 @@ const PARAMS: { k: string; l: string; d: string }[] = [
   { k: "intervalo_aviso_min", l: "Intervalo entre avisos (min)", d: "Para não repetir o aviso da mesma anomalia (padrão 30)" },
   { k: "fechamento_minutos", l: "Minutos normais para fechar", d: "A anomalia fecha sozinha (padrão 5)" },
   { k: "resumo_avisos_horas", l: "Resumo de avisos: a cada (horas)", d: "Padrão 6; 0 = avisos só na tela" },
+  { k: "estado_minutos", l: "Estado em erro: minutos seguidos", d: "WhatsApp desconectado, API ou banco em erro (padrão 3)" },
   { k: "parada_minutos", l: "Parada: minutos em zero", d: "Com base estatística (padrão 3)" },
   { k: "parada_quase_zero", l: "Parada: quase zero (por minuto)", d: "Até este valor conta como zero (padrão 0)" },
-  { k: "parada_min_requisicoes", l: "Parada: mínimo esperado de requisições/min", d: "Padrão 5; 0 = desliga" },
-  { k: "parada_min_consultas", l: "Parada: mínimo esperado de consultas/min", d: "Padrão 5; 0 = desliga" },
-  { k: "parada_min_whatsapp", l: "Parada: mínimo esperado de mensagens/min", d: "WhatsApp recebidas (padrão 5); 0 = desliga" },
+  { k: "parada_min_requisicoes", l: "Parada: mínimo esperado de requisições/min", d: "Padrão 0 = desligada; ex.: 5" },
+  { k: "parada_min_consultas", l: "Parada: mínimo esperado de consultas/min", d: "Padrão 0 = desligada; ex.: 5" },
+  { k: "parada_min_whatsapp", l: "Parada: mínimo esperado de mensagens/min", d: "WhatsApp recebidas; padrão 0 = desligada (a conexão já é verificada)" },
   { k: "parada_base_fraca_minutos", l: "Parada com base fraca: minutos em zero", d: "Só em horário comercial (padrão 10)" },
   { k: "comercial_inicio", l: "Horário comercial: início", d: "Hora de 0 a 23, dias úteis (padrão 8)" },
   { k: "comercial_fim", l: "Horário comercial: fim", d: "Hora de 1 a 24 (padrão 18)" },

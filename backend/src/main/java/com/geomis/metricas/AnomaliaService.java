@@ -86,6 +86,7 @@ public class AnomaliaService {
      * N dias comparáveis (mesmo dia da semana e hora; feriado conta como domingo).
      */
     public synchronized Faixa faixaPronta(String serie, Instant quando) {
+        if (Series.ESTADOS.containsKey(serie)) return null; // estado não tem faixa normal
         Optional<Instant> primeira = infra.primeiraHora(serie);
         long dias = (long) config.num("dias_minimos");
         if (primeira.isEmpty() || primeira.get().isAfter(quando.minus(Duration.ofDays(dias)))) return null;
@@ -119,7 +120,10 @@ public class AnomaliaService {
         for (Map.Entry<String, Double> e : emOrdem) {
             try {
                 Series.Serie s = Series.achar(e.getKey()).orElse(null);
-                if (s != null) avaliarSerie(s, e.getValue(), valores, agora);
+                if (s == null) continue;
+                Series.Estado estado = Series.ESTADOS.get(s.id());
+                if (estado != null) avaliarEstado(s, estado, e.getValue(), agora);
+                else avaliarSerie(s, e.getValue(), valores, agora);
             } catch (RuntimeException ex) {
                 log.warn("Falha ao avaliar {}: {}", e.getKey(), ex.getClass().getSimpleName());
             }
@@ -182,6 +186,23 @@ public class AnomaliaService {
         }
     }
 
+    /** Sonda de estado (conexão do WhatsApp, saúde da API e do banco): zero por N minutos seguidos é crítico. */
+    private void avaliarEstado(Series.Serie s, Series.Estado estado, double valor, Instant agora) {
+        Anomalia aberta = ativa(s.id()).orElse(null);
+        boolean ruim = valor < 1;
+        boolean conta = ruim && (!estado.exigeAntes() || aberta != null || infra.teveMovimento(s.id(), agora.minus(Duration.ofDays(7)), 0));
+        if (persistencia.confirmada(s.id(), conta, agora, Duration.ofMinutes((long) config.num("estado_minutos")))) {
+            Avaliacao a = new Avaliacao(true, "estado", 1, null, false, "erro");
+            abrir(s, new Leitura(valor, a, false, null, null, 0, false), aberta, persistencia.desde(s.id()), agora);
+        } else if (aberta != null) {
+            if (!ruim) {
+                recuperar(aberta, agora);
+            } else if ("observando".equals(aberta.estado())) {
+                jdbc.update("UPDATE metrica_anomalia SET estado = 'aberta', resolvida_em = NULL WHERE id = ?", aberta.id());
+            }
+        }
+    }
+
     private Leitura leitura(Series.Serie s, double valor, Avaliacao a, boolean parada, Faixa faixa, Instant agora) {
         Double min = null, max = null;
         if (faixa != null) {
@@ -195,7 +216,7 @@ public class AnomaliaService {
 
     private void abrir(Series.Serie s, Leitura l, Anomalia aberta, Instant desde, Instant agora) {
         Avaliacao a = l.avaliacao();
-        String gravidade = Gravidade.de(s.no(), a.base(), a.severidade(), l.parada());
+        String gravidade = Gravidade.de(a.base(), l.parada());
         String causa = causa(s.id());
         Double esperado = l.parada() && l.baseFraca() ? null : a.esperado();
         long id;
@@ -240,8 +261,10 @@ public class AnomaliaService {
         if (ultimo != null && ultimo.toInstant().plus(Duration.ofMinutes(intervalo)).isAfter(agora)) return;
         if (Cascata.cobertaPeloIncidente(id, listar("ativas"), jaAvisadas())) return;
         jdbc.update("UPDATE metrica_anomalia SET ultimo_aviso = ? WHERE id = ?", Timestamp.from(agora), id);
-        String titulo = "🚨 Métricas: " + s.rotulo() + (l.parada() ? " parou" : " em nível crítico");
-        String corpo = "Valor " + fmt(l.valor()) + " " + s.unidade() + " (" + (l.parada() ? "parado" : FaixaNormal.comparacao(l.avaliacao())) + ")."
+        Series.Estado estado = Series.ESTADOS.get(s.id());
+        String titulo = "🚨 Métricas: " + s.rotulo() + (estado != null ? ": " + estado.ruim() : l.parada() ? " parou" : " em nível crítico");
+        String corpo = (estado != null ? "Há " + (long) config.num("estado_minutos") + " min ou mais " + estado.ruim() + "."
+                : "Valor " + fmt(l.valor()) + " " + s.unidade() + " (" + (l.parada() ? "parado" : FaixaNormal.comparacao(l.avaliacao())) + ").")
                 + (causa == null ? "" : " Possível causa: " + causa + ".");
         enviar(titulo, corpo);
     }
@@ -265,7 +288,7 @@ public class AnomaliaService {
         for (Long id : pendentes) jdbc.update("UPDATE metrica_anomalia SET resumido_em = ? WHERE id = ?", Timestamp.from(agora), id);
         if (itens.isEmpty()) return;
         String corpo = itens.stream().limit(10)
-                .map(a -> "• " + a.rotulo() + ": " + fmt(a.valor()) + " " + a.unidade() + " (" + a.comparacao() + ")"
+                .map(a -> "• " + a.rotulo() + ": " + medida(a)
                         + ("resolvida".equals(a.estado()) ? ", já resolvido" : ""))
                 .collect(Collectors.joining("\n"))
                 + (itens.size() > 10 ? "\n… e mais " + (itens.size() - 10) + "." : "");
@@ -280,6 +303,10 @@ public class AnomaliaService {
                 log.warn("Não consegui avisar sobre a anomalia: {}", e.getClass().getSimpleName());
             }
         }
+    }
+
+    private static String medida(Anomalia a) {
+        return Series.ESTADOS.containsKey(a.serie()) ? a.comparacao() : fmt(a.valor()) + " " + a.unidade() + " (" + a.comparacao() + ")";
     }
 
     static String fmt(double v) {
@@ -326,7 +353,8 @@ public class AnomaliaService {
                     rs.getBoolean(17), rs.getBoolean(18), parada, fim,
                     Math.max(0, Duration.between(inicio, fim == null ? agora : fim).toSeconds()));
             return new Anomalia(rs.getLong(1), s.id(), s.no(), s.rotulo(), s.unidade(), rs.getString(3), estado, valor,
-                    esperado, razao, rs.getString(8), parada ? "parado (sem movimento)" : FaixaNormal.comparacao(a), rs.getString(9), inicio,
+                    esperado, razao, rs.getString(8), Series.ESTADOS.containsKey(s.id()) ? Series.ESTADOS.get(s.id()).ruim()
+                            : parada ? "parado (sem movimento)" : FaixaNormal.comparacao(a), rs.getString(9), inicio,
                     sil == null ? null : sil.toInstant(), (Long) rs.getObject(12), resolvidaEm, null, rs.getString(3), d);
         }));
     }
@@ -348,7 +376,7 @@ public class AnomaliaService {
         if (a.tarefaId() != null) return a.tarefaId();
         var squad = tarefas.listarSquads(false).stream().findFirst()
                 .orElseThrow(() -> new BusinessException("Crie um squad no módulo Tarefas antes de criar a tarefa da anomalia."));
-        String desc = a.rotulo() + ": " + fmt(a.valor()) + " " + a.unidade() + " (" + a.comparacao() + "). Desde " + a.inicio() + ".";
+        String desc = a.rotulo() + ": " + medida(a) + ". Desde " + a.inicio() + ".";
         var t = tarefas.criar(new TarefaService.TarefaInput(squad.getId(), null, "Anomalia: " + a.rotulo(), desc, "A_FAZER",
                 Gravidade.CRITICO.equals(a.severidade()) ? "ALTA" : "MEDIA", List.of("metricas"), "/metricas", null));
         jdbc.update("UPDATE metrica_anomalia SET tarefa_id = ? WHERE id = ?", t.getId(), id);
@@ -358,7 +386,7 @@ public class AnomaliaService {
     /** Para o painel: séries em aprendizado (menos de N dias de histórico). */
     public List<String> emAprendizado(Instant agora) {
         List<String> out = new ArrayList<>();
-        for (Series.Serie s : Series.TODAS) if (aprendendo(s.id(), agora)) out.add(s.id());
+        for (Series.Serie s : Series.TODAS) if (!Series.ESTADOS.containsKey(s.id()) && aprendendo(s.id(), agora)) out.add(s.id());
         return out;
     }
 }

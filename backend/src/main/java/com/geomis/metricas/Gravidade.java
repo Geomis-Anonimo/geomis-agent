@@ -1,7 +1,6 @@
 package com.geomis.metricas;
 
 import java.util.List;
-import java.util.Set;
 
 /** Gravidade de uma anomalia (REGRAS.md 22.7): crítico avisa na hora; aviso entra no resumo. */
 public final class Gravidade {
@@ -9,17 +8,15 @@ public final class Gravidade {
 
     public static final String AVISO = "aviso";
     public static final String CRITICO = "critico";
-    private static final Set<String> NOS_ESSENCIAIS = Set.of("banco", "api");
     static final List<String> ORDEM = List.of(AVISO, CRITICO);
 
     /**
-     * Crítico: parada, limite fixo estourado ou distância de nível "erro" num nó essencial (Banco, Geomis API).
+     * Crítico: parada, sonda de estado em erro ou limite fixo estourado. A distância estatística sozinha é sempre aviso.
      *
-     * @param base "faixa" ou "limite"
-     * @param nivel distância estatística: info, atencao ou erro
+     * @param base "faixa", "limite" ou "estado"
      */
-    public static String de(String no, String base, String nivel, boolean parada) {
-        return parada || "limite".equals(base) || ("erro".equals(nivel) && NOS_ESSENCIAIS.contains(no)) ? CRITICO : AVISO;
+    public static String de(String base, boolean parada) {
+        return parada || "limite".equals(base) || "estado".equals(base) ? CRITICO : AVISO;
     }
 
     static String maior(String a, String b) {
