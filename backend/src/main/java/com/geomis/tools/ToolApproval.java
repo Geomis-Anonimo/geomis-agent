@@ -19,7 +19,8 @@ public class ToolApproval {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "conversation_id", nullable = false)
+    /** Null = a conversa foi excluída (só os metadados ficam). */
+    @Column(name = "conversation_id")
     private String conversationId;
 
     @Column(name = "tool_key", nullable = false)

@@ -3,7 +3,7 @@ package com.geomis.metricas;
 import java.time.Duration;
 import java.time.Instant;
 
-/** Retenção (REGRAS.md 22.9): bruto 7 dias, agregado por minuto 30 dias, agregado por hora 1 ano (configuráveis). */
+/** Retenção (REGRAS.md 22.9): bruto 7 dias, agregado por minuto 30 dias, agregado por hora 180 dias (configuráveis). */
 public final class Retencao {
     private Retencao() {}
 

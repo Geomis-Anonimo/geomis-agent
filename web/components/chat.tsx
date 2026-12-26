@@ -7,6 +7,7 @@ import { Sharing, VIS_LABEL } from "./sharing";
 import { loadLocal, saveLocal, useWorkspace } from "@/lib/workspace";
 import { Markdown } from "@/lib/markdown";
 import { Icon } from "./icons";
+import { Button } from "./ui";
 import { decidirSeguir, distanciaDoFim } from "@/lib/chat-scroll";
 import { followTurn } from "@/lib/follow-turn";
 import { applyEvent, emptyTurn, parseSteps, stepIcon, type TurnItem, type TurnView } from "@/lib/turn";
@@ -331,6 +332,8 @@ export function Chat({ onClose }: { onClose?: () => void }) {
   const [recent, setRecent] = useState<Conversation[] | null>(null);
   /** Quantas conversas recentes mostrar: 10, e "Ver mais 10" a cada clique (o servidor só devolve essas). */
   const [recentLimit, setRecentLimit] = useState(10);
+  const [verArquivadas, setVerArquivadas] = useState(false); // aba da lista: Recentes ou Arquivadas
+  const [excluindo, setExcluindo] = useState<Conversation | null>(null); // confirmação da exclusão definitiva
   const listRef = useRef<HTMLDivElement>(null);
   const wanted = useRef<string | null>(null); // evita que uma resposta antiga sobrescreva a conversa escolhida depois
 
@@ -476,8 +479,9 @@ export function Chat({ onClose }: { onClose?: () => void }) {
 
   // Pede uma a mais que o limite só para saber se há mais conversas
   const loadRecent = useCallback(() => {
-    api<Conversation[]>(`agent/conversations?limit=${recentLimit + 1}`).then(setRecent).catch((e) => setError((e as Error).message));
-  }, [recentLimit]);
+    api<Conversation[]>(`agent/conversations${verArquivadas ? "/archived" : ""}?limit=${recentLimit + 1}`)
+      .then(setRecent).catch((e) => setError((e as Error).message));
+  }, [recentLimit, verArquivadas]);
 
   useEffect(() => {
     if (showRecent) loadRecent();
@@ -692,10 +696,35 @@ export function Chat({ onClose }: { onClose?: () => void }) {
     if (id !== conversation) await open(id);
   }
 
-  async function remove(c: Conversation) {
-    if (!window.confirm(`Apagar a conversa "${c.title ?? "Sem título"}"? As mensagens não voltam.`)) return;
+  function trocarLista(arquivadas: boolean) {
+    if (arquivadas === verArquivadas) return;
+    setRecent(null);
+    setRecentLimit(10);
+    setExcluindo(null);
+    setVerArquivadas(arquivadas);
+  }
+
+  /** Arquivar tira dos Recentes sem apagar nada; recuperar devolve. */
+  async function arquivar(c: Conversation, acao: "archive" | "restore") {
+    setExcluindo(null);
     try {
-      await api(`agent/conversations/${c.id}`, { method: "DELETE" });
+      const nova = await api<Conversation>(`agent/conversations/${c.id}/${acao}`, { method: "POST" });
+      setRecent((list) => list?.filter((x) => x.id !== c.id) ?? null);
+      if (c.id === conversation) {
+        if (acao === "archive") await open(null);
+        else setConv(nova);
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  /** O dono exclui de vez; quem participa só sai da conversa. */
+  async function remove(c: Conversation) {
+    setExcluindo(null);
+    try {
+      if (c.mine) await api(`agent/conversations/${c.id}`, { method: "DELETE" });
+      else await api(`agent/conversations/${c.id}/leave`, { method: "POST" });
       setRecent((list) => list?.filter((x) => x.id !== c.id) ?? null);
       if (c.id === conversation) await open(null);
     } catch (err) {
@@ -726,7 +755,7 @@ export function Chat({ onClose }: { onClose?: () => void }) {
           </span>
         ))}
         <button
-          onClick={() => { setShowRecent((s) => !s); setShowSharing(false); setRecentLimit(10); }}
+          onClick={() => { setShowRecent((s) => !s); setShowSharing(false); setRecentLimit(10); setExcluindo(null); trocarLista(false); }}
           className={`rounded-md p-1 hover:bg-raised hover:text-ink ${showRecent ? "bg-accent-soft text-accent" : "text-muted"}`}
           title="Recentes"
           aria-label="Conversas recentes"
@@ -756,12 +785,19 @@ export function Chat({ onClose }: { onClose?: () => void }) {
         )}
         {showRecent && (
           <div className="thin-scroll absolute inset-0 z-10 overflow-y-auto bg-panel px-2 py-3" aria-label="Conversas recentes">
-            <p className="px-2 pb-2 text-[10px] font-semibold uppercase tracking-wider text-faint">Recentes</p>
+            <div className="flex gap-1 px-1 pb-2" role="tablist" aria-label="Lista de conversas">
+              {([false, true] as const).map((arq) => (
+                <button key={String(arq)} role="tab" aria-selected={verArquivadas === arq} onClick={() => trocarLista(arq)}
+                  className={`rounded-md px-2 py-1 text-[10px] font-semibold uppercase tracking-wider ${verArquivadas === arq ? "bg-accent-soft text-accent" : "text-faint hover:bg-raised"}`}>
+                  {arq ? "Arquivadas" : "Recentes"}
+                </button>
+              ))}
+            </div>
             {recent === null && <p className="px-2 text-sm text-faint">Carregando…</p>}
-            {recent?.length === 0 && <p className="px-2 text-sm text-faint">Nenhuma conversa ainda.</p>}
+            {recent?.length === 0 && <p className="px-2 text-sm text-faint">{verArquivadas ? "Nenhuma conversa arquivada." : "Nenhuma conversa ainda."}</p>}
             <ul className="space-y-0.5">
               {recent?.slice(0, recentLimit).map((c) => (
-                <li key={c.id} className="group flex items-center gap-1">
+                <li key={c.id} className="group flex flex-wrap items-center gap-1">
                   <button
                     onClick={() => pick(c.id)}
                     aria-current={c.id === conversation ? "true" : undefined}
@@ -775,18 +811,38 @@ export function Chat({ onClose }: { onClose?: () => void }) {
                     {c.mine && c.visibility !== "PRIVADO" && <span className="shrink-0 text-[11px] text-faint">{VIS_LABEL[c.visibility].toLowerCase()}</span>}
                     {(pending[c.id] || live[c.id] || c.running) && <span className="shrink-0 animate-pulse text-[11px] text-accent" title="Resposta em andamento">respondendo…</span>}
                     {!c.running && !live[c.id] && c.unread && c.id !== conversation && <span className="shrink-0 rounded-full bg-accent px-1.5 text-[10px] font-medium text-accent-ink" title="Resposta nova não lida">nova</span>}
-                    <span className="shrink-0 text-[11px] text-faint">{when(c.lastMessageAt)}</span>
+                    <span className="shrink-0 text-[11px] text-faint" title={c.archivedAt ? "Data do arquivamento" : undefined}>
+                      {verArquivadas && c.archivedAt ? `arquivada ${when(c.archivedAt)}` : when(c.lastMessageAt)}
+                    </span>
                   </button>
-                  {c.mine ? (
-                    <button
-                      onClick={() => remove(c)}
-                      className="rounded-md p-1.5 text-faint opacity-60 hover:bg-raised hover:text-danger group-hover:opacity-100"
-                      aria-label={`Apagar conversa ${c.title ?? ""}`}
-                      title="Apagar"
-                    >
-                      <Icon name="trash" className="h-3.5 w-3.5" />
-                    </button>
-                  ) : <span className="w-7" />}
+                  <button
+                    onClick={() => arquivar(c, verArquivadas ? "restore" : "archive")}
+                    className="rounded-md p-1.5 text-faint opacity-60 hover:bg-raised hover:text-accent group-hover:opacity-100"
+                    aria-label={`${verArquivadas ? "Recuperar" : "Arquivar"} conversa ${c.title ?? ""}`}
+                    title={verArquivadas ? "Recuperar" : "Arquivar"}
+                  >
+                    <Icon name={verArquivadas ? "refresh" : "archive"} className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    onClick={() => setExcluindo(c)}
+                    className="rounded-md p-1.5 text-faint opacity-60 hover:bg-raised hover:text-danger group-hover:opacity-100"
+                    aria-label={`${c.mine ? "Excluir" : "Sair da"} conversa ${c.title ?? ""}`}
+                    title={c.mine ? "Excluir" : "Sair da conversa"}
+                  >
+                    <Icon name={c.mine ? "trash" : "close"} className="h-3.5 w-3.5" />
+                  </button>
+                  {excluindo?.id === c.id && (
+                    <div className="w-full rounded-lg border border-danger px-3 py-2 text-xs" role="alertdialog" aria-label={c.mine ? "Confirmar exclusão" : "Confirmar saída"}>
+                      {c.mine
+                        ? <p>Excluir de vez a conversa &quot;{c.title ?? "Sem título"}&quot;? Mensagens e anexos são apagados para todos e <b>não tem como desfazer</b>.</p>
+                        : <p>Sair da conversa &quot;{c.title ?? "Sem título"}&quot;? Ela some da sua lista; só quem é dono pode incluir você de novo.</p>}
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <Button size="sm" variant="danger" onClick={() => remove(c)}>{c.mine ? "Excluir de vez" : "Sair da conversa"}</Button>
+                        {!verArquivadas && <Button size="sm" variant="outline" onClick={() => arquivar(c, "archive")}>Arquivar em vez disso</Button>}
+                        <Button size="sm" variant="outline" onClick={() => setExcluindo(null)}>Cancelar</Button>
+                      </div>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -857,7 +913,14 @@ export function Chat({ onClose }: { onClose?: () => void }) {
         )}
       </div>
 
-      <form onSubmit={send} className="border-t border-line p-3">
+      {conv?.archivedAt && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-line p-3 text-xs text-muted">
+          <span className="min-w-0 flex-1">Conversa arquivada em {new Date(conv.archivedAt).toLocaleDateString("pt-BR")}. Recupere para continuar.</span>
+          <Button size="sm" onClick={() => arquivar(conv, "restore")}>Recuperar</Button>
+          {error && <span className="w-full text-danger">{error}</span>}
+        </div>
+      )}
+      <form onSubmit={send} className={`border-t border-line p-3 ${conv?.archivedAt ? "hidden" : ""}`}>
         {contexts.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-1.5" aria-label="Contexto enviado">
             {contexts.map((c) => {

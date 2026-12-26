@@ -61,7 +61,7 @@ public class AgentController {
                              String author, String authorName, boolean mine, String steps) {}
     public record ConversationDto(String id, String title, String model, OffsetDateTime createdAt, OffsetDateTime lastMessageAt,
                                   String visibility, boolean mine, String ownerName, String channel,
-                                  boolean running, boolean unread) {}
+                                  boolean running, boolean unread, OffsetDateTime archivedAt) {}
     public record SharingDto(String visibility, List<String> emails) {}
     public record SharingRequest(@NotBlank String visibility, @Size(max = 50) List<@Size(max = 255) String> emails) {}
 
@@ -76,11 +76,13 @@ public class AgentController {
     private final WhatsAppGroupRepository grupos;
     private final ModeloService modelos;
     private final ChatDiagStore diagnostico;
+    private final ExclusaoDeConversa exclusao;
 
     public AgentController(ConversationService conversations, AgentClient agent, AttachmentService attachments,
                            CredencialService credenciais, UsuarioService usuarios, WhatsAppGroupRepository grupos,
                            ModeloService modelos, ImageService images, ChatDiagStore diagnostico,
-                           ChatTurnService turnos, ChatTurnStore turnosStore) {
+                           ChatTurnService turnos, ChatTurnStore turnosStore, ExclusaoDeConversa exclusao) {
+        this.exclusao = exclusao;
         this.turnos = turnos;
         this.turnosStore = turnosStore;
         this.diagnostico = diagnostico;
@@ -99,13 +101,41 @@ public class AgentController {
     @GetMapping("/conversations")
     public List<ConversationDto> list(@AuthenticationPrincipal Jwt jwt, @RequestParam(defaultValue = "40") int limit) {
         String me = owner(jwt);
-        List<AgentConversation> list = conversations.webRecent(me, limit);
+        return lista(conversations.webRecent(me, limit), me);
+    }
+
+    /** O que o usuário arquivou. */
+    @GetMapping("/conversations/archived")
+    public List<ConversationDto> archived(@AuthenticationPrincipal Jwt jwt, @RequestParam(defaultValue = "40") int limit) {
+        String me = owner(jwt);
+        return lista(conversations.webArchived(me, limit), me);
+    }
+
+    @PostMapping("/conversations/{id}/archive")
+    public ConversationDto archive(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
+        return dto(conversations.webArchive(owner(jwt), id), owner(jwt));
+    }
+
+    @PostMapping("/conversations/{id}/restore")
+    public ConversationDto restore(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
+        return dto(conversations.webRestore(owner(jwt), id), owner(jwt));
+    }
+
+    /** "Sair da conversa" (participante). */
+    @PostMapping("/conversations/{id}/leave")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void leave(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
+        conversations.webLeave(owner(jwt), id);
+    }
+
+    private List<ConversationDto> lista(List<AgentConversation> list, String me) {
         Map<String, String> nomes = usuarios.nomes(list.stream().map(AgentConversation::getOwner).filter(Objects::nonNull).toList());
         Map<String, String> grupoPorJid = list.stream().anyMatch(c -> !c.isWeb())
                 ? grupos.findAllByOrderByNameAsc().stream().collect(java.util.stream.Collectors.toMap(
                         WhatsAppGroup::getJid, WhatsAppGroup::getName, (a, b) -> a))
                 : Map.of();
-        return list.stream().map(c -> dto(c, me, nomes, grupoPorJid)).toList();
+        Map<String, OffsetDateTime> arquivadas = conversations.arquivamentos(me);
+        return list.stream().map(c -> dto(c, me, nomes, grupoPorJid, arquivadas)).toList();
     }
 
     /** Conversa nova (reaproveita uma vazia). Só entra nos Recentes depois da 1ª mensagem. */
@@ -141,7 +171,9 @@ public class AgentController {
     @DeleteMapping("/conversations/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
-        conversations.webDelete(owner(jwt), id);
+        String me = owner(jwt);
+        agent.parar(conversations.webOwned(me, id).getConversationId()); // resposta em andamento é interrompida antes
+        conversations.webDelete(me, id);
     }
 
     /** Privado / Compartilhado (com quem) / Público (todos do app). Só o dono vê e muda. */
@@ -206,6 +238,7 @@ public class AgentController {
         AgentConversation c = req.conversation() == null
                 ? conversations.webCurrent(me)
                 : conversations.webAccessible(me, req.conversation());
+        if (conversations.isArchived(c.getConversationId(), me)) throw new com.geomis.common.BusinessException("Esta conversa está arquivada. Recupere-a para continuar.");
 
         String comentario = comentario(req.text());
         if (comentario != null) {
@@ -237,6 +270,8 @@ public class AgentController {
         } catch (ChatTurnStore.EmAndamento e) {
             throw new com.geomis.common.BusinessException(e.getMessage());
         }
+        exclusao.vincular(c.getConversationId(), me, anexos.stream().map(Attachment::getId).toList(),
+                imagens.stream().map(Image::getId).toList());
         return new ChatResponse(null, c.publicId(), false, true);
     }
 
@@ -394,15 +429,12 @@ public class AgentController {
     }
 
     private ConversationDto dto(AgentConversation c, String me) {
-        return dto(c, me, Map.of());
-    }
-
-    private ConversationDto dto(AgentConversation c, String me, Map<String, String> nomes) {
-        return dto(c, me, nomes, Map.of());
+        return dto(c, me, Map.of(), Map.of(), conversations.arquivamentos(me));
     }
 
     /** Conversa do WhatsApp: título = nome do grupo ou "WhatsApp (privado)"; sem isso, a 1ª mensagem. */
-    private ConversationDto dto(AgentConversation c, String me, Map<String, String> nomes, Map<String, String> grupoPorJid) {
+    private ConversationDto dto(AgentConversation c, String me, Map<String, String> nomes, Map<String, String> grupoPorJid,
+                                Map<String, OffsetDateTime> arquivadas) {
         boolean mine = me.equals(c.getOwner());
         String ownerName = mine ? null : nomes.getOrDefault(c.getOwner(), usuarios.nome(c.getOwner()));
         String title = c.getTitle();
@@ -413,7 +445,8 @@ public class AgentController {
         }
         return new ConversationDto(c.publicId(), title, c.getModelAlias(), c.getCreatedAt(), c.getLastMessageAt(),
                 c.getVisibilidade(), mine, ownerName, c.isWeb() ? ToolCatalog.CHANNEL_WEB : ToolCatalog.CHANNEL_WHATSAPP,
-                turnosStore.running(c.getConversationId()), turnosStore.unread(c.getConversationId(), me));
+                turnosStore.running(c.getConversationId()), turnosStore.unread(c.getConversationId(), me),
+                arquivadas.get(c.getConversationId()));
     }
 
     private static String owner(Jwt jwt) {

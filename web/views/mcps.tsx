@@ -50,6 +50,9 @@ function Pager({ cur, pages, total, onChange }: { cur: number; pages: number; to
   );
 }
 
+/** Null = a conversa foi excluída: ficam só os metadados. */
+const origem = (id: string | null) => (!id ? "conversa excluída" : id.startsWith("web:") ? "painel" : "WhatsApp");
+
 export function McpsView() {
   const [servers, setServers] = useState<McpServer[]>([]);
   const [tools, setTools] = useState<Tool[]>([]);
@@ -261,7 +264,7 @@ export function McpsView() {
                   <span className="font-mono text-xs text-faint">#{a.id}</span>
                   <span className="font-mono text-xs">{a.toolKey}</span>
                   <Badge tone={STATUS_TONE[a.status] ?? "neutral"}>{{ pending: "aguardando", approved: "aprovada", denied: "recusada", expired: "expirada" }[a.status] ?? a.status}</Badge>
-                  <span className="ml-auto text-[11px] text-faint">{a.conversationId.startsWith("web:") ? "painel" : "WhatsApp"} · {fmt(a.createdAt)}{a.status === "pending" && ` · expira ${fmt(a.expiresAt)}`}</span>
+                  <span className="ml-auto text-[11px] text-faint">{origem(a.conversationId)} · {fmt(a.createdAt)}{a.status === "pending" && ` · expira ${fmt(a.expiresAt)}`}</span>
                 </div>
                 {a.summary && <p className="mt-2 whitespace-pre-line text-xs font-medium">{a.summary}</p>}
                 <pre className="thin-scroll mt-2 max-h-40 overflow-auto rounded-lg bg-raised p-2 font-mono text-[11px]">{a.args}</pre>
@@ -294,7 +297,7 @@ export function McpsView() {
                     <td className="whitespace-nowrap px-3 py-2 text-faint">{fmt(e.createdAt)}</td>
                     <td className="px-3 py-2 font-mono">{e.toolKey}</td>
                     <td className="px-3 py-2"><Badge tone={STATUS_TONE[e.status] ?? "neutral"}>{e.status}</Badge></td>
-                    <td className="whitespace-nowrap px-3 py-2 text-faint">{e.conversationId.startsWith("web:") ? "painel" : "WhatsApp"}{e.model ? ` · ${e.model}` : ""}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-faint">{origem(e.conversationId)}{e.model ? ` · ${e.model}` : ""}</td>
                     <td className="max-w-md px-3 py-2"><span className="text-muted">{e.args}</span>{e.result && <> <span className="text-faint">→</span> {e.result}</>}</td>
                   </tr>
                 ))}

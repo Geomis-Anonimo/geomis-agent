@@ -150,6 +150,8 @@ public class Sondas {
     public void limpar() {
         try {
             Retencao.Cortes c = Retencao.cortes(Instant.now(), (long) config.num("ret_bruto_dias"), (long) config.num("ret_min_dias"), (long) config.num("ret_hora_dias"));
+            // só o bruto e o por minuto saem aqui: o agregado por hora é do job de limpeza (dry-run e contagens, REGRAS.md 25)
+            c = new Retencao.Cortes(c.bruto(), c.minuto(), Instant.EPOCH);
             int n = infra.apagar(c) + iaStoreApagar(c);
             if (n > 0) log.info("Métricas: {} linhas antigas apagadas", n);
         } catch (RuntimeException e) {

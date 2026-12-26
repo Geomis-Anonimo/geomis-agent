@@ -108,6 +108,7 @@ class MultiusuarioIntegracaoTest {
     @Autowired SettingsService settings;
     @Autowired LembreteRepository lembretes;
     @Autowired ConversationService conversas;
+    @Autowired List<com.geomis.command.Command> comandos;
     @Autowired UsuarioService usuarios;
     @Autowired ModeloService modelos;
     @Autowired ToolCatalog catalogo;
@@ -308,12 +309,115 @@ class MultiusuarioIntegracaoTest {
         assertEquals(200, lista.statusCode());
         assertTrue(lista.body().contains("\"channel\":\"whatsapp\"") && lista.body().contains(publicId));
 
-        // apagar: some a conversa e as mensagens; o registro de ferramentas fica
+        // excluir: some a conversa, as mensagens e o que só existia por causa dela
         jdbc.update("INSERT INTO tool_event (conversation_id, tool_key, status, owner) VALUES (?, 'geomis__x', 'ok', ?)", jid, ADMIN);
         conversas.webDelete(ADMIN, publicId);
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM agent_conversation WHERE conversation_id = ?", Integer.class, jid));
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM conversation_message WHERE conversation_id = ?", Integer.class, jid));
-        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM tool_event WHERE conversation_id = ?", Integer.class, jid));
+        assertEquals(0, contar("agent_conversation", jid));
+        assertEquals(0, contar("conversation_message", jid));
+        assertEquals(0, contar("tool_event", jid));
+    }
+
+    private int contar(String tabela, String conversa) {
+        return jdbc.queryForObject("SELECT count(*) FROM " + tabela + " WHERE conversation_id = ?", Integer.class, conversa);
+    }
+
+    @Test
+    void arquivarListarRecuperarEExcluirSoOsProprios() throws Exception {
+        usuarioAna();
+        AgentConversation c = Atual.como(ADMIN, () -> conversas.webCreate(ADMIN));
+        String cid = c.getConversationId();
+        String id = c.publicId();
+        Atual.como(ADMIN, () -> { conversas.append(cid, "user", "para arquivar", "claude", null, ADMIN); return null; });
+        conversas.setVisibility(ADMIN, id, "COMPARTILHADO", List.of(ANA));
+
+        // arquivar vale só para quem arquivou
+        assertEquals(200, post("/api/agent/conversations/" + id + "/archive", token(ANA)).statusCode());
+        assertTrue(conversas.webRecent(ANA, 500).stream().noneMatch(x -> x.publicId().equals(id)));
+        assertTrue(conversas.webRecent(ADMIN, 500).stream().anyMatch(x -> x.publicId().equals(id)), "o dono continua vendo");
+        assertTrue(get("/api/agent/conversations/archived", token(ANA)).body().contains(id));
+        assertFalse(get("/api/agent/conversations/archived", token(ADMIN)).body().contains(id));
+        assertEquals(200, post("/api/agent/conversations/" + id + "/restore", token(ANA)).statusCode());
+
+        assertEquals(200, post("/api/agent/conversations/" + id + "/archive", token(ADMIN)).statusCode());
+        assertTrue(conversas.webRecent(ADMIN, 500).stream().noneMatch(x -> x.publicId().equals(id)));
+        assertTrue(conversas.webRecent(ANA, 500).stream().anyMatch(x -> x.publicId().equals(id)), "a participante continua vendo");
+        assertNotEquals(id, Atual.como(ADMIN, () -> conversas.webCurrent(ADMIN)).publicId());
+        assertTrue(get("/api/agent/conversations/archived", token(ADMIN)).body().contains(id));
+        assertFalse(get("/api/agent/conversations/archived", token(ANA)).body().contains(id), "arquivadas são só as próprias");
+        assertNotNull(conversas.arquivamentos(ADMIN).get(cid));
+        // fala de outra pessoa não desarquiva a conversa do dono
+        conversas.append(cid, "user", "da participante", "claude", null, ANA);
+        assertTrue(conversas.isArchived(cid, ADMIN));
+        assertEquals(2, contar("conversation_message", cid), "arquivar não apaga nada");
+        assertTrue(get("/api/agent/conversations/" + id + "/messages", token(ADMIN)).body().contains("para arquivar"));
+
+        assertEquals(200, post("/api/agent/conversations/" + id + "/restore", token(ADMIN)).statusCode());
+        assertTrue(conversas.webRecent(ADMIN, 500).stream().anyMatch(x -> x.publicId().equals(id)));
+
+        assertThrows(BusinessException.class, () -> conversas.webDelete(ANA, id));
+        conversas.webArchive(ADMIN, id);
+        conversas.webDelete(ADMIN, id);
+        assertEquals(0, contar("agent_conversation", cid));
+        assertEquals(0, contar("conversation_message", cid));
+        assertEquals(0, contar("agent_conversation_share", cid));
+        // resposta que chega depois da exclusão não vira mensagem órfã
+        conversas.append(cid, "assistant", "tarde demais", null, null);
+        assertEquals(0, contar("conversation_message", cid));
+    }
+
+    @Test
+    void participanteSaiEmVezDeExcluir() throws Exception {
+        usuarioAna();
+        AgentConversation c = Atual.como(ADMIN, () -> conversas.webCreate(ADMIN));
+        String cid = c.getConversationId();
+        String id = c.publicId();
+        Atual.como(ADMIN, () -> { conversas.append(cid, "user", "de saída", "claude", null, ADMIN); return null; });
+        for (String vis : List.of("COMPARTILHADO", "PUBLICO")) {
+            conversas.setVisibility(ADMIN, id, vis, List.of(ANA));
+            assertThrows(BusinessException.class, () -> conversas.webLeave(ADMIN, id), "o dono não sai");
+            assertThrows(BusinessException.class, () -> conversas.webDelete(ANA, id), "só o dono exclui");
+
+            assertEquals(204, post("/api/agent/conversations/" + id + "/leave", token(ANA)).statusCode());
+
+            assertTrue(conversas.webRecent(ANA, 500).stream().noneMatch(x -> x.publicId().equals(id)), vis);
+            assertThrows(BusinessException.class, () -> conversas.webAccessible(ANA, id), vis);
+            assertEquals(404, post("/api/agent/conversations/" + id + "/leave", token(ANA)).statusCode());
+            assertEquals(1, contar("conversation_message", cid), "sair não apaga nada");
+            assertTrue(conversas.webRecent(ADMIN, 500).stream().anyMatch(x -> x.publicId().equals(id)));
+        }
+        // o dono inclui de novo
+        conversas.setVisibility(ADMIN, id, "COMPARTILHADO", List.of(ANA));
+        assertNotNull(conversas.webAccessible(ANA, id));
+        conversas.webDelete(ADMIN, id);
+        assertEquals(0, contar("agent_conversation_usuario", cid));
+    }
+
+    @Test
+    void comandoArquivarConversaDoWhatsapp() {
+        String jid = "5511777770000@s.whatsapp.net";
+        Atual.como(ADMIN, () -> {
+            conversas.getOrCreate(jid);
+            conversas.append(jid, "user", "assunto do zap", "claude", null, ADMIN);
+            return null;
+        });
+        var cmd = comandos.stream().filter(x -> x.name().equals("/arquivar-conversa")).findFirst().orElseThrow();
+        var ctx = new com.geomis.command.Command.Context(jid, "", jid);
+        assertTrue(Atual.como(ANA, () -> cmd.run(ctx)).contains("Não há"), "conversa de outro dono");
+        assertTrue(Atual.como(ADMIN, () -> cmd.run(ctx)).contains("arquivada"));
+        assertTrue(conversas.webArchived(ADMIN, 100).stream().anyMatch(x -> x.getConversationId().equals(jid)));
+        assertTrue(conversas.webRecent(ADMIN, 500).stream().noneMatch(x -> x.getConversationId().equals(jid)));
+        assertTrue(Atual.como(ADMIN, () -> cmd.run(ctx)).contains("Não há"), "já arquivada");
+        // nova mensagem do dono no chat traz a conversa de volta
+        Atual.como(ADMIN, () -> { conversas.append(jid, "user", "voltei", "claude", null, ADMIN); return null; });
+        assertTrue(conversas.webRecent(ADMIN, 500).stream().anyMatch(x -> x.getConversationId().equals(jid)));
+    }
+
+    HttpResponse<String> post(String path, String token) throws Exception {
+        HttpRequest req = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("X-Service-Token", SERVICE)
+                .header("Authorization", "Bearer " + token)
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        return HttpClient.newHttpClient().send(req, HttpResponse.BodyHandlers.ofString());
     }
 
     @Test

@@ -7,6 +7,7 @@ import { useMe } from "@/lib/me";
 import { useShareContext } from "@/lib/workspace";
 import { Badge, Button, Card, Empty, Field, Notice, inputCls, useAction } from "@/components/ui";
 import { Icon } from "@/components/icons";
+import { CartaoLimpeza } from "./limpeza";
 
 /** Módulo Métricas (REGRAS.md 22): fluxo ao vivo, consumo de IA e anomalias. Infraestrutura só para o admin (o backend também confere). */
 
@@ -988,7 +989,7 @@ const PARAMS: { k: string; l: string; d: string }[] = [
   { k: "comercial_fim", l: "Horário comercial: fim", d: "Hora de 1 a 24 (padrão 18)" },
   { k: "ret_bruto_dias", l: "Retenção: bruto (dias)", d: "Padrão 7" },
   { k: "ret_min_dias", l: "Retenção: por minuto (dias)", d: "Padrão 30" },
-  { k: "ret_hora_dias", l: "Retenção: por hora (dias)", d: "Padrão 365" },
+  { k: "ret_hora_dias", l: "Retenção: por hora (dias)", d: "Padrão 180 (máximo 180, mínimo 60)" },
   { k: "claude_limite_sessao", l: "Claude Code: limite da sessão (tokens)", d: "0 = não informado" },
   { k: "claude_limite_semana", l: "Claude Code: limite da semana (tokens)", d: "0 = não informado" },
   { k: "claude_limite_opus", l: "Claude Code: limite do Opus (tokens)", d: "0 = não informado" },
@@ -1049,6 +1050,7 @@ function AbaAjustes() {
           </>
         )}
       </Card>
+      <CartaoLimpeza />
     </div>
   );
 }

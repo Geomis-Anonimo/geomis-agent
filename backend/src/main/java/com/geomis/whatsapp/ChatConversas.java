@@ -4,6 +4,7 @@ import com.geomis.agent.AgentConversation;
 import com.geomis.agent.AgentConversationRepository;
 import com.geomis.agent.ConversationMessage;
 import com.geomis.agent.ConversationMessageRepository;
+import com.geomis.agent.ConversationUsuarioRepository;
 import com.geomis.usuarios.Atual;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -27,10 +28,12 @@ public class ChatConversas {
     private final ChatLinkRepository links;
     private final AgentConversationRepository conversations;
     private final ConversationMessageRepository messages;
+    private final ConversationUsuarioRepository estados;
     private final Map<String, List<String>> ultimasListas = new ConcurrentHashMap<>();
 
     public ChatConversas(ChatLinkRepository links, AgentConversationRepository conversations,
-                         ConversationMessageRepository messages) {
+                         ConversationMessageRepository messages, ConversationUsuarioRepository estados) {
+        this.estados = estados;
         this.links = links;
         this.conversations = conversations;
         this.messages = messages;
@@ -41,7 +44,7 @@ public class ChatConversas {
     public String ativa(String chatJid) {
         return links.findById(chatJid)
                 .map(ChatLink::getConversationId)
-                .filter(id -> conversations.findById(id).filter(c -> dono(c)).isPresent())
+                .filter(id -> conversations.findById(id).filter(c -> dono(c) && !arquivada(c)).isPresent())
                 .orElse(chatJid);
     }
 
@@ -82,7 +85,7 @@ public class ChatConversas {
         }
         if (n < 1 || n > lista.size())
             return "⚠️ Não existe a conversa " + arg + ". Escolha de 1 a " + lista.size() + " (da última /listar-conversas).";
-        Optional<AgentConversation> alvo = conversations.findById(lista.get(n - 1)).filter(ChatConversas::naoNula).filter(c -> dono(c));
+        Optional<AgentConversation> alvo = conversations.findById(lista.get(n - 1)).filter(ChatConversas::naoNula).filter(c -> dono(c) && !arquivada(c));
         if (alvo.isEmpty()) return "⚠️ Essa conversa não existe mais. Envie /listar-conversas de novo.";
         AgentConversation c = alvo.get();
         if (c.getConversationId().equals(chatJid)) {
@@ -100,6 +103,10 @@ public class ChatConversas {
         for (ConversationMessage m : ult)
             sb.append("\n\n").append("user".equals(m.getRole()) ? "Você: " : "Agente: ").append(trecho(m.getContent(), 300));
         return sb.toString();
+    }
+
+    private boolean arquivada(AgentConversation c) {
+        return estados.existsByConversationIdAndEmailAndArchivedAtIsNotNull(c.getConversationId(), c.getOwner());
     }
 
     private static boolean naoNula(AgentConversation c) { return c != null; }

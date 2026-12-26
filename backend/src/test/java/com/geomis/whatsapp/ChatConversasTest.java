@@ -23,7 +23,7 @@ class ChatConversasTest {
     ChatLinkRepository links = mock(ChatLinkRepository.class);
     AgentConversationRepository convs = mock(AgentConversationRepository.class);
     ConversationMessageRepository msgs = mock(ConversationMessageRepository.class);
-    ChatConversas chats = new ChatConversas(links, convs, msgs);
+    ChatConversas chats = new ChatConversas(links, convs, msgs, org.mockito.Mockito.mock(com.geomis.agent.ConversationUsuarioRepository.class));
     Map<String, ChatLink> tabela = new HashMap<>();
     AgentConversation web, zap, outra;
 

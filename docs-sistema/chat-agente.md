@@ -17,16 +17,16 @@ Chat expandido (só desktop, a partir de 768px): o botão ⤢ "Expandir" no cabe
 
 Rolagem durante a resposta: o chat só acompanha o final se você está no final (até ~80 px dele). Se você rola para cima (roda do mouse, toque, teclado ou arrastando a barra), a posição fica parada enquanto a resposta chega e aparece o botão "↓ Nova resposta" no canto do chat; clicar nele, ou rolar de volta até o final, religa o acompanhamento. O crescimento da própria resposta não conta como "saiu do final". Enviar uma mensagem e abrir/trocar de conversa levam ao final. Mudança de altura acima da posição de leitura não move o que você lê. Vale no painel e no PWA.
 
+Arquivar, excluir e sair: na lista de conversas há as abas "Recentes" e "Arquivadas". Todos (dono ou participante) têm Arquivar ou Recuperar, e o arquivamento vale só para quem arquivou. A arquivada abre para leitura, mostra a data e volta a aceitar mensagens ao ser recuperada. O dono tem Excluir, que pede confirmação ("não tem como desfazer", com a opção de arquivar) e apaga de vez a conversa, mensagens, anexos, imagens e mapa de segredos; os registros de ferramentas e aprovações dela ficam só como metadados (ferramenta, quem, quando, resultado). Quem participa tem "Sair da conversa" no lugar de Excluir. Por padrão nenhuma conversa é apagada por idade.
+
 ## Histórico
-O chat não puxa mais para o fim quando a resposta chega em stream e você está lendo mais acima; botão "↓ Nova resposta" religa o acompanhamento.
-Botão Expandir/Recolher no cabeçalho do chat (desktop), com fundo escurecido, Esc e clique fora.
-Erros de limite mapeados por provedor (cota diária × por minuto, limite de uso do Claude com horário de reset, sobrecarga, crédito, erro no meio do stream) e resposta em branco sempre vira aviso ⚠️.
-Resposta do agente em segundo plano com streaming ao vivo, etapas de ferramenta, reconexão, indicadores nos Recentes e tempo limite de segurança. Reentrega depois de falha de SSH no deploy da homologação, sem mudança de comportamento.
+Conversas podem ser arquivadas (por usuário) e recuperadas; o dono exclui de vez, mantendo só metadados das ferramentas, e participantes podem sair.
 
 ## Regras
-Uma resposta por vez em cada conversa; conversas diferentes respondem em paralelo. A geração é do backend: fechar a aba ou trocar de conversa não a interrompe (só o botão Parar). Reconectar usa o último evento recebido, sem duplicar nem pular trechos.
+Uma resposta por vez em cada conversa; conversas diferentes respondem em paralelo. A geração é do backend: fechar a aba ou trocar de conversa não a interrompe (só o botão Parar). Reconectar usa o último evento recebido, sem duplicar nem pular trechos. Arquivar e recuperar valem só para quem pediu; excluir é só do dono; participante apenas sai.
 
 ## Limitações conhecidas
 O texto parcial e as etapas ficam só na memória do backend até o fim do turno (1 hora depois, some da memória): se o backend reiniciar no meio de uma resposta, ela se perde. O indicador "nova" também some num reinício. Durante o stream, o texto mostra marcadores de segredo (<secret_n>) como o modelo escreveu; a resposta final já vem com os valores. DeepSeek e provedor compatível só usam stream quando o painel está acompanhando (no WhatsApp seguem sem stream).
 Painel de uso por provedor (tokens, custo, requisições, limites) ainda não existe.
 Sem o botão "Tentar com outro modelo/provedor" no aviso (o admin com modelo reserva já troca sozinho em limite). O horário de reset só aparece quando o provedor o informa; o percentual usado só na assinatura do Claude.
+Anexos e imagens de uma conversa arquivada continuam saindo após 30 dias. Imagens enviadas antes desta versão não têm ligação com a conversa e saem só pelos 30 dias. Backups antigos guardam conversas excluídas até a rotação. Numa conversa pública, quem saiu só volta se o dono salvar o compartilhamento de novo. O aviso de aprovação no sininho traz um resumo dos dados e só sai pelos 90 dias das notificações.
