@@ -21,8 +21,8 @@ public class MetricasConfig {
         NUMERICAS.put("semanas", new double[]{4, 1, 26});
         NUMERICAS.put("amostras_minimas", new double[]{3, 1, 26});
         NUMERICAS.put("ret_bruto_dias", new double[]{7, 1, 90});
-        NUMERICAS.put("ret_min_dias", new double[]{30, 1, 365});
-        NUMERICAS.put("ret_hora_dias", new double[]{365, 7, 1825});
+        NUMERICAS.put("ret_min_dias", new double[]{30, 1, 180});
+        NUMERICAS.put("ret_hora_dias", new double[]{180, 60, 180});
         NUMERICAS.put("intervalo_aviso_min", new double[]{30, 1, 1440});
         NUMERICAS.put("fechamento_minutos", new double[]{5, 1, 120});
         NUMERICAS.put("resumo_avisos_horas", new double[]{6, 0, 168});

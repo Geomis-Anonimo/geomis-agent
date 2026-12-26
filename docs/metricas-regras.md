@@ -139,10 +139,13 @@ a tela avisa ("a sessão chega a 100% às HH:mm, antes do reset às HH:mm").
 |---|---|
 | bruto (chamadas de IA e amostras de infraestrutura) | 7 dias |
 | agregado por minuto (infraestrutura) | 30 dias |
-| agregado por hora (IA e infraestrutura) | 1 ano |
+| agregado por hora (IA e infraestrutura) | 180 dias (mínimo 60, máximo 180) |
+| anomalias fechadas e seus resumos; execuções da limpeza | 180 dias (máximo) |
 
-A limpeza roda de hora em hora. O uso de IA é agregado por hora (não por minuto): para minuto a minuto vale o bruto de 7 dias.
-Os gráficos e tabelas de IA saem sempre do agregado por hora; a faixa normal sai do agregado por hora (1 ano ≥ 4 semanas).
+Bruto e por minuto saem de hora em hora. O agregado por hora, as anomalias fechadas e as execuções saem pelo job diário de
+limpeza do banco (REGRAS.md 25), que nasce em simulação: até o admin ligar a exclusão real, eles não são apagados. A base das
+anomalias (4 semanas; com o máximo de 26 semanas, usa o que houver em 180 dias) e a média diária cabem no prazo. O uso de IA é agregado por hora (não por minuto): para minuto a minuto vale o bruto de 7 dias.
+Os gráficos e tabelas de IA saem sempre do agregado por hora; a faixa normal sai do agregado por hora (180 dias ≥ 4 semanas).
 
 ## 5. Impacto mínimo
 

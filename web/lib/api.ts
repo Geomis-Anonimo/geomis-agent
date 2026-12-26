@@ -76,6 +76,8 @@ export type Conversation = {
   channel: "web" | "whatsapp";
   /** Resposta do agente em andamento / resposta nova ainda não vista (REGRAS.md 11.5). */
   running?: boolean; unread?: boolean;
+  /** Quando foi arquivada (fora dos Recentes); null = ativa. */
+  archivedAt?: string | null;
 };
 /** role "comment": /apenas-comentario (fica na conversa, o agente não lê). author = e-mail de quem escreveu. */
 export type ChatMessage = {

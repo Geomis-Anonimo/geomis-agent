@@ -117,7 +117,8 @@ webhook (messages.upsert)
 | `/remover-monitoramento <número>` | Desativa a regra (soft delete) |
 | `/definir-grupo-agente` | Define o grupo atual como grupo do agente |
 | `/reiniciar-conversa` | Começa uma conversa nova com o agente (o histórico fica guardado, mas sai do contexto) |
-| `/excluir-conversa confirmar` | Apaga do banco do Geomis a conversa deste chat (mensagens e sessão do Claude; tool_event e tool_approval ficam). Sem `confirmar`, só avisa quantas mensagens seriam apagadas. Não mexe no WhatsApp do celular. A próxima mensagem começa do zero |
+| `/excluir-conversa confirmar` | Exclusão definitiva, do banco do Geomis, da conversa deste chat e de tudo ligado a ela (seção 11.1). Sem `confirmar`, só avisa quantas mensagens seriam apagadas. Não mexe no WhatsApp do celular. A próxima mensagem começa do zero |
+| `/arquivar-conversa` | Arquiva a conversa atual do chat (seção 11.1): sai dos Recentes e continua guardada; recupera no painel |
 | `/definir-modelo <modelo>` | Troca o modelo desta conversa: `sonnet`, `opus`, `fable`, `haiku`, `gpt` ou `claude:<id>` / `openai:<id>` (a ajuda lista os modelos do provedor). O esforço se ajusta ao modelo, com aviso |
 | `/definir-esforco <baixo\|medio\|alto\|extra\|max>` | Troca o esforço (raciocínio) desta conversa, nos modelos que aceitam |
 | `/ver-modelo` | Mostra o modelo e o esforço em uso e se a troca automática está ligada |
@@ -226,7 +227,8 @@ Squad e projeto são achados pelo slug ou pelo nome, sem acento. Comandos de rem
   `agent_attachment`, `evolucao_pedido`, `evolucao_mensagem`, `app_user`, `ai_credential`, `sistema_config`,
   `whatsapp_instancia`, `agent_conversation_share`, `sugestao`, `secret_vault`, `metrica_*` (seção 22),
   `noticia_*` (seção 23: categorias, fontes, notícias, estado por usuário, palavras, avisos e ajustes),
-  `notificacao` (sininho, seção 16).
+  `notificacao` (sininho, seção 16), `limpeza_config`, `limpeza_rodada`, `limpeza_execucao` (seção 25). A classificação e a
+  retenção de cada tabela ficam em `limpeza/Catalogo.java` (tabela nova precisa entrar lá, há teste).
 - **Dono dos dados**: as tabelas de dados do usuário têm a coluna `owner` (e-mail), preenchida pelo Hibernate (seção 19.2).
 - **Não** guardamos todas as mensagens. Só regras, alertas (trecho da mensagem) e IDs enviados.
 - Remoção de regra é soft delete (`active = false`).
@@ -361,11 +363,20 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
   **últimas 30 mensagens** do Postgres como contexto.
 - O que **não** passa de um provedor para outro: chamadas de ferramenta e raciocínio interno. Só o texto.
 - `/reiniciar-conversa` (WhatsApp) não apaga nada: move a marca `context_since`, e o histórico anterior sai do contexto.
-- `/excluir-conversa confirmar` (WhatsApp) apaga de vez a conversa do chat (como o apagar do painel); sem `confirmar` só avisa, sem prazo.
+- `/excluir-conversa confirmar` (WhatsApp) exclui de vez a conversa do chat (como o excluir do painel); sem `confirmar` só avisa, sem prazo. `/arquivar-conversa` arquiva a conversa atual.
 - **Painel: várias conversas, como os "Recentes" do Claude.** Cada conversa tem id `web:<uuid>` e dono (`owner` = e-mail).
   - "Nova" cria outra conversa (reaproveita uma vazia; só entra nos Recentes após a 1ª mensagem).
   - "Recentes" lista as conversas do dono (título = 1ª mensagem); abrir uma continua com o contexto dela.
-  - Apagar remove a conversa e as mensagens; o registro de ferramentas e aprovações fica, para auditoria.
+  - **Arquivar** (soft delete, `agent_conversation.archived_at`): sai dos Recentes (inclusive de quem participa), de
+    `/listar-conversas` e da conversa aberta por padrão, mas continua inteira. Aparece na aba **Arquivadas** (só as
+    próprias, com a data), abre para leitura e não recebe mensagem pelo painel até **Recuperar**. Anexos e imagens seguem
+    a regra própria de 30 dias. Arquivar desliga os chats do WhatsApp ligados a ela (voltam para a conversa própria).
+    A conversa própria de um chat do WhatsApp, se arquivada, volta aos Recentes quando o dono manda nova mensagem nela.
+  - **Excluir** = exclusão definitiva, sem volta (o painel confirma e oferece arquivar): mensagens, anexos, imagens,
+    compartilhamentos, mapa de segredos, ligação com o WhatsApp, chamadas de ferramenta, aprovações e envios já resolvidos
+    daquela conversa (envio ainda agendado fica, sem a ligação). Um caminho só: `agent/ExclusaoDeConversa`. Resposta em
+    andamento é interrompida e, se chegar depois, não é gravada. Métricas de IA não guardam texto e ficam.
+  - Só o dono arquiva, recupera e exclui (de outro dono = 404).
   - O navegador só vê o uuid; o backend confere o dono em toda rota (conversa de outro dono = 404).
   - Com vários usuários, cada um tem as próprias conversas; quem mais vê e escreve depende da visibilidade (seção 19.4).
 - **Conversas do WhatsApp no painel.** Toda conversa tem `public_id` (uuid; nas `web:` é o próprio uuid), que é o id que o
@@ -375,7 +386,7 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
     no canal `web` (Markdown do painel, ferramentas do canal web) e **nada é enviado ao WhatsApp**. Ao voltar ao WhatsApp,
     o contexto inclui o que foi dito no painel. O canal vem de quem escreve (`AgentClient.chat(..., channel)`), não do id.
   - Só o dono vê e mexe: conversa do WhatsApp nunca é compartilhada nem pública, e de outro dono = 404.
-  - Apagar segue a regra das conversas do app (pede confirmação; o registro de ferramentas e aprovações fica).
+  - Arquivar, recuperar e excluir seguem a regra das conversas do app.
 - **Continuar uma conversa pelo WhatsApp.** Tabela `whatsapp_chat_link` (chat → conversa ativa); sem linha, o chat usa a conversa
   própria (id = JID), como sempre.
   - `/listar-conversas`: as 10 conversas mais recentes do dono (app e WhatsApp), numeradas, com título, data, origem e trecho
@@ -1145,7 +1156,7 @@ Detalhes, fórmulas e limitações em [`docs/metricas-regras.md`](docs/metricas-
    - **Cascata Banco → API → Cliente** (início com até 10 min de diferença): um problema só, com a gravidade do item mais grave e um aviso só (salvo item mais grave que os já avisados).
    - **Detalhe**: métrica, valor atual, faixa esperada, direção, base (estatística ou limite fixo), datas comparáveis, base fraca, feriado, gravidade, início, fim e duração. "Silenciar 1 h" e "Criar tarefa" (board de Tarefas). O contador separa críticos e avisos.
 8. **Avisos**: evento **Métricas** em Configurações → Notificações (Discord, WhatsApp, Push do dono). Crítico avisa na hora (no máximo um a cada 30 min por anomalia). Aviso não notifica um por um: entra num resumo, no máximo um a cada 6 h (configurável; 0 = só na tela). **A detecção roda dentro da API e grava no banco**: com a API ou o banco fora do ar, nada é registrado nem avisado; isso exige monitor externo (item 13). Com o WhatsApp desconectado, o aviso só chega pelos outros canais (Push, Discord).
-9. **Retenção** (configurável): bruto 7 dias, agregado por minuto 30 dias, agregado por hora 1 ano. O uso de IA é agregado só por hora.
+9. **Retenção** (configurável, máximo 180 dias): bruto 7 dias, agregado por minuto 30 dias, agregado por hora 180 dias (mínimo 60). O uso de IA é agregado só por hora. Bruto e por minuto saem de hora em hora; o agregado por hora e as anomalias fechadas saem pelo job de limpeza (seção 25).
 10. **Claude Code** (admin, estimativa): soma os tokens dos registros locais (`~/.claude/projects` ou `CLAUDE_CODE_LOGS_DIR`); sessão de 5 h (reset = primeira mensagem + 5 h), semana e Opus com limites e reset semanal informados pelo dono; sem acesso à pasta, "sem dados" com o motivo.
 11. **Gráficos** em SVG/CSS próprios, sem biblioteca; animação respeita `prefers-reduced-motion`. Visual segue a referência aprovada (blocos de ícone, trilhas de circuito, abas segmentadas) só com as variáveis de tema: saudável = acento, aviso = âmbar, crítico = vermelho, nunca verde (detalhe em `docs/metricas-regras.md` seção 7). Dados no banco: tabelas `metrica_*` (migrações V27 e V34).
 12. **Teste**: coleta, custo, faixa/anomalia, isolamento, retenção e SQL em `backend/src/test/.../metricas/**` (o de banco usa Postgres via Docker e é pulado sem Docker) e `agent/test/usage.test.ts`.
@@ -1202,3 +1213,18 @@ Detalhes em [`docs/devops-regras.md`](docs/devops-regras.md). Resumo das regras:
 29. **Valores**: o pedido (inclusive o valor novo de Secret) vive **só na memória** do Geomis e da Ponte, até aplicar ou expirar; nunca em banco, log, auditoria, histórico, lista nem resultado de ferramenta. Se o backend reiniciar, a pendente é refeita. Diff de Secret: chave, `••••` e tamanhos; a Ponte não compara com o valor atual (não serve para adivinhar).
 30. **Janela**: escrita só dentro dela; fora, as pendentes expiram e nada é aplicado. Um patch já enviado termina e o resultado é aceito mesmo com a janela fechada (única chamada da Ponte aceita fora dela).
 31. **Histórico, desfazer e auditoria**: telas Propostas e Histórico (quem pediu e por onde, quem aprovou e por qual canal, quando, recurso, diff mascarado, hash, rollout). "Desfazer" cria **nova proposta** com o inverso (mesmo fluxo); não existe para Secret, reinício nem quando o valor antigo parece segredo. Auditoria no Geomis (`k8s_auditoria`) e no arquivo da Ponte, sem valores. Tabela `k8s_proposta` (V32). Testes: `EscritaServiceTest`, `JdbcClusterStoreTest`, `ponte-k8s/test/escrita.test.ts`.
+
+## 25. Retenção de dados e limpeza do banco
+
+Guardar só o necessário. Código em `backend/.../limpeza/**` e `web/views/limpeza.tsx` (migração V35).
+
+1. **Job diário** às 03:30 (America/Sao_Paulo; horário em Métricas → Ajustes → Limpeza do banco). Se o servidor estava desligado, roda quando subir; execução que caiu no meio é refeita. Uma por vez.
+2. **Nasce em simulação (dry-run)**: conta quantas linhas sairiam e não apaga. A exclusão real só vale depois que o admin liga. "Simular agora" nunca apaga; "Apagar agora" só existe com a exclusão real ligada.
+3. **Exclusão definitiva** (`DELETE`) em lotes de 5.000 linhas, cada lote na própria transação, com pausa curta; depois `VACUUM (ANALYZE)` nas tabelas mexidas. Idempotente.
+4. **Logs: 90 dias**, por tabela (mínimo 7): `tool_event`, `tool_approval` (só decididas), `monitor_alert`, `lembrete_disparo`, `notificacao`, `agent_sent_message`, `agent_scheduled_message` (menos pendentes), `evolucao_mensagem` (só pedidos aprovados ou rejeitados; o pedido fica), `k8s_auditoria`, `k8s_proposta` (só decididas), `auth_session` (só expiradas ou revogadas).
+5. **Métricas: no máximo 180 dias**: agregados por hora (`metrica_agregado`, `metrica_ia_hora`; parâmetro "Retenção: por hora"), anomalias fechadas com os resumos de avisos e as execuções do próprio job. Bruto (7 d) e por minuto (30 d) seguem na limpeza de hora em hora (seção 22).
+6. **Regras próprias, mantidas**: anexos e imagens do chat (30 dias), códigos de login (1 dia), notícias (30 dias; favoritas nunca).
+7. **Conversas**: o job só exclui por idade se o admin ligar (padrão 0 = nunca), separadamente para ativas (dias sem mensagem) e arquivadas (dias desde o arquivamento). Vale para as de todos os usuários, pelo mesmo caminho do Excluir (seção 11.1).
+8. **Nunca apagado pelo job** (`Catalogo.PROTEGIDAS`, o job recusa): Documentos e versões dos READMEs de Sistema/Módulos, tarefas, squads, projetos, empresas, lembretes, sites, regras de monitoramento, MCPs e permissões, clusters, pedidos de evolução, sugestões, notícias, configurações, usuários, senhas e chaves. Há teste que falha se o job tocar nelas.
+9. **Registro**: só contagens (item, linhas apagadas ou simuladas, duração, tipo do erro). Falha gera aviso ao admin pelo evento **Métricas**. A tela mostra as últimas execuções e o inventário (tabela, classe, linhas, tamanho, coluna de data, retenção e o que cresce sem limite). Só admin (`/api/metricas/limpeza/**`).
+10. **Backups**: a exclusão é definitiva no banco, mas os backups antigos guardam os dados até a rotação deles (30 dias, seção 17).

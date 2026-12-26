@@ -41,7 +41,7 @@ public class ChatConversas {
     public String ativa(String chatJid) {
         return links.findById(chatJid)
                 .map(ChatLink::getConversationId)
-                .filter(id -> conversations.findById(id).filter(c -> dono(c)).isPresent())
+                .filter(id -> conversations.findById(id).filter(c -> dono(c) && !c.isArchived()).isPresent())
                 .orElse(chatJid);
     }
 
@@ -82,7 +82,7 @@ public class ChatConversas {
         }
         if (n < 1 || n > lista.size())
             return "⚠️ Não existe a conversa " + arg + ". Escolha de 1 a " + lista.size() + " (da última /listar-conversas).";
-        Optional<AgentConversation> alvo = conversations.findById(lista.get(n - 1)).filter(ChatConversas::naoNula).filter(c -> dono(c));
+        Optional<AgentConversation> alvo = conversations.findById(lista.get(n - 1)).filter(ChatConversas::naoNula).filter(c -> dono(c) && !c.isArchived());
         if (alvo.isEmpty()) return "⚠️ Essa conversa não existe mais. Envie /listar-conversas de novo.";
         AgentConversation c = alvo.get();
         if (c.getConversationId().equals(chatJid)) {

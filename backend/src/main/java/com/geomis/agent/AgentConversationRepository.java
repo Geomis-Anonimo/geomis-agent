@@ -14,7 +14,7 @@ public interface AgentConversationRepository extends JpaRepository<AgentConversa
      * Recentes do painel: as conversas do usuário, as compartilhadas com ele e as públicas.
      * Só conversas com mensagem, a mais nova primeiro. As do WhatsApp (id sem "web:") entram só para o próprio dono.
      */
-    @Query("select c from AgentConversation c where c.lastMessageAt is not null and ("
+    @Query("select c from AgentConversation c where c.lastMessageAt is not null and c.archivedAt is null and ("
             + "(c.conversationId like 'web:%' and (c.owner = :email or c.visibilidade = 'PUBLICO' or "
             + "(c.visibilidade = 'COMPARTILHADO' and exists (select 1 from ConversationShare s "
             + "where s.conversationId = c.conversationId and s.email = :email)))) "
@@ -26,7 +26,7 @@ public interface AgentConversationRepository extends JpaRepository<AgentConversa
 
     /** Só as do próprio usuário (a conversa que o painel abre sem escolha). */
     @Query("select c from AgentConversation c where c.conversationId like 'web:%' and c.lastMessageAt is not null "
-            + "and c.owner = :owner order by c.lastMessageAt desc")
+            + "and c.archivedAt is null and c.owner = :owner order by c.lastMessageAt desc")
     List<AgentConversation> minhasRecentes(String owner, Pageable page);
 
     /** Conversa vazia que o dono já abriu: reaproveitada em vez de criar outra. */
@@ -37,8 +37,12 @@ public interface AgentConversationRepository extends JpaRepository<AgentConversa
     /** Última conversa mexida (para herdar o modelo escolhido). */
     Optional<AgentConversation> findFirstByOwnerOrderByUpdatedAtDesc(String owner);
 
-    /** Conversas do dono (do app e do WhatsApp) com mensagem, a mais recente primeiro. */
-    @Query("select c from AgentConversation c where c.lastMessageAt is not null and c.owner = :owner "
+    /** Arquivadas do próprio usuário (do app e do WhatsApp), a arquivada por último primeiro. */
+    @Query("select c from AgentConversation c where c.archivedAt is not null and c.owner = :owner order by c.archivedAt desc")
+    List<AgentConversation> arquivadas(String owner, Pageable page);
+
+    /** Conversas do dono (do app e do WhatsApp) com mensagem, sem as arquivadas, a mais recente primeiro. */
+    @Query("select c from AgentConversation c where c.lastMessageAt is not null and c.archivedAt is null and c.owner = :owner "
             + "order by c.lastMessageAt desc")
     List<AgentConversation> minhasConversas(String owner, Pageable page);
 }

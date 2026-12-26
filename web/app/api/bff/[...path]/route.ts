@@ -28,7 +28,9 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["GET", /^agent\/defaults$/],
   ["PUT", /^agent\/defaults$/],
   ["POST", /^agent\/(chat|attachments|images)$/],
-  ["GET", /^agent\/conversations(\/current)?$/],
+  ["GET", /^agent\/conversations(\/(current|archived))?$/],
+  // arquivar e recuperar (só o dono; conferido no backend)
+  ["POST", new RegExp(`^agent/conversations/${UUID}/(archive|restore)$`)],
   ["POST", /^agent\/conversations$/],
   ["POST", new RegExp(`^agent/conversations/${UUID}/stop$`)],
   ["GET", new RegExp(`^agent/conversations/${UUID}(/messages|/model|/sharing|/turn)?$`)],
@@ -138,6 +140,10 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["PUT", /^metricas\/(ia\/precos|config)$/],
   ["POST", /^metricas\/ia\/precos\/remover$/],
   ["POST", new RegExp(`^metricas/anomalias/${ID}/(silenciar|tarefa)$`)],
+  // limpeza do banco (REGRAS.md 25): só o admin (conferido no backend)
+  ["GET", /^metricas\/limpeza(\/inventario)?$/],
+  ["PUT", /^metricas\/limpeza$/],
+  ["POST", /^metricas\/limpeza\/(simular|executar)$/],
   // notícias (REGRAS.md 23): leitura, lida e favorita são de cada usuário; categorias, fontes, palavras e ajustes o backend só aceita do admin
   ["GET", /^noticias$/],
   ["GET", /^noticias\/(resumo|nao-lidas|previa)$/],
@@ -178,7 +184,7 @@ const STREAM = new RegExp(`^agent/conversations/${UUID}/stream$`);
 const STREAM_TIMEOUT_MS = 5 * 60_000;
 
 /** Chat e ações que podem chamar MCP/GitHub demoram mais. */
-const SLOW = /^(agent\/(chat|attachments|images)|approvals\/\d+\/approve|mcp\/servers(\/\d+\/refresh)?|sites\/[a-z0-9-]{1,40}\/versao|notifications\/test|lembretes\/\d+\/testar|devops\/clusters\/\d+\/propostas|devops\/propostas\/\d+\/(aprovar|desfazer))$/;
+const SLOW = /^(agent\/(chat|attachments|images)|approvals\/\d+\/approve|mcp\/servers(\/\d+\/refresh)?|sites\/[a-z0-9-]{1,40}\/versao|notifications\/test|lembretes\/\d+\/testar|devops\/clusters\/\d+\/propostas|devops\/propostas\/\d+\/(aprovar|desfazer)|metricas\/limpeza\/(simular|executar))$/;
 
 /** Parâmetros de query aceitos (qualquer outro é descartado). */
 const QUERY: Record<string, RegExp> = {

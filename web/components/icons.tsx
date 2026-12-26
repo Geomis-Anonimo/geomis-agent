@@ -30,6 +30,7 @@ const P: Record<string, string> = {
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M20 20l-4-4",
   send: "M4 12 20 4l-6 16-3-7z",
   external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
+  archive: "M3 4h18v4H3zM5 8v12h14V8M9 12h6",
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
   edit: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4",
   refresh: "M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4",

@@ -79,6 +79,22 @@ public class GeneralCommands {
     }
 
     @Bean
+    Command arquivarConversa(ConversationService conversations) {
+        return new Command() {
+            public String name() { return "/arquivar-conversa"; }
+            public String description() {
+                return "Arquiva a conversa atual: sai dos Recentes, mas continua guardada (recupere no painel, em Arquivadas)";
+            }
+            public String run(Context ctx) {
+                if (!conversations.archiveChat(ctx.conversationId())) return "⚠️ Não há conversa para arquivar.";
+                return "✅ Conversa arquivada. Para recuperar, abra o painel em Recentes → Arquivadas."
+                        + "\nSe você mandar outra mensagem nesta mesma conversa do chat, ela volta para os Recentes "
+                        + "(para começar outro assunto: /reiniciar-conversa).";
+            }
+        };
+    }
+
+    @Bean
     Command listarConversas(ChatConversas chats) {
         return new Command() {
             public String name() { return "/listar-conversas"; }

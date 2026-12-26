@@ -61,7 +61,7 @@ public class AgentController {
                              String author, String authorName, boolean mine, String steps) {}
     public record ConversationDto(String id, String title, String model, OffsetDateTime createdAt, OffsetDateTime lastMessageAt,
                                   String visibility, boolean mine, String ownerName, String channel,
-                                  boolean running, boolean unread) {}
+                                  boolean running, boolean unread, OffsetDateTime archivedAt) {}
     public record SharingDto(String visibility, List<String> emails) {}
     public record SharingRequest(@NotBlank String visibility, @Size(max = 50) List<@Size(max = 255) String> emails) {}
 
@@ -76,11 +76,13 @@ public class AgentController {
     private final WhatsAppGroupRepository grupos;
     private final ModeloService modelos;
     private final ChatDiagStore diagnostico;
+    private final ExclusaoDeConversa exclusao;
 
     public AgentController(ConversationService conversations, AgentClient agent, AttachmentService attachments,
                            CredencialService credenciais, UsuarioService usuarios, WhatsAppGroupRepository grupos,
                            ModeloService modelos, ImageService images, ChatDiagStore diagnostico,
-                           ChatTurnService turnos, ChatTurnStore turnosStore) {
+                           ChatTurnService turnos, ChatTurnStore turnosStore, ExclusaoDeConversa exclusao) {
+        this.exclusao = exclusao;
         this.turnos = turnos;
         this.turnosStore = turnosStore;
         this.diagnostico = diagnostico;
@@ -99,7 +101,27 @@ public class AgentController {
     @GetMapping("/conversations")
     public List<ConversationDto> list(@AuthenticationPrincipal Jwt jwt, @RequestParam(defaultValue = "40") int limit) {
         String me = owner(jwt);
-        List<AgentConversation> list = conversations.webRecent(me, limit);
+        return lista(conversations.webRecent(me, limit), me);
+    }
+
+    /** Arquivadas do próprio usuário. */
+    @GetMapping("/conversations/archived")
+    public List<ConversationDto> archived(@AuthenticationPrincipal Jwt jwt, @RequestParam(defaultValue = "40") int limit) {
+        String me = owner(jwt);
+        return lista(conversations.webArchived(me, limit), me);
+    }
+
+    @PostMapping("/conversations/{id}/archive")
+    public ConversationDto archive(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
+        return dto(conversations.webArchive(owner(jwt), id), owner(jwt));
+    }
+
+    @PostMapping("/conversations/{id}/restore")
+    public ConversationDto restore(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
+        return dto(conversations.webRestore(owner(jwt), id), owner(jwt));
+    }
+
+    private List<ConversationDto> lista(List<AgentConversation> list, String me) {
         Map<String, String> nomes = usuarios.nomes(list.stream().map(AgentConversation::getOwner).filter(Objects::nonNull).toList());
         Map<String, String> grupoPorJid = list.stream().anyMatch(c -> !c.isWeb())
                 ? grupos.findAllByOrderByNameAsc().stream().collect(java.util.stream.Collectors.toMap(
@@ -141,7 +163,9 @@ public class AgentController {
     @DeleteMapping("/conversations/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
-        conversations.webDelete(owner(jwt), id);
+        String me = owner(jwt);
+        agent.parar(conversations.webOwned(me, id).getConversationId()); // resposta em andamento é interrompida antes
+        conversations.webDelete(me, id);
     }
 
     /** Privado / Compartilhado (com quem) / Público (todos do app). Só o dono vê e muda. */
@@ -206,6 +230,7 @@ public class AgentController {
         AgentConversation c = req.conversation() == null
                 ? conversations.webCurrent(me)
                 : conversations.webAccessible(me, req.conversation());
+        if (c.isArchived()) throw new com.geomis.common.BusinessException("Esta conversa está arquivada. Recupere-a para continuar.");
 
         String comentario = comentario(req.text());
         if (comentario != null) {
@@ -237,6 +262,8 @@ public class AgentController {
         } catch (ChatTurnStore.EmAndamento e) {
             throw new com.geomis.common.BusinessException(e.getMessage());
         }
+        exclusao.vincular(c.getConversationId(), me, anexos.stream().map(Attachment::getId).toList(),
+                imagens.stream().map(Image::getId).toList());
         return new ChatResponse(null, c.publicId(), false, true);
     }
 
@@ -413,7 +440,8 @@ public class AgentController {
         }
         return new ConversationDto(c.publicId(), title, c.getModelAlias(), c.getCreatedAt(), c.getLastMessageAt(),
                 c.getVisibilidade(), mine, ownerName, c.isWeb() ? ToolCatalog.CHANNEL_WEB : ToolCatalog.CHANNEL_WHATSAPP,
-                turnosStore.running(c.getConversationId()), turnosStore.unread(c.getConversationId(), me));
+                turnosStore.running(c.getConversationId()), turnosStore.unread(c.getConversationId(), me),
+                c.getArchivedAt());
     }
 
     private static String owner(Jwt jwt) {

@@ -33,10 +33,15 @@ public class ConversationService {
     private final AgentDefaultRepository defaults;
     private final ModelCatalog.Choice defaultChoice;
     private final Optional<ModelCatalog.Choice> fallback;
+    private final ExclusaoDeConversa exclusao;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     public ConversationService(AgentConversationRepository conversations, ConversationMessageRepository messages,
                                ConversationShareRepository shares, UsuarioService usuarios, AgentDefaultRepository defaults,
-                               GeomisProperties props) {
+                               GeomisProperties props, ExclusaoDeConversa exclusao,
+                               org.springframework.jdbc.core.JdbcTemplate jdbc) {
+        this.exclusao = exclusao;
+        this.jdbc = jdbc;
         this.defaults = defaults;
         this.conversations = conversations;
         this.messages = messages;
@@ -120,8 +125,11 @@ public class ConversationService {
     /** Grava uma mensagem. author = e-mail de quem escreveu (null nas respostas do agente). */
     @Transactional
     public void append(String conversationId, String role, String content, String provider, String model, String author) {
-        messages.save(new ConversationMessage(conversationId, role, content, provider, model, author));
-        conversations.findById(conversationId).ifPresent(c -> c.messageAdded(role, content)); // título: só de "user"
+        // conversa excluída enquanto a resposta era gerada: nada é gravado (não sobra mensagem órfã)
+        conversations.findById(conversationId).ifPresent(c -> {
+            messages.save(new ConversationMessage(conversationId, role, content, provider, model, author));
+            c.messageAdded(role, content); // título: só de "user"
+        });
     }
 
     /** Resposta do agente (ou do sistema, ex.: aprovação) na conversa. */
@@ -205,13 +213,46 @@ public class ConversationService {
         };
     }
 
-    /** Apaga a conversa e as mensagens (o registro de ferramentas e aprovações fica, para auditoria). */
+    /** Exclusão definitiva da conversa e de tudo ligado a ela. Só o dono. */
     @Transactional
     public void webDelete(String owner, String publicId) {
+        exclusao.excluir(webOwned(owner, publicId).getConversationId());
+    }
+
+    // ---------- arquivadas (REGRAS.md 11.1) ----------
+
+    @Transactional(readOnly = true)
+    public List<AgentConversation> webArchived(String email, int limit) {
+        return conversations.arquivadas(email, PageRequest.of(0, Math.min(Math.max(limit, 1), 500)));
+    }
+
+    /** Arquiva (só o dono). Chats do WhatsApp ligados a ela voltam para a conversa própria. */
+    @Transactional
+    public AgentConversation webArchive(String owner, String publicId) {
+        return arquivar(webOwned(owner, publicId));
+    }
+
+    /** Recupera (só o dono): volta aos Recentes como antes. */
+    @Transactional
+    public AgentConversation webRestore(String owner, String publicId) {
         AgentConversation c = webOwned(owner, publicId);
-        messages.deleteByConversationId(c.getConversationId());
-        shares.deleteByConversationId(c.getConversationId());
-        conversations.delete(c);
+        c.restore();
+        return conversations.save(c);
+    }
+
+    /** /arquivar-conversa: a conversa ativa do chat. Falso se não há o que arquivar (ou não é do usuário). */
+    @Transactional
+    public boolean archiveChat(String conversationId) {
+        Optional<AgentConversation> c = conversations.findById(conversationId)
+                .filter(x -> Atual.email().equals(x.getOwner()) && x.getLastMessageAt() != null && !x.isArchived());
+        c.ifPresent(this::arquivar);
+        return c.isPresent();
+    }
+
+    private AgentConversation arquivar(AgentConversation c) {
+        c.archive();
+        jdbc.update("DELETE FROM whatsapp_chat_link WHERE conversation_id = ?", c.getConversationId());
+        return conversations.save(c);
     }
 
     /** Quantas mensagens a conversa tem (inclui comentários). */
@@ -221,14 +262,12 @@ public class ConversationService {
     }
 
     /**
-     * Apaga a conversa de um chat do WhatsApp (mensagens, sessão do Claude, compartilhamentos e o mapa de segredos,
-     * por cascata). tool_event e tool_approval ficam. A próxima mensagem cria uma conversa nova.
+     * /excluir-conversa: exclusão definitiva da conversa de um chat do WhatsApp (o mesmo caminho do painel).
+     * A próxima mensagem cria uma conversa nova.
      */
     @Transactional
     public void deleteChat(String conversationId) {
-        messages.deleteByConversationId(conversationId);
-        shares.deleteByConversationId(conversationId);
-        conversations.findById(conversationId).ifPresent(conversations::delete);
+        exclusao.excluir(conversationId);
     }
 
     /** Visibilidade e, em COMPARTILHADO, com quem (só pessoas que podem entrar no app). Só o dono. */
