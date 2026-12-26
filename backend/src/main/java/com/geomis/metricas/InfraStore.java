@@ -1,12 +1,10 @@
 package com.geomis.metricas;
 
-import com.geomis.metricas.FaixaNormal.Faixa;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
@@ -36,18 +34,11 @@ public class InfraStore {
                 serie, nivel, Timestamp.from(bucket), v, v * v, v);
     }
 
-    /** Média e desvio da série no mesmo dia da semana e hora (UTC), desde {@code desde}. Null se não há dados. */
-    public Faixa faixa(String serie, Instant quando, Instant desde) {
-        var z = quando.atZone(ZoneOffset.UTC);
-        int dow = z.getDayOfWeek().getValue() % 7; // Postgres: domingo = 0
-        return jdbc.query("SELECT coalesce(sum(n),0), coalesce(sum(soma),0), coalesce(sum(soma_quad),0) FROM metrica_agregado "
-                        + "WHERE serie = ? AND nivel = 'HORA' AND bucket >= ? "
-                        + "AND extract(dow from bucket at time zone 'UTC') = ? AND extract(hour from bucket at time zone 'UTC') = ?",
-                rs -> {
-                    rs.next();
-                    long n = rs.getLong(1);
-                    return n == 0 ? null : FaixaNormal.de(n, rs.getDouble(2), rs.getDouble(3));
-                }, serie, Timestamp.from(desde), dow, z.getHour());
+    /** Agregados por hora da série desde {@code desde}: é deles que sai a faixa normal ({@link Baseline}). */
+    public List<Baseline.Hora> horas(String serie, Instant desde) {
+        return jdbc.query("SELECT bucket, n, soma, soma_quad FROM metrica_agregado WHERE serie = ? AND nivel = 'HORA' AND bucket >= ?",
+                (rs, i) -> new Baseline.Hora(rs.getTimestamp(1).toInstant(), rs.getLong(2), rs.getDouble(3), rs.getDouble(4)),
+                serie, Timestamp.from(desde));
     }
 
     /** Primeira hora com dado da série (para saber quantos dias de histórico existem). */

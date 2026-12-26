@@ -133,7 +133,7 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["POST", /^notifications\/push\/(subscribe|unsubscribe)$/],
   ["DELETE", new RegExp(`^notifications/push/devices/${ID}$`)],
   // métricas (REGRAS.md 22): consumo de IA é de cada usuário; o resto o backend só entrega ao admin
-  ["GET", /^metricas\/(ia|ia\/precos|fluxo|anomalias|config|claude-code)$/],
+  ["GET", /^metricas\/(ia|ia\/media|ia\/precos|fluxo|anomalias|config|claude-code)$/],
   ["GET", /^metricas\/no\/[a-z]{2,12}$/],
   ["PUT", /^metricas\/(ia\/precos|config)$/],
   ["POST", /^metricas\/ia\/precos\/remover$/],

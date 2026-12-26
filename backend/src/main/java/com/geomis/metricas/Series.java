@@ -1,6 +1,8 @@
 package com.geomis.metricas;
 
+import com.geomis.metricas.FaixaNormal.Direcao;
 import com.geomis.metricas.FaixaNormal.Limites;
+import com.geomis.metricas.FaixaNormal.Regra;
 
 import java.util.List;
 import java.util.Map;
@@ -10,7 +12,16 @@ import java.util.Optional;
 public final class Series {
     private Series() {}
 
-    public record Serie(String id, String no, String rotulo, String unidade, Limites fixos) {}
+    public record Serie(String id, String no, String rotulo, String unidade, Limites fixos, Regra regra) {
+        public Serie(String id, String no, String rotulo, String unidade, Limites fixos) {
+            this(id, no, rotulo, unidade, fixos, Regra.PADRAO);
+        }
+    }
+
+    /** A série só é avaliada quando a de volume chegou ao mínimo no mesmo ciclo (p95 de meia dúzia de requisições é ruído). */
+    public record Volume(String serie, double minimo) {}
+
+    static final Map<String, Volume> VOLUME = Map.of("app.p95_ms", new Volume("app.req_min", 10));
 
     public record No(String id, String rotulo, String principal) {}
 
@@ -26,29 +37,52 @@ public final class Series {
             new No("evolucoes", "Evoluções de código", "evolucoes.abertas"));
 
     public static final List<Serie> TODAS = List.of(
-            new Serie("app.req_min", "cliente", "Requisições por minuto", "req/min", Limites.NENHUM),
-            new Serie("proxy.req_min", "proxy", "Requisições vindas do proxy", "req/min", Limites.NENHUM),
-            new Serie("app.p95_ms", "api", "Latência p95", "ms", new Limites(null, 2000.0)),
-            new Serie("app.erros_5xx", "api", "Erros 5xx por minuto", "/min", new Limites(null, 5.0)),
-            new Serie("servidor.cpu", "api", "CPU do servidor", "%", new Limites(null, 90.0)),
-            new Serie("servidor.memoria", "api", "Memória (heap da API)", "%", new Limites(null, 90.0)),
-            new Serie("servidor.disco", "api", "Disco usado", "%", new Limites(null, 90.0)),
-            new Serie("servidor.rede_kbs", "api", "Rede (entrada + saída)", "KB/s", Limites.NENHUM),
-            new Serie("ia.chamadas_min", "ia", "Chamadas de IA por minuto", "/min", Limites.NENHUM),
-            new Serie("ia.erros_min", "ia", "Chamadas de IA com erro por minuto", "/min", new Limites(null, 5.0)),
-            new Serie("ia.latencia_ms", "ia", "Latência média da IA", "ms", new Limites(null, 60000.0)),
-            new Serie("whatsapp.mensagens", "whatsapp", "Mensagens do agente (5 min)", "msgs", Limites.NENHUM),
-            new Serie("whatsapp.falhas_envio", "whatsapp", "Falhas de envio agendado (24 h)", "falhas", new Limites(null, 3.0)),
-            new Serie("mcp.chamadas", "mcp", "Chamadas de ferramentas (5 min)", "chamadas", Limites.NENHUM),
-            new Serie("mcp.erros", "mcp", "Ferramentas com erro (5 min)", "erros", new Limites(null, 10.0)),
-            new Serie("mcp.aprovacoes_pendentes", "mcp", "Aprovações pendentes", "pend.", new Limites(null, 10.0)),
-            new Serie("db.conexoes", "banco", "Conexões ativas", "conexões", new Limites(null, 80.0)),
-            new Serie("db.queries_lentas", "banco", "Queries lentas (> 5 s)", "queries", new Limites(null, 3.0)),
-            new Serie("db.tamanho_mb", "banco", "Tamanho do banco", "MB", Limites.NENHUM),
-            new Serie("lembretes.disparos", "lembretes", "Disparos (10 min)", "disparos", Limites.NENHUM),
-            new Serie("lembretes.falhas", "lembretes", "Disparos com falha (24 h)", "falhas", new Limites(null, 2.0)),
-            new Serie("evolucoes.abertas", "evolucoes", "Pedidos em andamento", "pedidos", Limites.NENHUM),
-            new Serie("evolucoes.falhas", "evolucoes", "Pedidos que falharam", "pedidos", new Limites(null, 3.0)));
+            new Serie("app.req_min", "cliente", "Requisições por minuto", "req/min", Limites.NENHUM,
+                    Regra.acima(10, 60)),
+            new Serie("proxy.req_min", "proxy", "Requisições vindas do proxy", "req/min", Limites.NENHUM,
+                    Regra.acima(10, 60)),
+            new Serie("app.p95_ms", "api", "Latência p95", "ms", new Limites(null, 2000.0),
+                    Regra.acima(200, 800)),
+            new Serie("app.erros_5xx", "api", "Erros 5xx por minuto", "/min", new Limites(null, 5.0),
+                    Regra.acima(1, 2)),
+            new Serie("servidor.cpu", "api", "CPU do servidor", "%", new Limites(null, 90.0),
+                    Regra.acima(5, 50)),
+            new Serie("servidor.memoria", "api", "Memória (heap da API)", "%", new Limites(null, 90.0),
+                    Regra.acima(5, 70)),
+            new Serie("servidor.disco", "api", "Disco usado", "%", new Limites(null, 90.0),
+                    Regra.acima(2, 75)),
+            new Serie("servidor.rede_kbs", "api", "Rede (entrada + saída)", "KB/s", Limites.NENHUM,
+                    Regra.acima(50, 500)),
+            new Serie("ia.chamadas_min", "ia", "Chamadas de IA por minuto", "/min", Limites.NENHUM,
+                    Regra.acima(2, 10)),
+            new Serie("ia.erros_min", "ia", "Chamadas de IA com erro por minuto", "/min", new Limites(null, 5.0),
+                    Regra.acima(1, 2)),
+            new Serie("ia.latencia_ms", "ia", "Latência média da IA", "ms", new Limites(null, 60000.0),
+                    Regra.acima(5000, 20000)),
+            new Serie("whatsapp.mensagens", "whatsapp", "Mensagens do agente (5 min)", "msgs", Limites.NENHUM,
+                    Regra.acima(3, 10)),
+            new Serie("whatsapp.falhas_envio", "whatsapp", "Falhas de envio agendado (24 h)", "falhas", new Limites(null, 3.0),
+                    Regra.acima(1, 2)),
+            new Serie("mcp.chamadas", "mcp", "Chamadas de ferramentas (5 min)", "chamadas", Limites.NENHUM,
+                    Regra.acima(5, 20)),
+            new Serie("mcp.erros", "mcp", "Ferramentas com erro (5 min)", "erros", new Limites(null, 10.0),
+                    Regra.acima(2, 3)),
+            new Serie("mcp.aprovacoes_pendentes", "mcp", "Aprovações pendentes", "pend.", new Limites(null, 10.0),
+                    Regra.acima(2, 3)),
+            new Serie("db.conexoes", "banco", "Conexões ativas", "conexões", new Limites(null, 80.0),
+                    Regra.acima(3, 20)),
+            new Serie("db.queries_lentas", "banco", "Queries lentas (> 5 s)", "queries", new Limites(null, 3.0),
+                    Regra.acima(1, 2)),
+            new Serie("db.tamanho_mb", "banco", "Tamanho do banco", "MB", Limites.NENHUM,
+                    new Regra(Direcao.AMBAS, 50, 0)),
+            new Serie("lembretes.disparos", "lembretes", "Disparos (10 min)", "disparos", Limites.NENHUM,
+                    Regra.acima(3, 10)),
+            new Serie("lembretes.falhas", "lembretes", "Disparos com falha (24 h)", "falhas", new Limites(null, 2.0),
+                    Regra.acima(1, 2)),
+            new Serie("evolucoes.abertas", "evolucoes", "Pedidos em andamento", "pedidos", Limites.NENHUM,
+                    Regra.acima(2, 5)),
+            new Serie("evolucoes.falhas", "evolucoes", "Pedidos que falharam", "pedidos", new Limites(null, 3.0),
+                    Regra.acima(1, 2)));
 
     public static Optional<Serie> achar(String id) {
         return TODAS.stream().filter(s -> s.id().equals(id)).findFirst();

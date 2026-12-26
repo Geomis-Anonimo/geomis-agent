@@ -1,6 +1,5 @@
 package com.geomis.metricas;
 
-import com.geomis.metricas.FaixaNormal.Faixa;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -79,12 +78,11 @@ class MetricasBancoTest {
         infra.gravar("servidor.cpu", t.plusSeconds(20), 20);
         assertEquals(1, infra.pontos("servidor.cpu", t.minusSeconds(60), false).size());
         assertEquals(15, infra.pontos("servidor.cpu", t.minusSeconds(60), false).get(0).valor(), 1e-9);
-        Faixa f = infra.faixa("servidor.cpu", t, t.minus(28, ChronoUnit.DAYS));
-        assertNotNull(f);
-        assertEquals(2, f.n());
-        assertEquals(15, f.media(), 1e-9);
-        assertEquals(5, f.desvio(), 1e-9);
-        assertNull(infra.faixa("servidor.cpu", t.plus(1, ChronoUnit.HOURS), t.minus(28, ChronoUnit.DAYS)));
+        var horas = infra.horas("servidor.cpu", t.minus(28, ChronoUnit.DAYS));
+        assertEquals(1, horas.size());
+        assertEquals(2, horas.get(0).n());
+        assertEquals(30, horas.get(0).soma(), 1e-9);
+        assertEquals(500, horas.get(0).somaQuad(), 1e-9);
         assertTrue(infra.primeiraHora("servidor.cpu").isPresent());
         assertEquals(20, infra.ultimo("servidor.cpu", t.minusSeconds(60)).orElseThrow().valor());
     }
