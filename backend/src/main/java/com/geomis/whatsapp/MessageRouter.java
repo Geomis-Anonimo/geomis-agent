@@ -53,6 +53,7 @@ public class MessageRouter {
 
     /** Chamado pelo webhook. Retorna na hora; o processamento é assíncrono. */
     public void dispatch(IncomingMessage msg) {
+        if (!msg.fromMe()) com.geomis.metricas.RecebidasWhatsApp.contar(); // só a contagem, para o alarme de parada
         webhookExecutor.execute(() -> safely(() -> route(msg)));
     }
 

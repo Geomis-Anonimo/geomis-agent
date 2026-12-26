@@ -133,7 +133,7 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["POST", /^notifications\/push\/(subscribe|unsubscribe)$/],
   ["DELETE", new RegExp(`^notifications/push/devices/${ID}$`)],
   // métricas (REGRAS.md 22): consumo de IA é de cada usuário; o resto o backend só entrega ao admin
-  ["GET", /^metricas\/(ia|ia\/media|ia\/precos|fluxo|anomalias|config|claude-code)$/],
+  ["GET", /^metricas\/(ia|ia\/media|ia\/csv|ia\/precos|fluxo|anomalias|config|claude-code)$/],
   ["GET", /^metricas\/no\/[a-z]{2,12}$/],
   ["PUT", /^metricas\/(ia\/precos|config)$/],
   ["POST", /^metricas\/ia\/precos\/remover$/],
@@ -198,6 +198,9 @@ const QUERY: Record<string, RegExp> = {
   // métricas
   periodo: /^(hoje|7d|30d)$/,
   provedor: /^[a-z0-9-]{1,20}$/,
+  modelo: /^[^\u0000-\u001f]{1,120}$/,
+  origem: /^[a-z0-9_-]{1,30}$/,
+  escopo: /^(meu|total)$/,
   filtro: /^(ativas|resolvidas|todas)$/,
   horas: /^(1|6|24|168)$/,
   // notícias

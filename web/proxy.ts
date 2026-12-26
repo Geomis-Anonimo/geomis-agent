@@ -6,7 +6,7 @@ const SITES_DOMAIN = process.env.SITES_DOMAIN ?? "";
 const SITES_SCHEME = process.env.SITES_SCHEME ?? (PANEL_ORIGIN.startsWith("https") ? "https" : "http");
 
 /** Caminhos do painel que não exigem sessão. */
-const PUBLIC = [/^\/login$/, /^\/api\//, /^\/brand\//, /^\/icons\//, /^\/manifest\.webmanifest$/, /^\/sw\.js$/, /^\/favicon\.ico$/];
+const PUBLIC = [/^\/login$/, /^\/health$/, /^\/api\//, /^\/brand\//, /^\/icons\//, /^\/manifest\.webmanifest$/, /^\/sw\.js$/, /^\/favicon\.ico$/];
 
 function panelHeaders(res: NextResponse): NextResponse {
   // Pré-visualização dos sites no painel: só os subdomínios dos sites podem aparecer em iframe

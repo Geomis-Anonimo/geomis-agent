@@ -71,6 +71,8 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/auth/request-code", "/auth/verify-code", "/auth/hml-sso").permitAll()
                 .requestMatchers("/webhook/evolution/**").permitAll()
+                // monitor externo (REGRAS.md 22.12): só status e versão; ainda pede o X-Service-Token do web
+                .requestMatchers(org.springframework.http.HttpMethod.GET, "/health").permitAll()
                 // Ponte do módulo DevOps (REGRAS.md 24): só X-Service-Token do BFF + X-Ponte-Token do cluster (conferido no PonteController)
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/ponte/conectar", "/ponte/poll", "/ponte/resposta", "/ponte/foto").permitAll()
                 // retorno do OAuth de MCP: sem JWT (o state de uso único identifica o dono); só chega com X-Service-Token

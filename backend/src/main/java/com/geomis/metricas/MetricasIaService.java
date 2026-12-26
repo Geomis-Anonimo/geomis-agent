@@ -8,10 +8,15 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** Consumo de IA do dono (REGRAS.md 22.4). O dono é sempre quem está logado: nunca vem da requisição. */
+/**
+ * Consumo de IA (REGRAS.md 22.4). O dono é sempre quem está logado: nunca vem da requisição. A única exceção é o total
+ * de todos, somado e sem identificar ninguém, que o controller só libera ao admin.
+ */
 @Service
 public class MetricasIaService {
     private final UsoIaStore store;
@@ -29,15 +34,27 @@ public class MetricasIaService {
                 credenciais.minhas().stream().map(CredencialService.CredencialDto::provedor).collect(Collectors.toSet()));
     }
 
-    public MediaDiaria.Resumo media(String owner, String provedor) {
-        return media(owner, provedor, Instant.now(), config.zona());
+    /** @param owner null = todos os usuários somados (quem chama já conferiu que é admin) */
+    public MediaDiaria.Resumo media(String owner, String provedor, String modelo, String origem) {
+        return media(owner, provedor, modelo, origem, Instant.now(), config.zona());
     }
 
-    MediaDiaria.Resumo media(String owner, String provedor, Instant agora, ZoneId zona) {
+    MediaDiaria.Resumo media(String owner, String provedor, String modelo, String origem, Instant agora, ZoneId zona) {
+        return MediaDiaria.calcular(linhas(owner, provedor, agora, zona), modelo, origem, agora, zona);
+    }
+
+    public Map<String, String> csv(String owner, String provedor, String modelo, String origem) {
+        Instant agora = Instant.now();
+        ZoneId zona = config.zona();
+        String conteudo = MediaDiaria.csv(linhas(owner, provedor, agora, zona), modelo, origem, agora, zona);
+        return Map.of("arquivo", "consumo-ia-" + agora.atZone(zona).toLocalDate() + ".csv", "conteudo", conteudo);
+    }
+
+    private List<UsoIaStore.LinhaHora> linhas(String owner, String provedor, Instant agora, ZoneId zona) {
         String filtro = filtro(provedor);
         // 60 dias: cobre a média de 30, o mês corrente e diz se há histórico anterior à janela
         Instant desde = agora.atZone(zona).toLocalDate().minusDays(60).atStartOfDay(zona).toInstant();
-        return MediaDiaria.calcular(store.horas(owner, desde, filtro), agora, zona);
+        return owner == null ? store.horasDeTodos(desde, filtro) : store.horas(owner, desde, filtro);
     }
 
     private static String filtro(String provedor) {

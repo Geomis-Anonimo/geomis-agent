@@ -27,11 +27,11 @@ public final class Baseline {
         return Feriados.eh(dia) ? DayOfWeek.SUNDAY : dia.getDayOfWeek();
     }
 
-    /**
-     * @param minimoDias quantas datas diferentes são necessárias (várias leituras da mesma hora contam como uma só)
-     * @return null se não há datas suficientes. A hora em andamento nunca entra: a anomalia não vira a própria referência.
-     */
-    public static Faixa faixa(List<Hora> horas, Instant quando, int semanas, int minimoDias, ZoneId zona) {
+    /** O histórico comparável: a faixa (null se não há nenhuma leitura) e de quantas datas diferentes ela saiu. */
+    public record Comparaveis(Faixa faixa, int datas) {}
+
+    /** A hora em andamento nunca entra: a anomalia não vira a própria referência. */
+    public static Comparaveis comparaveis(List<Hora> horas, Instant quando, int semanas, ZoneId zona) {
         ZonedDateTime alvo = quando.atZone(zona);
         DayOfWeek tipo = tipoDeDia(alvo.toLocalDate());
         Instant desde = quando.minus(Duration.ofDays(semanas * 7L)).truncatedTo(ChronoUnit.HOURS);
@@ -48,6 +48,15 @@ public final class Baseline {
             somaQuad += h.somaQuad();
             datas.add(z.toLocalDate());
         }
-        return n == 0 || datas.size() < minimoDias ? null : FaixaNormal.de(n, soma, somaQuad);
+        return new Comparaveis(n == 0 ? null : FaixaNormal.de(n, soma, somaQuad), datas.size());
+    }
+
+    /**
+     * @param minimoDias quantas datas diferentes são necessárias (várias leituras da mesma hora contam como uma só)
+     * @return null se não há datas suficientes
+     */
+    public static Faixa faixa(List<Hora> horas, Instant quando, int semanas, int minimoDias, ZoneId zona) {
+        Comparaveis c = comparaveis(horas, quando, semanas, zona);
+        return c.datas() < minimoDias ? null : c.faixa();
     }
 }

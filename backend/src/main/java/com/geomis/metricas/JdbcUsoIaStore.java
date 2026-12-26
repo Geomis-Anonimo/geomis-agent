@@ -45,6 +45,16 @@ public class JdbcUsoIaStore implements UsoIaStore {
     }
 
     @Override
+    public List<LinhaHora> horasDeTodos(Instant desde, String provedor) {
+        String sql = "SELECT provedor, modelo, origem, hora, sum(chamadas), sum(erros), sum(tokens_in), sum(tokens_out), sum(custo_usd), bool_or(custo_eq) "
+                + "FROM metrica_ia_hora WHERE hora >= ?" + (provedor == null ? "" : " AND provedor = ?") + " GROUP BY provedor, modelo, origem, hora ORDER BY hora";
+        Object[] args = provedor == null ? new Object[]{Timestamp.from(desde)} : new Object[]{Timestamp.from(desde), provedor};
+        return jdbc.query(sql, (rs, i) -> new LinhaHora(rs.getString(1), rs.getString(2), rs.getString(3),
+                rs.getTimestamp(4).toInstant(), rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getLong(8),
+                rs.getBigDecimal(9).doubleValue(), rs.getBoolean(10)), args);
+    }
+
+    @Override
     public long chamadasDesde(String owner, Instant desde) {
         Long n = jdbc.queryForObject("SELECT count(*) FROM metrica_ia_uso WHERE owner = ? AND criado_em >= ?", Long.class, owner, Timestamp.from(desde));
         return n == null ? 0 : n;

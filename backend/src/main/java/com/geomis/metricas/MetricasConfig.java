@@ -24,6 +24,17 @@ public class MetricasConfig {
         NUMERICAS.put("ret_min_dias", new double[]{30, 1, 365});
         NUMERICAS.put("ret_hora_dias", new double[]{365, 7, 1825});
         NUMERICAS.put("intervalo_aviso_min", new double[]{30, 1, 1440});
+        NUMERICAS.put("fechamento_minutos", new double[]{5, 1, 120});
+        NUMERICAS.put("resumo_avisos_horas", new double[]{6, 0, 168});
+        NUMERICAS.put("parada_minutos", new double[]{3, 1, 120});
+        NUMERICAS.put("parada_quase_zero", new double[]{0, 0, 1e6});
+        NUMERICAS.put("parada_min_requisicoes", new double[]{0, 0, 1e6});
+        NUMERICAS.put("parada_min_consultas", new double[]{0, 0, 1e6});
+        NUMERICAS.put("parada_min_whatsapp", new double[]{0, 0, 1e6});
+        NUMERICAS.put("estado_minutos", new double[]{3, 1, 120});
+        NUMERICAS.put("parada_base_fraca_minutos", new double[]{10, 1, 240});
+        NUMERICAS.put("comercial_inicio", new double[]{8, 0, 23});
+        NUMERICAS.put("comercial_fim", new double[]{18, 1, 24});
         NUMERICAS.put("claude_limite_sessao", new double[]{0, 0, 1e12});
         NUMERICAS.put("claude_limite_semana", new double[]{0, 0, 1e12});
         NUMERICAS.put("claude_limite_opus", new double[]{0, 0, 1e12});

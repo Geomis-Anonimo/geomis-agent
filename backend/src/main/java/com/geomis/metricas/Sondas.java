@@ -31,10 +31,15 @@ public class Sondas {
     private final AnomaliaService anomalias;
     private final MetricasConfig config;
     private final UsoIaStore usoStore;
+    private final SaudeSistema saude;
+    private final ConexaoWhatsApp conexaoWhatsApp;
     private long redeAntes = -1;
     private Instant redeEm;
 
-    public Sondas(JdbcTemplate jdbc, InfraStore infra, RequestStats requisicoes, MetricasColetor ia, AnomaliaService anomalias, MetricasConfig config, UsoIaStore usoStore) {
+    public Sondas(JdbcTemplate jdbc, InfraStore infra, RequestStats requisicoes, MetricasColetor ia, AnomaliaService anomalias, MetricasConfig config, UsoIaStore usoStore,
+                  SaudeSistema saude, ConexaoWhatsApp conexaoWhatsApp) {
+        this.saude = saude;
+        this.conexaoWhatsApp = conexaoWhatsApp;
         this.usoStore = usoStore;
         this.jdbc = jdbc;
         this.infra = infra;
@@ -46,6 +51,11 @@ public class Sondas {
 
     @Scheduled(fixedDelay = INTERVALO_S * 1000, initialDelay = 60_000)
     public void coletar() {
+        // as consultas da própria coleta não entram na série "Consultas por minuto"
+        ContadorConsultas.semContar(this::ciclo);
+    }
+
+    private void ciclo() {
         Instant agora = Instant.now();
         Map<String, Double> v = new LinkedHashMap<>();
         double porMin = 60.0 / INTERVALO_S;
@@ -55,6 +65,8 @@ public class Sondas {
             v.put("proxy.req_min", r.viaProxy() * porMin);
             v.put("app.p95_ms", r.p95Ms());
             v.put("app.erros_5xx", r.erros5xx() * porMin);
+            // em erro: metade ou mais das requisições do ciclo falhou; sem requisição não há sinal de erro
+            v.put(Series.API_SAUDE, r.erros5xx() > 0 && r.erros5xx() * 2 >= r.total() ? 0.0 : 1.0);
         } catch (RuntimeException e) { log.warn("Sonda de requisições: {}", e.getClass().getSimpleName()); }
         try {
             var os = (OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
@@ -73,6 +85,10 @@ public class Sondas {
             v.put("ia.erros_min", j.erros() * porMin);
             if (j.chamadas() > 0) v.put("ia.latencia_ms", j.latenciaMediaMs());
         } catch (RuntimeException e) { log.warn("Sonda de IA: {}", e.getClass().getSimpleName()); }
+        v.put("db.queries_min", ContadorConsultas.drenar() * porMin);
+        v.put("whatsapp.recebidas_min", RecebidasWhatsApp.drenar() * porMin);
+        v.put(Series.BANCO_SAUDE, saude.bancoResponde() ? 1.0 : 0.0);
+        conexaoWhatsApp.ler().ifPresent(ligado -> v.put(Series.WHATSAPP_CONEXAO, ligado ? 1.0 : 0.0));
         contar(v, "whatsapp.mensagens", "SELECT count(*) FROM agent_sent_message WHERE sent_at > now() - interval '5 minutes'");
         contar(v, "whatsapp.falhas_envio", "SELECT count(*) FROM agent_scheduled_message WHERE status = 'failed' AND created_at > now() - interval '24 hours'");
         contar(v, "mcp.chamadas", "SELECT count(*) FROM tool_event WHERE created_at > now() - interval '5 minutes'");

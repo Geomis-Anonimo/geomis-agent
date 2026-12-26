@@ -3,7 +3,7 @@ package com.geomis.metricas;
 import java.time.Instant;
 import java.util.List;
 
-/** Onde o uso de IA fica guardado. Toda leitura leva o dono: ninguém lê o consumo de outro usuário. */
+/** Onde o uso de IA fica guardado. Toda leitura leva o dono, fora a soma de todos (só admin), que não diz de quem é cada número. */
 public interface UsoIaStore {
 
     /** Uma linha agregada por hora (a mesma granularidade dos gráficos). */
@@ -15,6 +15,9 @@ public interface UsoIaStore {
 
     /** provedor null = todos. Só as linhas do dono. */
     List<LinhaHora> horas(String owner, Instant desde, String provedor);
+
+    /** A soma de todos os donos por hora, sem o dono. Só para o admin. */
+    List<LinhaHora> horasDeTodos(Instant desde, String provedor);
 
     /** Todas as chamadas do dono desde o instante (para latência e erros recentes). */
     long chamadasDesde(String owner, Instant desde);

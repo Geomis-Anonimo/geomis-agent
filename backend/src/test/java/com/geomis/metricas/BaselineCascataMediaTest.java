@@ -61,24 +61,30 @@ class BaselineCascataMediaTest {
     }
 
     private static Anomalia anomalia(long id, String serie, String no, String severidade, Instant inicio) {
-        return new Anomalia(id, serie, no, serie, "", severidade, "aberta", 1, null, null, "faixa", "", null, inicio, null, null, null, null);
+        return new Anomalia(id, serie, no, serie, "", severidade, "aberta", 1, null, null, "faixa", "", null, inicio, null, null, null, null,
+                severidade, null);
     }
 
     @Test
     void cascataBancoApiClienteViraUmProblemaSo() {
         var l = Cascata.agrupar(List.of(
-                anomalia(3, "app.req_min", "cliente", "info", SEXTA.plusSeconds(120)),
-                anomalia(2, "app.p95_ms", "api", "erro", SEXTA.plusSeconds(60)),
-                anomalia(1, "db.conexoes", "banco", "atencao", SEXTA),
-                anomalia(4, "app.erros_5xx", "api", "info", SEXTA.plusSeconds(3600))));
+                anomalia(3, "app.req_min", "cliente", "aviso", SEXTA.plusSeconds(120)),
+                anomalia(2, "app.p95_ms", "api", "critico", SEXTA.plusSeconds(60)),
+                anomalia(1, "db.conexoes", "banco", "aviso", SEXTA),
+                anomalia(4, "app.erros_5xx", "api", "aviso", SEXTA.plusSeconds(3600))));
         assertEquals(1L, l.get(0).raizId());
         assertEquals(1L, l.get(1).raizId());
         assertNull(l.get(2).raizId());
         assertNull(l.get(3).raizId()); // uma hora depois: outro problema
         assertEquals(2, Cascata.problemasAbertos(l));
-        assertTrue(Cascata.cobertaPelaOrigem(3, l));
-        assertFalse(Cascata.cobertaPelaOrigem(2, l)); // mais grave que a origem: avisa
-        assertFalse(Cascata.cobertaPelaOrigem(1, l));
+        // o incidente leva a gravidade do item mais grave
+        assertEquals("critico", l.get(2).gravidadeIncidente());
+        assertEquals(1, Cascata.problemasAbertos(l, "critico"));
+        assertEquals(1, Cascata.problemasAbertos(l, "aviso"));
+        assertTrue(Cascata.cobertaPeloIncidente(3, l, java.util.Set.of()));
+        assertFalse(Cascata.cobertaPeloIncidente(2, l, java.util.Set.of())); // mais grave que a origem: avisa
+        assertTrue(Cascata.cobertaPeloIncidente(3, l, java.util.Set.of(2L)));
+        assertFalse(Cascata.cobertaPeloIncidente(1, l, java.util.Set.of()));
     }
 
     private static LinhaHora uso(String instante, long tokens, double custo) {

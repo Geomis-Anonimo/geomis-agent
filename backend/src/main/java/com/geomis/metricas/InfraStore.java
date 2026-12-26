@@ -47,6 +47,13 @@ public class InfraStore {
         return Optional.ofNullable(t).map(Timestamp::toInstant);
     }
 
+    /** A série passou de {@code acimaDe} em alguma hora desde {@code desde}? (série nunca usada não alarma parada) */
+    public boolean teveMovimento(String serie, Instant desde, double acimaDe) {
+        Integer n = jdbc.queryForObject("SELECT count(*) FROM metrica_agregado WHERE serie = ? AND nivel = 'HORA' AND bucket >= ? AND maximo > ?",
+                Integer.class, serie, Timestamp.from(desde), acimaDe);
+        return n != null && n > 0;
+    }
+
     /** Pontos para o gráfico: por minuto (até 30 dias) ou por hora (até 1 ano). */
     public List<Ponto> pontos(String serie, Instant desde, boolean porHora) {
         return jdbc.query("SELECT bucket, soma / n FROM metrica_agregado WHERE serie = ? AND nivel = ? AND bucket >= ? ORDER BY bucket",
