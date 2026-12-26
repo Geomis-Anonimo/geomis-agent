@@ -147,6 +147,8 @@ limpeza do banco (REGRAS.md 25), que nasce em simulação: até o admin ligar a 
 anomalias (4 semanas; com o máximo de 26 semanas, usa o que houver em 180 dias) e a média diária cabem no prazo. O uso de IA é agregado por hora (não por minuto): para minuto a minuto vale o bruto de 7 dias.
 Os gráficos e tabelas de IA saem sempre do agregado por hora; a faixa normal sai do agregado por hora (180 dias ≥ 4 semanas).
 
+A mesma limpeza cuida dos logs (REGRAS.md 25): chamadas de ferramentas e MCP saem em 90 dias; aprovações e auditoria do DevOps, em 365.
+
 ## 5. Impacto mínimo
 
 O registro de IA roda em outra thread, com fila curta (cheia = descarta), e qualquer falha só vai para o log: a chamada de IA segue normalmente.

@@ -29,8 +29,8 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["PUT", /^agent\/defaults$/],
   ["POST", /^agent\/(chat|attachments|images)$/],
   ["GET", /^agent\/conversations(\/(current|archived))?$/],
-  // arquivar e recuperar (só o dono; conferido no backend)
-  ["POST", new RegExp(`^agent/conversations/${UUID}/(archive|restore)$`)],
+  // arquivar e recuperar (só para quem pede) e sair de conversa compartilhada (acesso conferido no backend)
+  ["POST", new RegExp(`^agent/conversations/${UUID}/(archive|restore|leave)$`)],
   ["POST", /^agent\/conversations$/],
   ["POST", new RegExp(`^agent/conversations/${UUID}/stop$`)],
   ["GET", new RegExp(`^agent/conversations/${UUID}(/messages|/model|/sharing|/turn)?$`)],

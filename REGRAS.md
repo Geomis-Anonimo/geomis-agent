@@ -117,7 +117,7 @@ webhook (messages.upsert)
 | `/remover-monitoramento <número>` | Desativa a regra (soft delete) |
 | `/definir-grupo-agente` | Define o grupo atual como grupo do agente |
 | `/reiniciar-conversa` | Começa uma conversa nova com o agente (o histórico fica guardado, mas sai do contexto) |
-| `/excluir-conversa confirmar` | Exclusão definitiva, do banco do Geomis, da conversa deste chat e de tudo ligado a ela (seção 11.1). Sem `confirmar`, só avisa quantas mensagens seriam apagadas. Não mexe no WhatsApp do celular. A próxima mensagem começa do zero |
+| `/excluir-conversa confirmar` | Exclusão definitiva, do banco do Geomis, da conversa deste chat e de tudo ligado a ela (seção 11.1; dos registros de ferramentas e aprovações ficam só metadados). Sem `confirmar`, só avisa quantas mensagens seriam apagadas. Não mexe no WhatsApp do celular. A próxima mensagem começa do zero |
 | `/arquivar-conversa` | Arquiva a conversa atual do chat (seção 11.1): sai dos Recentes e continua guardada; recupera no painel |
 | `/definir-modelo <modelo>` | Troca o modelo desta conversa: `sonnet`, `opus`, `fable`, `haiku`, `gpt` ou `claude:<id>` / `openai:<id>` (a ajuda lista os modelos do provedor). O esforço se ajusta ao modelo, com aviso |
 | `/definir-esforco <baixo\|medio\|alto\|extra\|max>` | Troca o esforço (raciocínio) desta conversa, nos modelos que aceitam |
@@ -225,7 +225,7 @@ Squad e projeto são achados pelo slug ou pelo nome, sem acento. Comandos de rem
   `lembrete`, `lembrete_disparo`, `squad`, `projeto`, `tarefa`, `doc_node`, `site`, `site_file`, `site_sso_code`,
   `notification_rule`, `push_subscription`, `agent_write_target`, `agent_scheduled_message`, `whatsapp_group`, `empresa`,
   `agent_attachment`, `evolucao_pedido`, `evolucao_mensagem`, `app_user`, `ai_credential`, `sistema_config`,
-  `whatsapp_instancia`, `agent_conversation_share`, `sugestao`, `secret_vault`, `metrica_*` (seção 22),
+  `whatsapp_instancia`, `agent_conversation_share`, `agent_conversation_usuario`, `sugestao`, `secret_vault`, `metrica_*` (seção 22),
   `noticia_*` (seção 23: categorias, fontes, notícias, estado por usuário, palavras, avisos e ajustes),
   `notificacao` (sininho, seção 16), `limpeza_config`, `limpeza_rodada`, `limpeza_execucao` (seção 25). A classificação e a
   retenção de cada tabela ficam em `limpeza/Catalogo.java` (tabela nova precisa entrar lá, há teste).
@@ -367,16 +367,22 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - **Painel: várias conversas, como os "Recentes" do Claude.** Cada conversa tem id `web:<uuid>` e dono (`owner` = e-mail).
   - "Nova" cria outra conversa (reaproveita uma vazia; só entra nos Recentes após a 1ª mensagem).
   - "Recentes" lista as conversas do dono (título = 1ª mensagem); abrir uma continua com o contexto dela.
-  - **Arquivar** (soft delete, `agent_conversation.archived_at`): sai dos Recentes (inclusive de quem participa), de
-    `/listar-conversas` e da conversa aberta por padrão, mas continua inteira. Aparece na aba **Arquivadas** (só as
-    próprias, com a data), abre para leitura e não recebe mensagem pelo painel até **Recuperar**. Anexos e imagens seguem
-    a regra própria de 30 dias. Arquivar desliga os chats do WhatsApp ligados a ela (voltam para a conversa própria).
-    A conversa própria de um chat do WhatsApp, se arquivada, volta aos Recentes quando o dono manda nova mensagem nela.
-  - **Excluir** = exclusão definitiva, sem volta (o painel confirma e oferece arquivar): mensagens, anexos, imagens,
-    compartilhamentos, mapa de segredos, ligação com o WhatsApp, chamadas de ferramenta, aprovações e envios já resolvidos
-    daquela conversa (envio ainda agendado fica, sem a ligação). Um caminho só: `agent/ExclusaoDeConversa`. Resposta em
-    andamento é interrompida e, se chegar depois, não é gravada. Métricas de IA não guardam texto e ficam.
-  - Só o dono arquiva, recupera e exclui (de outro dono = 404).
+  - **Arquivar** (soft delete) é **por usuário** (`agent_conversation_usuario.archived_at`): dono ou participante arquiva, e só
+    para si; para os outros nada muda. A conversa sai dos Recentes de quem arquivou (e, se for o dono, de `/listar-conversas`
+    e da conversa aberta por padrão), mas continua inteira. Aparece na aba **Arquivadas** (com a data), abre para leitura e
+    essa pessoa não manda mensagem pelo painel até **Recuperar**. Fala de outra pessoa não desarquiva. Anexos e imagens
+    seguem a regra própria de 30 dias. Quando o dono arquiva, os chats do WhatsApp ligados a ela voltam para a conversa
+    própria; a conversa própria de um chat, se arquivada, volta quando o dono manda nova mensagem nela.
+  - **Excluir** = exclusão definitiva, sem volta e **só pelo dono** (o painel confirma e oferece arquivar): mensagens,
+    anexos, imagens, compartilhamentos, estado por usuário, mapa de segredos, ligação com o WhatsApp e envios já resolvidos
+    daquela conversa (envio ainda agendado fica, sem a ligação). **Chamadas de ferramentas e aprovações não são apagadas**:
+    perdem a ligação (`conversation_id` nulo), os argumentos e o texto do resultado (e provedor e modelo), ficando só
+    ferramenta, quem, quando e o resultado; aprovação pendente passa a expirada. Saem pela retenção normal (seção 25).
+    Um caminho só: `agent/ExclusaoDeConversa`. Resposta em andamento é interrompida e, se chegar depois, não é gravada.
+    Métricas de IA não guardam texto e ficam.
+  - **Sair da conversa**: para quem participa (compartilhada ou pública), o lugar de "Excluir". A conversa some para essa
+    pessoa (404) e nada é apagado; volta se o dono salvar o compartilhamento com ela de novo. Se sair o último
+    participante de uma compartilhada, ela volta a privada.
   - O navegador só vê o uuid; o backend confere o dono em toda rota (conversa de outro dono = 404).
   - Com vários usuários, cada um tem as próprias conversas; quem mais vê e escreve depende da visibilidade (seção 19.4).
 - **Conversas do WhatsApp no painel.** Toda conversa tem `public_id` (uuid; nas `web:` é o próprio uuid), que é o id que o
@@ -1084,7 +1090,7 @@ O admin pode dar acesso ao Geomis a outras pessoas. Cada uma tem o **próprio es
 
 ### 19.4 Conversas compartilhadas
 - Cada conversa tem visibilidade: **Privado** (só o dono), **Compartilhado** (pessoas escolhidas, `agent_conversation_share`)
-  ou **Público** (todos os usuários logados do app, **nunca** a internet). Só o dono muda a visibilidade e apaga.
+  ou **Público** (todos os usuários logados do app, **nunca** a internet). Só o dono muda a visibilidade e exclui; quem participa pode arquivar (só para si) ou sair da conversa (seção 11.1).
 - Os participantes escrevem na mesma conversa; cada mensagem guarda o autor (`conversation_message.author`).
   Passar o mouse mostra o nome e a data/hora. As ferramentas agem no espaço de quem mandou aquela mensagem.
 - Em conversa compartilhada o agente recebe as mensagens como `[Nome]: texto` e sabe que há mais de uma pessoa.
@@ -1216,15 +1222,20 @@ Detalhes em [`docs/devops-regras.md`](docs/devops-regras.md). Resumo das regras:
 
 ## 25. Retenção de dados e limpeza do banco
 
-Guardar só o necessário. Código em `backend/.../limpeza/**` e `web/views/limpeza.tsx` (migração V35).
+Guardar só o necessário. Código em `backend/.../limpeza/**` e `web/views/limpeza.tsx` (migrações V35 e V36).
 
 1. **Job diário** às 03:30 (America/Sao_Paulo; horário em Métricas → Ajustes → Limpeza do banco). Se o servidor estava desligado, roda quando subir; execução que caiu no meio é refeita. Uma por vez.
 2. **Nasce em simulação (dry-run)**: conta quantas linhas sairiam e não apaga. A exclusão real só vale depois que o admin liga. "Simular agora" nunca apaga; "Apagar agora" só existe com a exclusão real ligada.
 3. **Exclusão definitiva** (`DELETE`) em lotes de 5.000 linhas, cada lote na própria transação, com pausa curta; depois `VACUUM (ANALYZE)` nas tabelas mexidas. Idempotente.
-4. **Logs: 90 dias**, por tabela (mínimo 7): `tool_event`, `tool_approval` (só decididas), `monitor_alert`, `lembrete_disparo`, `notificacao`, `agent_sent_message`, `agent_scheduled_message` (menos pendentes), `evolucao_mensagem` (só pedidos aprovados ou rejeitados; o pedido fica), `k8s_auditoria`, `k8s_proposta` (só decididas), `auth_session` (só expiradas ou revogadas).
+4. **Logs**, por tabela (configurável, mínimo 7):
+   - **90 dias**: `tool_event`, `monitor_alert`, `lembrete_disparo`, `notificacao`, `agent_sent_message`,
+     `agent_scheduled_message` (**só enviadas ou canceladas**; pendentes e com falha nunca saem pelo job), `auth_session`
+     (só expiradas ou revogadas).
+   - **365 dias (auditoria)**: `tool_approval` (só decididas), `k8s_auditoria`, `k8s_proposta` (só decididas).
+   - **365 dias, com opção "nunca apagar" (0)**: `evolucao_mensagem` (só pedidos aprovados ou rejeitados; o pedido fica).
 5. **Métricas: no máximo 180 dias**: agregados por hora (`metrica_agregado`, `metrica_ia_hora`; parâmetro "Retenção: por hora"), anomalias fechadas com os resumos de avisos e as execuções do próprio job. Bruto (7 d) e por minuto (30 d) seguem na limpeza de hora em hora (seção 22).
-6. **Regras próprias, mantidas**: anexos e imagens do chat (30 dias), códigos de login (1 dia), notícias (30 dias; favoritas nunca).
-7. **Conversas**: o job só exclui por idade se o admin ligar (padrão 0 = nunca), separadamente para ativas (dias sem mensagem) e arquivadas (dias desde o arquivamento). Vale para as de todos os usuários, pelo mesmo caminho do Excluir (seção 11.1).
+6. **Regras próprias, mantidas**: anexos e imagens do chat (30 dias), códigos de login (1 dia), notícias (30 dias; favoritas nunca). No inventário, as tabelas `noticia*` são **dado de negócio** e protegidas: o job não as toca; quem apaga notícia velha é só a retenção do módulo (seção 23), que poupa as favoritas.
+7. **Conversas**: o job só exclui por idade se o admin ligar (padrão 0 = nunca), separadamente para ativas (dias sem mensagem) e arquivadas (dias desde que o **dono** arquivou; o arquivo de um participante não conta). Vale para as de todos os usuários, pelo mesmo caminho do Excluir (seção 11.1).
 8. **Nunca apagado pelo job** (`Catalogo.PROTEGIDAS`, o job recusa): Documentos e versões dos READMEs de Sistema/Módulos, tarefas, squads, projetos, empresas, lembretes, sites, regras de monitoramento, MCPs e permissões, clusters, pedidos de evolução, sugestões, notícias, configurações, usuários, senhas e chaves. Há teste que falha se o job tocar nelas.
 9. **Registro**: só contagens (item, linhas apagadas ou simuladas, duração, tipo do erro). Falha gera aviso ao admin pelo evento **Métricas**. A tela mostra as últimas execuções e o inventário (tabela, classe, linhas, tamanho, coluna de data, retenção e o que cresce sem limite). Só admin (`/api/metricas/limpeza/**`).
 10. **Backups**: a exclusão é definitiva no banco, mas os backups antigos guardam os dados até a rotação deles (30 dias, seção 17).

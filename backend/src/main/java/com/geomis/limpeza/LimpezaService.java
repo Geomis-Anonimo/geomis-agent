@@ -32,6 +32,11 @@ public class LimpezaService {
     static final int LOTE_CONVERSAS = 100;
     static final long PAUSA_MS = 200;
 
+    /** O arquivo de um participante não conta: a retenção por idade segue o que o dono arquivou. (parêntese em aberto) */
+    private static final String ARQUIVADA_PELO_DONO = "EXISTS (SELECT 1 FROM agent_conversation_usuario u "
+            + "WHERE u.conversation_id = agent_conversation.conversation_id AND u.email = agent_conversation.owner "
+            + "AND u.archived_at IS NOT NULL";
+
     public record Item(String item, long linhas, long duracaoMs, String erro) {}
 
     public record Rodada(long id, String origem, boolean simulado, Instant inicio, Instant fim, List<Item> itens) {}
@@ -94,10 +99,12 @@ public class LimpezaService {
                     Long.class, origem, simular, Timestamp.from(agora));
             List<Item> itens = new ArrayList<>();
             for (Catalogo.Regra r : Catalogo.REGRAS) {
-                itens.add(gravar(id, limpar(r, agora, simular)));
+                if (dias(r) > 0) itens.add(gravar(id, limpar(r, agora, simular))); // 0 = nunca apagar
             }
-            conversas(id, agora, simular, LimpezaConfig.ATIVAS, "conversas ativas", "archived_at IS NULL AND last_message_at < ?", itens);
-            conversas(id, agora, simular, LimpezaConfig.ARQUIVADAS, "conversas arquivadas", "archived_at < ?", itens);
+            conversas(id, agora, simular, LimpezaConfig.ATIVAS, "conversas ativas",
+                    "last_message_at < ? AND NOT " + ARQUIVADA_PELO_DONO + ")", itens);
+            conversas(id, agora, simular, LimpezaConfig.ARQUIVADAS, "conversas arquivadas",
+                    ARQUIVADA_PELO_DONO + " AND u.archived_at < ?)", itens);
             jdbc.update("UPDATE limpeza_rodada SET fim = ? WHERE id = ?", Timestamp.from(Instant.now()), id);
             List<String> falhas = itens.stream().filter(i -> i.erro() != null).map(Item::item).toList();
             if (!falhas.isEmpty()) aviso.falhou(falhas);

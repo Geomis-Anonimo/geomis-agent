@@ -57,10 +57,6 @@ public class AgentConversation {
     @Column(name = "last_message_at")
     private OffsetDateTime lastMessageAt;
 
-    /** Quando foi arquivada (soft delete, REGRAS.md 11.1). Null = ativa. */
-    @Column(name = "archived_at")
-    private OffsetDateTime archivedAt;
-
     protected AgentConversation() {}
 
     /** Conversa nova do painel. */
@@ -116,8 +112,6 @@ public class AgentConversation {
     /** Registra uma mensagem: a 1ª do usuário vira o título. */
     public void messageAdded(String role, String content) {
         this.lastMessageAt = OffsetDateTime.now();
-        // nova fala do usuário (ex.: no WhatsApp) traz a conversa arquivada de volta aos Recentes
-        if ("user".equals(role)) archivedAt = null;
         if (title == null && "user".equals(role) && content != null) {
             String t = content.replaceAll("\\s+", " ").strip();
             this.title = t.length() > 80 ? t.substring(0, 79) + "…" : t;
@@ -146,16 +140,6 @@ public class AgentConversation {
         this.visibilidade = v;
         touch();
     }
-
-    public boolean isArchived() { return archivedAt != null; }
-    public OffsetDateTime getArchivedAt() { return archivedAt; }
-
-    /** Arquivar de novo mantém a data do primeiro arquivamento. */
-    public void archive() {
-        if (archivedAt == null) archivedAt = OffsetDateTime.now();
-    }
-
-    public void restore() { archivedAt = null; }
 
     public String getTitle() { return title; }
     public OffsetDateTime getCreatedAt() { return createdAt; }

@@ -98,7 +98,15 @@ public class ApprovalService {
             status = out.status();
         }
         String finalResult = result;
-        tx.executeWithoutResult(t -> approvals.findById(id).ifPresent(x -> x.decide(x.getStatus(), finalResult)));
+        boolean excluida = Boolean.TRUE.equals(tx.execute(t -> approvals.findById(id).map(x -> {
+            if (x.getConversationId() == null) return true;
+            x.decide(x.getStatus(), finalResult);
+            return false;
+        }).orElse(false)));
+        if (excluida) { // a conversa foi excluída durante a execução: nada de texto dela é regravado
+            catalog.record(null, a.getToolKey(), null, null, status, null, null);
+            return ("ok".equals(status) ? "✅" : "⚠️") + " Aprovação #" + id + " (" + a.getToolKey() + ") executada.";
+        }
         catalog.record(a.getConversationId(), a.getToolKey(), a.getArgsJson(), result, status, null, null);
 
         String reply = ("ok".equals(status) ? "✅" : "⚠️") + " Aprovação #" + id + " (" + a.getToolKey() + "): "

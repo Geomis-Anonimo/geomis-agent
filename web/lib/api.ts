@@ -107,8 +107,8 @@ export type ChatDiagEntry = { at: string; provider: string; model: string | null
   promptChars: number; status: number | null; events: Record<string, number>; finishReason: string | null; toolCalls: string[]; rounds: number; outcome: string; error: string | null };
 export type Permission = "allow" | "ask" | "deny";
 export type Tool = { key: string; serverId: number | null; description: string | null; permission: Permission; destructive: boolean };
-export type ToolEvent = { id: number; conversationId: string; toolKey: string; args: string | null; result: string | null; status: string; provider: string | null; model: string | null; createdAt: string };
-export type Approval = { id: number; conversationId: string; toolKey: string; args: string; status: string; result: string | null; createdAt: string; expiresAt: string; summary?: string | null };
+export type ToolEvent = { id: number; conversationId: string | null; toolKey: string; args: string | null; result: string | null; status: string; provider: string | null; model: string | null; createdAt: string };
+export type Approval = { id: number; conversationId: string | null; toolKey: string; args: string; status: string; result: string | null; createdAt: string; expiresAt: string; summary?: string | null };
 
 // ---------- lembretes ----------
 export type Recorrencia = { tipo: "UNICA" | "DIARIA" | "SEMANAL" | "MENSAL"; dataHora?: string | null; hora?: string | null; diaSemana?: string | null; diaMes?: number | null };

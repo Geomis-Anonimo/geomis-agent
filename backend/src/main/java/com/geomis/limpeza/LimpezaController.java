@@ -13,7 +13,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/metricas/limpeza")
 public class LimpezaController {
-    public record RegraDto(String tabela, String grupo, String rotulo, String chaveDias) {}
+    public record RegraDto(String tabela, String grupo, String rotulo, String chaveDias, int padrao, boolean permiteNunca) {}
 
     private final LimpezaService limpeza;
     private final LimpezaConfig config;
@@ -34,7 +34,8 @@ public class LimpezaController {
         exigirAdmin(auth);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("config", config.todos());
-        out.put("regras", Catalogo.REGRAS.stream().map(r -> new RegraDto(r.tabela(), r.grupo().name(), r.rotulo(), r.chaveDias())).toList());
+        out.put("regras", Catalogo.REGRAS.stream().map(r -> new RegraDto(r.tabela(), r.grupo().name(), r.rotulo(), r.chaveDias(),
+                r.padrao(), r.permiteNunca())).toList());
         out.put("rodando", limpeza.rodando());
         out.put("execucoes", limpeza.ultimas(5));
         return out;

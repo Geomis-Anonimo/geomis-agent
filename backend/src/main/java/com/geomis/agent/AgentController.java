@@ -104,7 +104,7 @@ public class AgentController {
         return lista(conversations.webRecent(me, limit), me);
     }
 
-    /** Arquivadas do próprio usuário. */
+    /** O que o usuário arquivou. */
     @GetMapping("/conversations/archived")
     public List<ConversationDto> archived(@AuthenticationPrincipal Jwt jwt, @RequestParam(defaultValue = "40") int limit) {
         String me = owner(jwt);
@@ -121,13 +121,21 @@ public class AgentController {
         return dto(conversations.webRestore(owner(jwt), id), owner(jwt));
     }
 
+    /** "Sair da conversa" (participante). */
+    @PostMapping("/conversations/{id}/leave")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void leave(@AuthenticationPrincipal Jwt jwt, @PathVariable String id) {
+        conversations.webLeave(owner(jwt), id);
+    }
+
     private List<ConversationDto> lista(List<AgentConversation> list, String me) {
         Map<String, String> nomes = usuarios.nomes(list.stream().map(AgentConversation::getOwner).filter(Objects::nonNull).toList());
         Map<String, String> grupoPorJid = list.stream().anyMatch(c -> !c.isWeb())
                 ? grupos.findAllByOrderByNameAsc().stream().collect(java.util.stream.Collectors.toMap(
                         WhatsAppGroup::getJid, WhatsAppGroup::getName, (a, b) -> a))
                 : Map.of();
-        return list.stream().map(c -> dto(c, me, nomes, grupoPorJid)).toList();
+        Map<String, OffsetDateTime> arquivadas = conversations.arquivamentos(me);
+        return list.stream().map(c -> dto(c, me, nomes, grupoPorJid, arquivadas)).toList();
     }
 
     /** Conversa nova (reaproveita uma vazia). Só entra nos Recentes depois da 1ª mensagem. */
@@ -230,7 +238,7 @@ public class AgentController {
         AgentConversation c = req.conversation() == null
                 ? conversations.webCurrent(me)
                 : conversations.webAccessible(me, req.conversation());
-        if (c.isArchived()) throw new com.geomis.common.BusinessException("Esta conversa está arquivada. Recupere-a para continuar.");
+        if (conversations.isArchived(c.getConversationId(), me)) throw new com.geomis.common.BusinessException("Esta conversa está arquivada. Recupere-a para continuar.");
 
         String comentario = comentario(req.text());
         if (comentario != null) {
@@ -421,15 +429,12 @@ public class AgentController {
     }
 
     private ConversationDto dto(AgentConversation c, String me) {
-        return dto(c, me, Map.of());
-    }
-
-    private ConversationDto dto(AgentConversation c, String me, Map<String, String> nomes) {
-        return dto(c, me, nomes, Map.of());
+        return dto(c, me, Map.of(), Map.of(), conversations.arquivamentos(me));
     }
 
     /** Conversa do WhatsApp: título = nome do grupo ou "WhatsApp (privado)"; sem isso, a 1ª mensagem. */
-    private ConversationDto dto(AgentConversation c, String me, Map<String, String> nomes, Map<String, String> grupoPorJid) {
+    private ConversationDto dto(AgentConversation c, String me, Map<String, String> nomes, Map<String, String> grupoPorJid,
+                                Map<String, OffsetDateTime> arquivadas) {
         boolean mine = me.equals(c.getOwner());
         String ownerName = mine ? null : nomes.getOrDefault(c.getOwner(), usuarios.nome(c.getOwner()));
         String title = c.getTitle();
@@ -441,7 +446,7 @@ public class AgentController {
         return new ConversationDto(c.publicId(), title, c.getModelAlias(), c.getCreatedAt(), c.getLastMessageAt(),
                 c.getVisibilidade(), mine, ownerName, c.isWeb() ? ToolCatalog.CHANNEL_WEB : ToolCatalog.CHANNEL_WHATSAPP,
                 turnosStore.running(c.getConversationId()), turnosStore.unread(c.getConversationId(), me),
-                c.getArchivedAt());
+                arquivadas.get(c.getConversationId()));
     }
 
     private static String owner(Jwt jwt) {

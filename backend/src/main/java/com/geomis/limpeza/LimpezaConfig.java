@@ -16,18 +16,22 @@ public class LimpezaConfig {
     static final String ARQUIVADAS = "arquivadas_dias";
     static final String ATIVAS = "ativas_dias";
 
-    private record Faixa(int padrao, int min, int max) {}
+    private record Faixa(int padrao, int min, int max, boolean nunca) {
+        boolean aceita(int n) {
+            return (nunca && n == 0) || (n >= min && n <= max);
+        }
+    }
 
     private static final Map<String, Faixa> NUMERICAS = new LinkedHashMap<>();
     static {
         for (Catalogo.Regra r : Catalogo.REGRAS) {
             if (r.chaveDias() == null) continue;
             NUMERICAS.put(r.chaveDias(), r.grupo() == Catalogo.Grupo.LOG
-                    ? new Faixa(Catalogo.LOG_PADRAO, Catalogo.LOG_MIN, Catalogo.LOG_MAX)
-                    : new Faixa(Catalogo.METRICA_PADRAO, Catalogo.METRICA_MIN, Catalogo.METRICA_MAX));
+                    ? new Faixa(r.padrao(), Catalogo.LOG_MIN, Catalogo.LOG_MAX, r.permiteNunca())
+                    : new Faixa(r.padrao(), Catalogo.METRICA_MIN, Catalogo.METRICA_MAX, false));
         }
-        NUMERICAS.put(ARQUIVADAS, new Faixa(0, 0, 3650)); // 0 = desligada
-        NUMERICAS.put(ATIVAS, new Faixa(0, 0, 3650));
+        NUMERICAS.put(ARQUIVADAS, new Faixa(0, 0, 3650, false)); // 0 = desligada
+        NUMERICAS.put(ATIVAS, new Faixa(0, 0, 3650, false));
     }
 
     private final JdbcTemplate jdbc;
@@ -55,11 +59,12 @@ public class LimpezaConfig {
         return LocalTime.parse(todos().get(HORA));
     }
 
-    /** Dias guardados, sempre dentro da faixa permitida. */
+    /** Dias guardados, sempre dentro da faixa permitida (0 = nunca, onde aceito). */
     public int dias(String chave) {
         Faixa f = NUMERICAS.get(chave);
         try {
-            return Math.min(f.max(), Math.max(f.min(), Integer.parseInt(todos().get(chave))));
+            int n = Integer.parseInt(todos().get(chave));
+            return f.aceita(n) ? n : Math.min(f.max(), Math.max(f.min(), n));
         } catch (NumberFormatException e) {
             return f.padrao();
         }
@@ -82,8 +87,9 @@ public class LimpezaConfig {
                 } catch (NumberFormatException e) {
                     throw new BusinessException("Valor inválido em " + k + " (use dias inteiros).");
                 }
-                if (n < f.min() || n > f.max()) {
-                    throw new BusinessException("Valor fora do intervalo em " + k + " (" + f.min() + " a " + f.max() + ").");
+                if (!f.aceita(n)) {
+                    throw new BusinessException("Valor fora do intervalo em " + k + " (" + f.min() + " a " + f.max()
+                            + (f.nunca() ? ", ou 0 para nunca apagar" : "") + ").");
                 }
                 v = String.valueOf(n);
             } else {

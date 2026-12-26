@@ -330,20 +330,26 @@ class MultiusuarioIntegracaoTest {
         Atual.como(ADMIN, () -> { conversas.append(cid, "user", "para arquivar", "claude", null, ADMIN); return null; });
         conversas.setVisibility(ADMIN, id, "COMPARTILHADO", List.of(ANA));
 
-        // participante não arquiva, não recupera e não exclui
-        assertThrows(BusinessException.class, () -> conversas.webArchive(ANA, id));
-        assertEquals(404, post("/api/agent/conversations/" + id + "/archive", token(ANA)).statusCode());
+        // arquivar vale só para quem arquivou
+        assertEquals(200, post("/api/agent/conversations/" + id + "/archive", token(ANA)).statusCode());
+        assertTrue(conversas.webRecent(ANA, 500).stream().noneMatch(x -> x.publicId().equals(id)));
+        assertTrue(conversas.webRecent(ADMIN, 500).stream().anyMatch(x -> x.publicId().equals(id)), "o dono continua vendo");
+        assertTrue(get("/api/agent/conversations/archived", token(ANA)).body().contains(id));
+        assertFalse(get("/api/agent/conversations/archived", token(ADMIN)).body().contains(id));
+        assertEquals(200, post("/api/agent/conversations/" + id + "/restore", token(ANA)).statusCode());
 
         assertEquals(200, post("/api/agent/conversations/" + id + "/archive", token(ADMIN)).statusCode());
         assertTrue(conversas.webRecent(ADMIN, 500).stream().noneMatch(x -> x.publicId().equals(id)));
-        assertTrue(conversas.webRecent(ANA, 500).stream().noneMatch(x -> x.publicId().equals(id)));
+        assertTrue(conversas.webRecent(ANA, 500).stream().anyMatch(x -> x.publicId().equals(id)), "a participante continua vendo");
         assertNotEquals(id, Atual.como(ADMIN, () -> conversas.webCurrent(ADMIN)).publicId());
         assertTrue(get("/api/agent/conversations/archived", token(ADMIN)).body().contains(id));
         assertFalse(get("/api/agent/conversations/archived", token(ANA)).body().contains(id), "arquivadas são só as próprias");
-        assertNotNull(conversas.webOwned(ADMIN, id).getArchivedAt());
-        assertEquals(1, contar("conversation_message", cid), "arquivar não apaga nada");
+        assertNotNull(conversas.arquivamentos(ADMIN).get(cid));
+        // fala de outra pessoa não desarquiva a conversa do dono
+        conversas.append(cid, "user", "da participante", "claude", null, ANA);
+        assertTrue(conversas.isArchived(cid, ADMIN));
+        assertEquals(2, contar("conversation_message", cid), "arquivar não apaga nada");
         assertTrue(get("/api/agent/conversations/" + id + "/messages", token(ADMIN)).body().contains("para arquivar"));
-        assertEquals(404, post("/api/agent/conversations/" + id + "/restore", token(ANA)).statusCode());
 
         assertEquals(200, post("/api/agent/conversations/" + id + "/restore", token(ADMIN)).statusCode());
         assertTrue(conversas.webRecent(ADMIN, 500).stream().anyMatch(x -> x.publicId().equals(id)));
@@ -357,6 +363,33 @@ class MultiusuarioIntegracaoTest {
         // resposta que chega depois da exclusão não vira mensagem órfã
         conversas.append(cid, "assistant", "tarde demais", null, null);
         assertEquals(0, contar("conversation_message", cid));
+    }
+
+    @Test
+    void participanteSaiEmVezDeExcluir() throws Exception {
+        usuarioAna();
+        AgentConversation c = Atual.como(ADMIN, () -> conversas.webCreate(ADMIN));
+        String cid = c.getConversationId();
+        String id = c.publicId();
+        Atual.como(ADMIN, () -> { conversas.append(cid, "user", "de saída", "claude", null, ADMIN); return null; });
+        for (String vis : List.of("COMPARTILHADO", "PUBLICO")) {
+            conversas.setVisibility(ADMIN, id, vis, List.of(ANA));
+            assertThrows(BusinessException.class, () -> conversas.webLeave(ADMIN, id), "o dono não sai");
+            assertThrows(BusinessException.class, () -> conversas.webDelete(ANA, id), "só o dono exclui");
+
+            assertEquals(204, post("/api/agent/conversations/" + id + "/leave", token(ANA)).statusCode());
+
+            assertTrue(conversas.webRecent(ANA, 500).stream().noneMatch(x -> x.publicId().equals(id)), vis);
+            assertThrows(BusinessException.class, () -> conversas.webAccessible(ANA, id), vis);
+            assertEquals(404, post("/api/agent/conversations/" + id + "/leave", token(ANA)).statusCode());
+            assertEquals(1, contar("conversation_message", cid), "sair não apaga nada");
+            assertTrue(conversas.webRecent(ADMIN, 500).stream().anyMatch(x -> x.publicId().equals(id)));
+        }
+        // o dono inclui de novo
+        conversas.setVisibility(ADMIN, id, "COMPARTILHADO", List.of(ANA));
+        assertNotNull(conversas.webAccessible(ANA, id));
+        conversas.webDelete(ADMIN, id);
+        assertEquals(0, contar("agent_conversation_usuario", cid));
     }
 
     @Test

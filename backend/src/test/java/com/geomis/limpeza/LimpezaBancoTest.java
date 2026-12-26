@@ -50,7 +50,7 @@ class LimpezaBancoTest {
     void limpa() {
         jdbc.execute("TRUNCATE limpeza_config, limpeza_rodada, tool_event, tool_approval, monitor_alert, monitor_rule, notificacao, "
                 + "metrica_agregado, metrica_ia_hora, metrica_anomalia, agent_conversation, conversation_message, agent_attachment, "
-                + "agent_image, agent_scheduled_message, doc_node, doc_versao, tarefa, squad, lembrete, lembrete_disparo CASCADE");
+                + "agent_image, agent_scheduled_message, k8s_auditoria, evolucao_mensagem, evolucao_pedido, doc_node, doc_versao, tarefa, squad, lembrete, lembrete_disparo CASCADE");
         config = new LimpezaConfig(jdbc);
     }
 
@@ -76,17 +76,22 @@ class LimpezaBancoTest {
     }
 
     static void conversa(String id, Integer ultimaHaDias, Integer arquivadaHaDias) {
-        jdbc.update("INSERT INTO agent_conversation (conversation_id, provider, model_alias, owner, last_message_at, archived_at) "
-                        + "VALUES (?, 'claude', 'sonnet', ?, ?, ?)", id, DONO,
-                ultimaHaDias == null ? null : ha(ultimaHaDias), arquivadaHaDias == null ? null : ha(arquivadaHaDias));
+        jdbc.update("INSERT INTO agent_conversation (conversation_id, provider, model_alias, owner, last_message_at) "
+                + "VALUES (?, 'claude', 'sonnet', ?, ?)", id, DONO, ultimaHaDias == null ? null : ha(ultimaHaDias));
+        if (arquivadaHaDias != null) arquivo(id, DONO, arquivadaHaDias);
         jdbc.update("INSERT INTO conversation_message (conversation_id, role, content, author) VALUES (?, 'user', 'oi', ?)", id, DONO);
+    }
+
+    static void arquivo(String id, String email, int haDias) {
+        jdbc.update("INSERT INTO agent_conversation_usuario (conversation_id, email, archived_at) VALUES (?, ?, ?)", id, email, ha(haDias));
     }
 
     void dadosDeLogEMetricas() {
         evento("c", 91);
         evento("c", 89);
         jdbc.update("INSERT INTO tool_approval (conversation_id, tool_key, args_json, status, owner, expires_at, decided_at) "
-                + "VALUES ('c', 'x', '{}', 'denied', ?, ?, ?), ('c', 'x', '{}', 'pending', ?, ?, NULL)", DONO, ha(100), ha(100), DONO, ha(100));
+                + "VALUES ('c', 'x', '{}', 'denied', ?, ?, ?), ('c', 'x', '{}', 'pending', ?, ?, NULL), "
+                + "('c', 'x', '{}', 'approved', ?, ?, ?)", DONO, ha(366), ha(366), DONO, ha(366), DONO, ha(364), ha(364));
         for (int d : new int[]{181, 179}) {
             jdbc.update("INSERT INTO metrica_agregado (serie, nivel, bucket, n, soma, soma_quad, maximo) VALUES ('s', 'HORA', ?, 1, 1, 1, 1)", ha(d));
             jdbc.update("INSERT INTO metrica_ia_hora (owner, provedor, modelo, origem, hora) VALUES (?, 'openai', 'm', 'chat', ?)", DONO, ha(d));
@@ -122,7 +127,7 @@ class LimpezaBancoTest {
         var r = servico(jdbc, 100).executar("manual", config.simulacao());
         assertFalse(r.simulado());
         assertEquals(1, total("tool_event"));
-        assertEquals(1, total("tool_approval"), "a pendente fica");
+        assertEquals(2, total("tool_approval"), "a pendente e a de menos de 365 dias ficam");
         assertEquals(1, total("metrica_agregado"));
         assertEquals(1, total("metrica_ia_hora"));
         assertEquals(2, total("metrica_anomalia"), "a aberta e a recente ficam");
@@ -180,6 +185,7 @@ class LimpezaBancoTest {
         conversa("velha", 500, null);
         conversa("arquivada", 500, 400);
         conversa("nova", 1, null);
+        arquivo("nova", "outra@teste.com", 400); // arquivo de participante não conta para a retenção
         servico(jdbc, 100).executar("manual", false);
         assertEquals(3, total("agent_conversation"), "desligado por padrão");
 
@@ -207,6 +213,9 @@ class LimpezaBancoTest {
                 UUID.randomUUID(), DONO);
         evento("a", 1);
         evento("b", 1);
+        jdbc.update("UPDATE tool_event SET args_summary = 'conteudo', result_summary = 'conteudo', model = 'm'");
+        jdbc.update("INSERT INTO tool_approval (conversation_id, tool_key, args_json, result_summary, status, owner, expires_at) "
+                + "VALUES ('a', 'x', '{\"t\":\"conteudo\"}', 'conteudo', 'pending', ?, now())", DONO);
         jdbc.update("INSERT INTO secret_vault (conversation_id, numero, hash, valor) VALUES ('a', 1, repeat('a', 64), 'x')");
         jdbc.update("INSERT INTO agent_scheduled_message (chat_jid, chat_name, text, send_at, status, conversation_id, owner) "
                 + "VALUES ('j', 'n', 't', now(), 'pending', 'a', ?), ('j', 'n', 't', now(), 'sent', 'a', ?)", DONO, DONO);
@@ -215,7 +224,14 @@ class LimpezaBancoTest {
 
         assertEquals(1, total("agent_conversation"));
         assertEquals(1, total("conversation_message"));
-        assertEquals(1, total("tool_event"));
+        // chamadas e aprovações ficam só como metadados
+        assertEquals(2, total("tool_event"));
+        assertEquals(Map.of("tool_key", "x", "owner", DONO, "status", "ok"), jdbc.queryForMap(
+                "SELECT tool_key, owner, status FROM tool_event WHERE conversation_id IS NULL AND args_summary IS NULL "
+                        + "AND result_summary IS NULL AND model IS NULL AND created_at IS NOT NULL"));
+        assertEquals(Map.of("args_json", "{}", "status", "expired"), jdbc.queryForMap(
+                "SELECT args_json, status FROM tool_approval WHERE conversation_id IS NULL AND result_summary IS NULL"));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM tool_event WHERE conversation_id = 'b' AND args_summary = 'conteudo'", Integer.class));
         assertEquals(0, total("secret_vault"));
         assertEquals(0, total("agent_image"));
         assertEquals(List.of(outro), jdbc.queryForList("SELECT id FROM agent_attachment", UUID.class));
@@ -226,6 +242,57 @@ class LimpezaBancoTest {
         UUID id = UUID.randomUUID();
         jdbc.update("INSERT INTO agent_attachment (id, owner, nome, tipo, chars, texto) VALUES (?, ?, 'x', 'txt', 1, 'x')", id, DONO);
         return id;
+    }
+
+    @Test
+    void enviosAgendadosSoEnviadosOuCanceladosSaem() {
+        for (String status : new String[]{"pending", "sent", "canceled", "failed"}) {
+            jdbc.update("INSERT INTO agent_scheduled_message (chat_jid, chat_name, text, send_at, status, owner) VALUES ('j', 'n', 't', ?, ?, ?)",
+                    ha(91), status, DONO);
+        }
+        jdbc.update("INSERT INTO agent_scheduled_message (chat_jid, chat_name, text, send_at, status, sent_at, owner) "
+                + "VALUES ('j', 'n', 't', ?, 'sent', ?, ?)", ha(91), ha(1), DONO);
+        var r = servico(jdbc, 100).executar("manual", false);
+        assertEquals(2, linhas(r, "agent_scheduled_message"));
+        assertEquals(List.of("failed", "pending", "sent"),
+                jdbc.queryForList("SELECT status FROM agent_scheduled_message ORDER BY status", String.class));
+    }
+
+    @Test
+    void auditoriaEEvolucoesGuardam365DiasEEvolucoesPodemNuncaSair() {
+        UUID pedido = UUID.randomUUID();
+        jdbc.update("INSERT INTO evolucao_pedido (id, owner, titulo, branch, status) VALUES (?, ?, 't', 'b', 'APROVADO')", pedido, DONO);
+        for (int d : new int[]{366, 364}) {
+            jdbc.update("INSERT INTO k8s_auditoria (owner, quem, origem, acao, em) VALUES (?, ?, 'painel', 'x', ?)", DONO, DONO, ha(d));
+            jdbc.update("INSERT INTO evolucao_mensagem (pedido_id, autor, texto, criado_em) VALUES (?, 'admin', 't', ?)", pedido, ha(d));
+        }
+        config.salvar(Map.of("dias_evolucao_mensagem", "0"));
+        var r = servico(jdbc, 100).executar("manual", false);
+        assertEquals(1, linhas(r, "k8s_auditoria"));
+        assertEquals(2, total("evolucao_mensagem"), "0 = nunca apagar");
+        assertTrue(r.itens().stream().noneMatch(i -> i.item().equals("evolucao_mensagem")));
+
+        config.salvar(Map.of("dias_evolucao_mensagem", "365"));
+        servico(jdbc, 100).executar("manual", false);
+        assertEquals(1, total("evolucao_mensagem"));
+        assertThrows(BusinessException.class, () -> config.salvar(Map.of("dias_k8s_auditoria", "0")));
+        assertThrows(BusinessException.class, () -> config.salvar(Map.of("dias_evolucao_mensagem", "3")));
+    }
+
+    @Test
+    void noticiaFavoritaNuncaEApagadaPeloJob() {
+        jdbc.execute("TRUNCATE noticia CASCADE");
+        Long fonte = jdbc.queryForObject("SELECT min(id) FROM noticia_fonte", Long.class);
+        Long noticia = jdbc.queryForObject("INSERT INTO noticia (fonte_id, chave, titulo, link, publicada_em, coletada_em) "
+                + "VALUES (?, 'k', 't', 'https://exemplo.test', ?, ?) RETURNING id", Long.class, fonte, ha(2000), ha(2000));
+        jdbc.update("INSERT INTO noticia_estado (owner, noticia_id, favorita) VALUES (?, ?, true)", DONO, noticia);
+        config.salvar(Map.of("ativas_dias", "1", "arquivadas_dias", "1"));
+
+        servico(jdbc, 100).executar("manual", false);
+
+        assertEquals(1, total("noticia"));
+        assertEquals(1, total("noticia_estado"));
+        assertThrows(IllegalStateException.class, () -> Catalogo.conferir("noticia"));
     }
 
     @Test

@@ -27,11 +27,11 @@ Monitor externo: `/health` público no painel, só com status e versão (200 ou 
 
 Claude Code (admin, estimativa): soma os tokens dos registros locais e mostra sessão de 5 h, semana e Opus, com o reset da sessão e o aviso de ritmo ("100% às 19:52, reset às 20:20"). Limites e reset semanal são informados pelo dono; sem acesso aos registros, o cartão diz "sem dados" e o motivo.
 
-Limpeza do banco (admin, em Ajustes): job diário às 03:30 (America/Sao_Paulo, configurável) que apaga logs com mais de 90 dias (configurável por tabela) e métricas com mais de 180 dias. Nasce em simulação: mostra quantas linhas sairiam e só apaga depois que o admin liga. Há "Simular agora", as últimas execuções (contagens, duração e erro) e o inventário das tabelas com linhas e tamanho. Documentos e dados de negócio nunca são apagados; conversas só por idade se o admin ligar. Falha gera aviso pelo evento "Métricas".
+Limpeza do banco (admin, em Ajustes): job diário às 03:30 (America/Sao_Paulo, configurável) que apaga logs com mais de 90 dias, aprovações, auditoria e propostas do DevOps e conversas de evoluções encerradas com mais de 365 (estas com opção "nunca apagar"), tudo configurável por tabela, envios agendados só quando enviados ou cancelados, e métricas com mais de 180 dias. Nasce em simulação: mostra quantas linhas sairiam e só apaga depois que o admin liga. Há "Simular agora", as últimas execuções (contagens, duração e erro) e o inventário das tabelas com linhas e tamanho. Documentos e dados de negócio nunca são apagados; conversas só por idade se o admin ligar. Falha gera aviso pelo evento "Métricas".
 
 
 ## Histórico
-Cartão de limpeza do banco com simulação e inventário; retenção das métricas passou a no máximo 180 dias.
+Cartão de limpeza do banco com simulação e inventário; auditoria guardada por 365 dias e métricas por no máximo 180.
 
 ## Regras
 Só contagens e metadados, nada sai do servidor. Consumo de IA isolado por dono (o total somado é só do admin); infraestrutura e limpeza só para o admin. Retenção: bruto 7 dias, por minuto 30 dias, por hora 180 dias (máximo). Se o registro falhar, a chamada de IA segue normalmente. Detalhes em docs/metricas-regras.md e REGRAS.md seções 22 e 25.
@@ -40,7 +40,7 @@ Só contagens e metadados, nada sai do servidor. Consumo de IA isolado por dono 
 A detecção roda dentro da API: com API ou banco fora do ar nada é avisado (use um monitor externo em /health). Só o WhatsApp principal é verificado, e desconectar de propósito também alarma; o aviso não chega pelo próprio WhatsApp. Com a parada ligada, pouco uso pode gerar alarme falso. Não há anomalia do consumo por usuário nem feriados locais. A cascata não prova causa e o proxy é inferido.
 
 Claude Code é estimativa (sem registros em contêiner), saldo e cota não são consultados e os preços começam vazios.
-Com a limpeza em simulação, agregados por hora e anomalias fechadas não são apagados. Backups antigos guardam os dados até a rotação.
+Com a limpeza em simulação, agregados por hora e anomalias fechadas não são apagados. Backups antigos guardam os dados até a rotação. Envios agendados com falha não saem pelo job.
 
 ## Backlog / ideias
 Apontar um serviço de uptime para /health

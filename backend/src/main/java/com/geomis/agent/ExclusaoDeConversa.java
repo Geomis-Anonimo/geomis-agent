@@ -27,13 +27,19 @@ public class ExclusaoDeConversa {
                 + "(SELECT 1 FROM conversation_message m WHERE m.conversation_id = ? AND m.author = a.owner "
                 + "AND position('anexo ' || a.id::text in m.content) > 0))", conversationId, conversationId);
         jdbc.update("DELETE FROM agent_image WHERE conversation_id = ?", conversationId);
-        jdbc.update("DELETE FROM tool_event WHERE conversation_id = ?", conversationId);
-        jdbc.update("DELETE FROM tool_approval WHERE conversation_id = ?", conversationId);
+        // chamadas de ferramentas e aprovações ficam só como metadados (ferramenta, quem, quando, resultado) e saem
+        // pela retenção normal. Aprovação pendente expira antes: sem os argumentos, não pode mais ser executada.
+        jdbc.update("UPDATE tool_approval SET status = 'expired', decided_at = now() WHERE conversation_id = ? AND status = 'pending'",
+                conversationId);
+        jdbc.update("UPDATE tool_approval SET conversation_id = NULL, args_json = '{}', result_summary = NULL WHERE conversation_id = ?",
+                conversationId);
+        jdbc.update("UPDATE tool_event SET conversation_id = NULL, args_summary = NULL, result_summary = NULL, provider = NULL, "
+                + "model = NULL WHERE conversation_id = ?", conversationId);
         // envio ainda agendado é um compromisso do dono: fica, só perde a ligação com a conversa
         jdbc.update("DELETE FROM agent_scheduled_message WHERE conversation_id = ? AND status <> 'pending'", conversationId);
         jdbc.update("UPDATE agent_scheduled_message SET conversation_id = NULL WHERE conversation_id = ?", conversationId);
         jdbc.update("DELETE FROM conversation_message WHERE conversation_id = ?", conversationId);
-        // compartilhamentos, mapa de segredos e a ligação com o chat do WhatsApp saem por cascata
+        // compartilhamentos, estado por usuário, mapa de segredos e a ligação com o chat do WhatsApp saem por cascata
         jdbc.update("DELETE FROM agent_conversation WHERE conversation_id = ?", conversationId);
     }
 

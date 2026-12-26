@@ -15,34 +15,49 @@ public final class Catalogo {
     /**
      * @param condicao SQL que escolhe as linhas velhas; o único parâmetro é a data de corte
      * @param chaveDias chave dos dias em limpeza_config (null = usa a retenção do agregado por hora das Métricas)
+     * @param padrao dias guardados sem ajuste
+     * @param permiteNunca aceita 0 = nunca apagar
      */
-    public record Regra(String tabela, Grupo grupo, String rotulo, String condicao, String chaveDias) {}
+    public record Regra(String tabela, Grupo grupo, String rotulo, String condicao, String chaveDias, int padrao,
+                        boolean permiteNunca) {}
 
-    static final int LOG_PADRAO = 90, LOG_MIN = 7, LOG_MAX = 3650;
+    static final int LOG_PADRAO = 90, AUDITORIA_PADRAO = 365, LOG_MIN = 7, LOG_MAX = 3650;
     static final int METRICA_PADRAO = 180, METRICA_MIN = 30, METRICA_MAX = 180;
 
     private static Regra log(String tabela, String rotulo, String condicao) {
-        return new Regra(tabela, Grupo.LOG, rotulo, condicao, "dias_" + tabela);
+        return log(tabela, rotulo, condicao, LOG_PADRAO, false);
+    }
+
+    private static Regra log(String tabela, String rotulo, String condicao, int padrao, boolean permiteNunca) {
+        return new Regra(tabela, Grupo.LOG, rotulo, condicao, "dias_" + tabela, padrao, permiteNunca);
+    }
+
+    private static Regra metrica(String tabela, String rotulo, String condicao, String chaveDias) {
+        return new Regra(tabela, Grupo.METRICA, rotulo, condicao, chaveDias, METRICA_PADRAO, false);
     }
 
     public static final List<Regra> REGRAS = List.of(
             log("tool_event", "Chamadas a ferramentas e MCP", "created_at < ?"),
-            log("tool_approval", "Aprovações já decididas", "status <> 'pending' AND coalesce(decided_at, expires_at) < ?"),
+            log("tool_approval", "Aprovações já decididas", "status <> 'pending' AND coalesce(decided_at, expires_at) < ?",
+                    AUDITORIA_PADRAO, false),
             log("monitor_alert", "Alertas de monitoramento", "created_at < ?"),
             log("lembrete_disparo", "Disparos de lembretes", "enviado_em < ?"),
             log("notificacao", "Notificações (sininho)", "created_at < ?"),
             log("agent_sent_message", "IDs de mensagens enviadas pelo agente", "sent_at < ?"),
-            log("agent_scheduled_message", "Envios agendados já resolvidos", "status <> 'pending' AND coalesce(sent_at, send_at) < ?"),
+            log("agent_scheduled_message", "Envios agendados enviados ou cancelados",
+                    "status IN ('sent', 'canceled') AND coalesce(sent_at, send_at) < ?"),
             log("evolucao_mensagem", "Conversas de evoluções de código encerradas",
-                    "criado_em < ? AND pedido_id IN (SELECT id FROM evolucao_pedido WHERE status IN ('APROVADO', 'REJEITADO'))"),
-            log("k8s_auditoria", "Auditoria do DevOps", "em < ?"),
-            log("k8s_proposta", "Propostas do DevOps já decididas", "status NOT IN ('pendente', 'aplicando') AND criada_em < ?"),
+                    "criado_em < ? AND pedido_id IN (SELECT id FROM evolucao_pedido WHERE status IN ('APROVADO', 'REJEITADO'))",
+                    AUDITORIA_PADRAO, true),
+            log("k8s_auditoria", "Auditoria do DevOps", "em < ?", AUDITORIA_PADRAO, false),
+            log("k8s_proposta", "Propostas do DevOps já decididas", "status NOT IN ('pendente', 'aplicando') AND criada_em < ?",
+                    AUDITORIA_PADRAO, false),
             log("auth_session", "Sessões expiradas ou revogadas", "least(expires_at, coalesce(revoked_at, expires_at)) < ?"),
-            new Regra("metrica_agregado", Grupo.METRICA, "Infraestrutura por hora", "nivel = 'HORA' AND bucket < ?", null),
-            new Regra("metrica_ia_hora", Grupo.METRICA, "Consumo de IA por hora", "hora < ?", null),
-            new Regra("metrica_anomalia", Grupo.METRICA, "Anomalias fechadas e seus resumos", "estado = 'resolvida' AND resolvida_em < ?",
+            metrica("metrica_agregado", "Infraestrutura por hora", "nivel = 'HORA' AND bucket < ?", null),
+            metrica("metrica_ia_hora", "Consumo de IA por hora", "hora < ?", null),
+            metrica("metrica_anomalia", "Anomalias fechadas e seus resumos", "estado = 'resolvida' AND resolvida_em < ?",
                     "dias_metrica_anomalia"),
-            new Regra("limpeza_rodada", Grupo.METRICA, "Execuções da própria limpeza", "inicio < ?", "dias_limpeza_rodada"));
+            metrica("limpeza_rodada", "Execuções da própria limpeza", "inicio < ?", "dias_limpeza_rodada"));
 
     /** Documentos, dados de negócio, configurações, usuários e o que tem retenção própria: o job recusa. */
     public static final Set<String> PROTEGIDAS = Set.of(
@@ -92,7 +107,7 @@ public final class Catalogo {
             t("lembrete_disparo", Classe.LOG, "enviado_em", LIMPEZA),
             t("notificacao", Classe.LOG, "created_at", LIMPEZA + " e 100 por usuário"),
             t("agent_sent_message", Classe.LOG, "sent_at", LIMPEZA),
-            t("agent_scheduled_message", Classe.LOG, "sent_at / send_at", LIMPEZA + " (menos os pendentes)"),
+            t("agent_scheduled_message", Classe.LOG, "sent_at / send_at", LIMPEZA + " (só enviados e cancelados; pendentes e com falha ficam)"),
             t("evolucao_mensagem", Classe.LOG, "criado_em", LIMPEZA + " (só pedidos encerrados)"),
             t("k8s_auditoria", Classe.LOG, "em", LIMPEZA),
             t("k8s_proposta", Classe.LOG, "criada_em", LIMPEZA + " (só decididas)"),
@@ -111,7 +126,8 @@ public final class Catalogo {
             t("metrica_config", Classe.NEGOCIO, "—", NUNCA),
             t("metrica_preco", Classe.NEGOCIO, "—", NUNCA),
             t("limpeza_config", Classe.NEGOCIO, "—", NUNCA),
-            cresce("agent_conversation", Classe.CONVERSA, "last_message_at / archived_at", "por idade só se ligada em Ajustes"),
+            cresce("agent_conversation", Classe.CONVERSA, "last_message_at", "por idade só se ligada em Ajustes"),
+            t("agent_conversation_usuario", Classe.CONVERSA, "archived_at / saiu_em", COM_CONVERSA),
             cresce("conversation_message", Classe.CONVERSA, "created_at", COM_CONVERSA),
             cresce("secret_vault", Classe.CONVERSA, "criado_em", COM_CONVERSA),
             t("agent_conversation_share", Classe.CONVERSA, "—", COM_CONVERSA),

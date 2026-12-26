@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, fmt } from "@/lib/api";
 import { Badge, Button, Card, Field, Notice, Toggle, inputCls, useAction } from "@/components/ui";
 
-type Regra = { tabela: string; grupo: "LOG" | "METRICA"; rotulo: string; chaveDias: string | null };
+type Regra = { tabela: string; grupo: "LOG" | "METRICA"; rotulo: string; chaveDias: string | null; padrao: number; permiteNunca: boolean };
 type Item = { item: string; linhas: number; duracaoMs: number; erro: string | null };
 type Rodada = { id: number; origem: string; simulado: boolean; inicio: string; fim: string | null; itens: Item[] };
 type Estado = { config: Record<string, string>; regras: Regra[]; rodando: boolean; execucoes: Rodada[] };
@@ -66,7 +66,8 @@ export function CartaoLimpeza() {
           <input type="time" className={inputCls} value={cfg.hora ?? ""} onChange={(e) => setCfg({ ...cfg, hora: e.target.value })} />
         </Field>
         {estado.regras.filter((r) => r.chaveDias).map((r) =>
-          campo(r.chaveDias!, `${r.rotulo} (dias)`, r.grupo === "LOG" ? "Padrão 90" : "Padrão 180 (máximo)"))}
+          campo(r.chaveDias!, `${r.rotulo} (dias)`,
+            `Padrão ${r.padrao}${r.grupo === "METRICA" ? " (máximo)" : ""}${r.permiteNunca ? " · 0 = nunca apagar" : ""}`))}
         {campo("arquivadas_dias", "Conversas arquivadas (dias)", "0 = nunca apagar (padrão)")}
         {campo("ativas_dias", "Conversas ativas (dias sem mensagem)", "0 = nunca apagar (padrão)")}
       </div>

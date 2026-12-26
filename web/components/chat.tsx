@@ -719,10 +719,12 @@ export function Chat({ onClose }: { onClose?: () => void }) {
     }
   }
 
+  /** O dono exclui de vez; quem participa só sai da conversa. */
   async function remove(c: Conversation) {
     setExcluindo(null);
     try {
-      await api(`agent/conversations/${c.id}`, { method: "DELETE" });
+      if (c.mine) await api(`agent/conversations/${c.id}`, { method: "DELETE" });
+      else await api(`agent/conversations/${c.id}/leave`, { method: "POST" });
       setRecent((list) => list?.filter((x) => x.id !== c.id) ?? null);
       if (c.id === conversation) await open(null);
     } catch (err) {
@@ -813,31 +815,29 @@ export function Chat({ onClose }: { onClose?: () => void }) {
                       {verArquivadas && c.archivedAt ? `arquivada ${when(c.archivedAt)}` : when(c.lastMessageAt)}
                     </span>
                   </button>
-                  {c.mine ? (
-                    <>
-                      <button
-                        onClick={() => arquivar(c, verArquivadas ? "restore" : "archive")}
-                        className="rounded-md p-1.5 text-faint opacity-60 hover:bg-raised hover:text-accent group-hover:opacity-100"
-                        aria-label={`${verArquivadas ? "Recuperar" : "Arquivar"} conversa ${c.title ?? ""}`}
-                        title={verArquivadas ? "Recuperar" : "Arquivar"}
-                      >
-                        <Icon name={verArquivadas ? "refresh" : "archive"} className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        onClick={() => setExcluindo(c)}
-                        className="rounded-md p-1.5 text-faint opacity-60 hover:bg-raised hover:text-danger group-hover:opacity-100"
-                        aria-label={`Excluir conversa ${c.title ?? ""}`}
-                        title="Excluir"
-                      >
-                        <Icon name="trash" className="h-3.5 w-3.5" />
-                      </button>
-                    </>
-                  ) : <span className="w-14" />}
+                  <button
+                    onClick={() => arquivar(c, verArquivadas ? "restore" : "archive")}
+                    className="rounded-md p-1.5 text-faint opacity-60 hover:bg-raised hover:text-accent group-hover:opacity-100"
+                    aria-label={`${verArquivadas ? "Recuperar" : "Arquivar"} conversa ${c.title ?? ""}`}
+                    title={verArquivadas ? "Recuperar" : "Arquivar"}
+                  >
+                    <Icon name={verArquivadas ? "refresh" : "archive"} className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    onClick={() => setExcluindo(c)}
+                    className="rounded-md p-1.5 text-faint opacity-60 hover:bg-raised hover:text-danger group-hover:opacity-100"
+                    aria-label={`${c.mine ? "Excluir" : "Sair da"} conversa ${c.title ?? ""}`}
+                    title={c.mine ? "Excluir" : "Sair da conversa"}
+                  >
+                    <Icon name={c.mine ? "trash" : "close"} className="h-3.5 w-3.5" />
+                  </button>
                   {excluindo?.id === c.id && (
-                    <div className="w-full rounded-lg border border-danger px-3 py-2 text-xs" role="alertdialog" aria-label="Confirmar exclusão">
-                      <p>Excluir de vez a conversa &quot;{c.title ?? "Sem título"}&quot;? Mensagens, anexos e registros dela são apagados e <b>não tem como desfazer</b>.</p>
+                    <div className="w-full rounded-lg border border-danger px-3 py-2 text-xs" role="alertdialog" aria-label={c.mine ? "Confirmar exclusão" : "Confirmar saída"}>
+                      {c.mine
+                        ? <p>Excluir de vez a conversa &quot;{c.title ?? "Sem título"}&quot;? Mensagens e anexos são apagados para todos e <b>não tem como desfazer</b>.</p>
+                        : <p>Sair da conversa &quot;{c.title ?? "Sem título"}&quot;? Ela some da sua lista; só quem é dono pode incluir você de novo.</p>}
                       <div className="mt-2 flex flex-wrap gap-2">
-                        <Button size="sm" variant="danger" onClick={() => remove(c)}>Excluir de vez</Button>
+                        <Button size="sm" variant="danger" onClick={() => remove(c)}>{c.mine ? "Excluir de vez" : "Sair da conversa"}</Button>
                         {!verArquivadas && <Button size="sm" variant="outline" onClick={() => arquivar(c, "archive")}>Arquivar em vez disso</Button>}
                         <Button size="sm" variant="outline" onClick={() => setExcluindo(null)}>Cancelar</Button>
                       </div>
@@ -915,8 +915,8 @@ export function Chat({ onClose }: { onClose?: () => void }) {
 
       {conv?.archivedAt && (
         <div className="flex flex-wrap items-center gap-2 border-t border-line p-3 text-xs text-muted">
-          <span className="min-w-0 flex-1">Conversa arquivada em {new Date(conv.archivedAt).toLocaleDateString("pt-BR")}. {conv.mine ? "Recupere para continuar." : "Só o dono pode recuperar."}</span>
-          {conv.mine && <Button size="sm" onClick={() => arquivar(conv, "restore")}>Recuperar</Button>}
+          <span className="min-w-0 flex-1">Conversa arquivada em {new Date(conv.archivedAt).toLocaleDateString("pt-BR")}. Recupere para continuar.</span>
+          <Button size="sm" onClick={() => arquivar(conv, "restore")}>Recuperar</Button>
           {error && <span className="w-full text-danger">{error}</span>}
         </div>
       )}
