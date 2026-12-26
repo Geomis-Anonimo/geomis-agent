@@ -47,11 +47,39 @@ Se o provedor devolveu o custo real, ele vale no lugar. Sem preço e sem custo r
 Chamada do Claude com a configuração do servidor (`auth = owner`) é tratada como assinatura: custo marcado **eq.** (equivalente na API).
 Como o backend não distingue assinatura de chave de API do servidor, o rótulo "eq." também aparece quando o servidor usa `ANTHROPIC_API_KEY`.
 
-**Faixa normal** (por série, dia da semana e hora, em UTC): média e desvio populacional de todas as amostras do mesmo dia da semana
-e hora nas últimas 4 semanas (calculado a partir dos agregados por hora: `n`, soma e soma dos quadrados). Desvio mínimo usado = máx(desvio, 5% da média, 0,01).
+**Faixa normal** (por série): média e desvio populacional das leituras das datas **comparáveis** das últimas 4 semanas, calculados
+dos agregados por hora (`n`, soma e soma dos quadrados).
+- Comparável = mesmo dia da semana e mesma hora, no fuso do painel (`claude_zona`, padrão America/Sao_Paulo).
+- **Feriado conta como domingo**: feriados nacionais, Carnaval (segunda e terça), Sexta-feira Santa e Corpus Christi (lista em `Feriados`). O feriado também sai da base do dia útil.
+- A hora em andamento não entra (a anomalia não vira a própria referência).
+- **Mínimo de amostras**: 7 dias de histórico **e** 3 datas comparáveis (`amostras_minimas`, nunca maior que `semanas`). As 120 leituras de uma hora contam como **uma** data. Sem isso, vale só o limite fixo.
+- **Piso de desvio**: desvio usado = máx(desvio, piso da série, 5% da média, 0,01).
 
-**Anomalia**: valor fora de `média ± k × desvio` (k = 3) **por pelo menos 3 minutos seguidos**. Com menos de 7 dias de histórico da série
-(ou menos de 10 amostras no mesmo dia/hora), vale só o limite fixo da série (ex.: CPU > 90%) e a tela avisa que a faixa está sendo aprendida.
+**Anomalia**: valor fora de `média ± k × desvio` (k = 3), na direção da série e acima do volume mínimo, **por pelo menos 3 minutos seguidos**.
+
+| Série | Direção | Piso de desvio | Mínimo para alarmar |
+|---|---|---|---|
+| Requisições e proxy (req/min) | acima | 10 | 60 |
+| Latência p95 (ms) | acima | 200 | 800, e ao menos 10 req/min no ciclo (vale também para o limite fixo) |
+| Erros 5xx/min | acima | 1 | 2 |
+| CPU (%) | acima | 5 | 50 |
+| Memória (%) | acima | 5 | 70 |
+| Disco (%) | acima | 2 | 75 |
+| Rede (KB/s) | acima | 50 | 500 |
+| IA: chamadas/min · erros/min · latência (ms) | acima | 2 · 1 · 5000 | 10 · 2 · 20000 |
+| WhatsApp: mensagens · falhas | acima | 3 · 1 | 10 · 2 |
+| MCP: chamadas · erros · aprovações | acima | 5 · 2 · 2 | 20 · 3 · 3 |
+| Banco: conexões · queries lentas | acima | 3 · 1 | 20 · 2 |
+| Banco: tamanho (MB) | acima e abaixo | 50 | — |
+| Lembretes: disparos · falhas | acima | 3 · 1 | 10 · 2 |
+| Evoluções: em andamento · falhas | acima | 2 · 1 | 5 · 2 |
+
+O mínimo vale para a faixa; os limites fixos continuam como antes (só enquanto a faixa não está pronta).
+
+**Cascata Banco → API → Cliente**: anomalia da API ou do Cliente que começou até 10 minutos antes ou depois de uma em nível mais fundo é marcada como
+efeito dela (a origem é a mais funda; no empate, a mais antiga). A lista mostra o efeito recuado sob a origem, o banner conta a cascata como um
+problema e o efeito não avisa em separado (só se for mais grave que a origem, ou se a origem já não estiver em aberto). Disco e tamanho do banco não entram.
+
 - Severidade (faixa): distância z < 1,5k → informação; < 2k → atenção; ≥ 2k → erro. Severidade (limite fixo): acima do limite → atenção; acima de 1,5× → erro.
 - Comparação: `valor ÷ esperado` ("3,2× acima do normal"; abaixo: "0,4× do normal (abaixo)").
 - Estado: **em aberto** → **observando** (voltou ao normal; espera 5 min) → **resolvida**. Voltar a sair da faixa enquanto observa reabre.
@@ -59,6 +87,10 @@ e hora nas últimas 4 semanas (calculado a partir dos agregados por hora: `n`, s
 - Aviso: pelos canais do evento **Métricas** em Configurações → Notificações (padrão: só push), para cada admin. Intervalo mínimo entre avisos
   da mesma anomalia: 30 min. "Silenciar 1 h" suspende os avisos dela.
 - "Criar tarefa": cria no primeiro squad ativo do board de Tarefas (A fazer; prioridade alta se for erro; tag `metricas`; link `/metricas`).
+
+**Média diária de IA** (por usuário): dias completos antes de hoje, no fuso do painel; dias sem uso contam como zero; com menos de 7 ou 30 dias desde o primeiro uso (olhando até 60 dias atrás), divide só pelos dias existentes. Mostrada por provedor, modelo e origem, em tokens e custo.
+- Hoje × média = tokens de hoje ÷ média de 7 dias.
+- Projeção do mês = gasto do mês até ontem + máx(hoje, média 7 d) + média 7 d × dias que faltam. Sem dia completo de histórico: "—".
 
 **Projeção do Claude Code** (estimativa): ritmo = tokens usados na janela ÷ tempo decorrido; esgota em `(limite − usados) ÷ ritmo`. Se isso cai antes do reset,
 a tela avisa ("a sessão chega a 100% às HH:mm, antes do reset às HH:mm").
@@ -111,6 +143,8 @@ o cartão mostra "Sem dados" e explica. Para ver o uso, monte a pasta no contêi
 - Porcentagem do plano e reset do Claude Code são **estimativas** (sem API oficial); só o reset da sessão vem dos registros.
 - Saldo, cota e limite dependem do que cada provedor expõe; hoje nenhum provedor é consultado (coluna "Limite / saldo" mostra "—"). Ex. a fazer: crédito do OpenRouter.
 - A tabela de preços começa vazia: sem preço, o custo aparece como "—" até o admin cadastrar.
+- A lista de feriados é nacional (sem estaduais e municipais). A cascata é por nó e horário: não prova causa.
+- Direção, piso de desvio e volume mínimo por série são fixos no código.
 - Anomalias cobrem a infraestrutura (admin); não há detecção de anomalia do consumo de IA de cada usuário.
 - Falhas de envio do WhatsApp e conexão da instância são medidas só pelo que está no banco (envios agendados com falha); não há sonda da conexão em si.
 - Proxy/TLS é inferido pelos cabeçalhos `X-Forwarded-*` das requisições.

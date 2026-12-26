@@ -65,6 +65,12 @@ public class MetricasController {
         return ia.resumo(Atual.email(), periodo, provedor);
     }
 
+    /** Média diária, hoje × média e projeção do mês. De cada usuário, só o dele. */
+    @GetMapping("/ia/media")
+    public MediaDiaria.Resumo media(@RequestParam(required = false) String provedor) {
+        return ia.media(Atual.email(), provedor);
+    }
+
     @GetMapping("/ia/precos")
     public List<CustoIa.Preco> precos() {
         return precos.lista();
@@ -106,7 +112,8 @@ public class MetricasController {
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("nos", nos);
-        out.put("anomaliasAbertas", ativas.stream().filter(a -> "aberta".equals(a.estado())).count());
+        // uma cascata (banco → API → cliente) conta como um problema só
+        out.put("anomaliasAbertas", Cascata.problemasAbertos(ativas));
         out.put("aprendendo", anomalias.emAprendizado(agora).size() > 0);
         out.put("geradoEm", agora.toString());
         return out;
@@ -129,7 +136,11 @@ public class MetricasController {
                 double sig = config.num("sigmas");
                 for (Ponto p : pontos) {
                     Faixa f = anomalias.faixaPronta(s.id(), p.ts());
-                    if (f != null) banda.add(Map.of("ts", p.ts().toString(), "min", Math.max(0, f.minimo(sig)), "max", f.maximo(sig)));
+                    if (f == null) continue;
+                    // a área desenhada é a mesma da decisão: piso de desvio, volume mínimo e direção da série
+                    double d = sig * FaixaNormal.desvioEfetivo(f, s.regra());
+                    double min = s.regra().direcao() == FaixaNormal.Direcao.ACIMA ? 0 : Math.max(0, f.media() - d);
+                    banda.add(Map.of("ts", p.ts().toString(), "min", min, "max", Math.max(f.media() + d, s.regra().minimo())));
                 }
             }
             Map<String, Object> m = new LinkedHashMap<>();

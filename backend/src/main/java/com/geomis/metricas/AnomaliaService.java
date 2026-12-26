@@ -35,9 +35,14 @@ public class AnomaliaService {
 
     public record Anomalia(long id, String serie, String no, String rotulo, String unidade, String severidade, String estado,
                            double valor, Double esperado, Double razao, String base, String comparacao, String causa,
-                           Instant inicio, Instant silenciadaAte, Long tarefaId, Instant resolvidaEm) {}
+                           Instant inicio, Instant silenciadaAte, Long tarefaId, Instant resolvidaEm, Long raizId) {
+        Anomalia comRaiz(Long raiz) {
+            return new Anomalia(id, serie, no, rotulo, unidade, severidade, estado, valor, esperado, razao, base, comparacao, causa,
+                    inicio, silenciadaAte, tarefaId, resolvidaEm, raiz);
+        }
+    }
 
-    private record CacheFaixa(Faixa faixa, Instant carregada) {}
+    private record Historico(List<Baseline.Hora> horas, Instant desde, Instant carregado) {}
 
     private final JdbcTemplate jdbc;
     private final InfraStore infra;
@@ -46,7 +51,7 @@ public class AnomaliaService {
     private final TarefaService tarefas;
     private final GeomisProperties props;
     private final Persistencia persistencia = new Persistencia();
-    private final Map<String, CacheFaixa> faixas = new HashMap<>();
+    private final Map<String, Historico> historicos = new HashMap<>();
 
     public AnomaliaService(JdbcTemplate jdbc, InfraStore infra, MetricasConfig config, NotificationService avisos,
                            TarefaService tarefas, GeomisProperties props) {
@@ -58,19 +63,25 @@ public class AnomaliaService {
         this.props = props;
     }
 
-    /** A faixa normal do instante, ou null enquanto ainda está sendo aprendida (menos de N dias de histórico). */
+    /**
+     * A faixa normal do instante, ou null enquanto ainda está sendo aprendida: menos de N dias de histórico ou menos de
+     * N dias comparáveis (mesmo dia da semana e hora; feriado conta como domingo).
+     */
     public synchronized Faixa faixaPronta(String serie, Instant quando) {
         Optional<Instant> primeira = infra.primeiraHora(serie);
         long dias = (long) config.num("dias_minimos");
         if (primeira.isEmpty() || primeira.get().isAfter(quando.minus(Duration.ofDays(dias)))) return null;
-        String chave = serie + "|" + quando.atZone(java.time.ZoneOffset.UTC).getDayOfWeek() + "|" + quando.atZone(java.time.ZoneOffset.UTC).getHour();
-        CacheFaixa c = faixas.get(chave);
-        if (c == null || c.carregada().isBefore(Instant.now().minus(Duration.ofMinutes(30)))) {
-            Faixa f = infra.faixa(serie, quando, quando.minus(Duration.ofDays((long) (config.num("semanas") * 7))));
-            c = new CacheFaixa(f != null && f.n() >= 10 ? f : null, Instant.now());
-            faixas.put(chave, c);
+        int semanas = (int) config.num("semanas");
+        Instant desde = quando.minus(Duration.ofDays(semanas * 7L)).truncatedTo(ChronoUnit.HOURS);
+        Historico h = historicos.get(serie);
+        if (h == null || h.desde().isAfter(desde) || h.carregado().isBefore(Instant.now().minus(Duration.ofMinutes(5)))) {
+            // 8 dias a mais: o gráfico pede a faixa de até 7 dias atrás com a mesma carga
+            Instant carga = desde.minus(Duration.ofDays(8));
+            h = new Historico(infra.horas(serie, carga), carga, Instant.now());
+            historicos.put(serie, h);
         }
-        return c.faixa();
+        int minimo = Math.min((int) config.num("amostras_minimas"), semanas);
+        return Baseline.faixa(h.horas(), quando, semanas, minimo, config.zona());
     }
 
     public boolean aprendendo(String serie, Instant agora) {
@@ -81,11 +92,19 @@ public class AnomaliaService {
     public void avaliar(Instant agora, Map<String, Double> valores) {
         double sigmas = config.num("sigmas");
         Duration minimo = Duration.ofMinutes((long) config.num("minutos"));
-        for (Map.Entry<String, Double> e : valores.entrySet()) {
+        // da causa para o efeito (banco → API → cliente): o efeito já encontra a origem aberta e não avisa em dobro
+        List<Map.Entry<String, Double>> emOrdem = valores.entrySet().stream()
+                .sorted(java.util.Comparator.comparingInt(x -> Series.achar(x.getKey()).map(Cascata::nivel).orElse(Cascata.FORA)))
+                .toList();
+        for (Map.Entry<String, Double> e : emOrdem) {
             try {
                 Series.Serie s = Series.achar(e.getKey()).orElse(null);
                 if (s == null) continue;
-                Avaliacao a = FaixaNormal.avaliar(e.getValue(), faixaPronta(s.id(), agora), s.fixos(), sigmas);
+                Avaliacao a = FaixaNormal.avaliar(e.getValue(), faixaPronta(s.id(), agora), s.fixos(), sigmas, s.regra());
+                Series.Volume volume = Series.VOLUME.get(s.id());
+                if (a.fora() && volume != null && valores.getOrDefault(volume.serie(), 0.0) < volume.minimo()) {
+                    a = new Avaliacao(false, a.base(), a.esperado(), a.razao(), a.acima(), "info");
+                }
                 boolean confirmada = persistencia.confirmada(s.id(), a.fora(), agora, minimo);
                 tratar(s, e.getValue(), a, confirmada, agora);
             } catch (RuntimeException ex) {
@@ -125,6 +144,7 @@ public class AnomaliaService {
         if (silencio != null && silencio.toInstant().isAfter(agora)) return;
         long intervalo = (long) config.num("intervalo_aviso_min");
         if (ultimo != null && ultimo.toInstant().plus(Duration.ofMinutes(intervalo)).isAfter(agora)) return;
+        if (Cascata.cobertaPelaOrigem(id, listar("ativas"))) return;
         jdbc.update("UPDATE metrica_anomalia SET ultimo_aviso = ? WHERE id = ?", Timestamp.from(agora), id);
         String titulo = "📈 Métricas: " + s.rotulo() + " fora do normal";
         String corpo = "Valor " + fmt(valor) + " " + s.unidade() + " (" + FaixaNormal.comparacao(a) + ")."
@@ -158,7 +178,7 @@ public class AnomaliaService {
     /** filtro: ativas (aberta + observando), resolvidas ou todas. Mais recente primeiro. */
     public List<Anomalia> listar(String filtro) {
         String where = "ativas".equals(filtro) ? "WHERE estado <> 'resolvida'" : "resolvidas".equals(filtro) ? "WHERE estado = 'resolvida'" : "";
-        return jdbc.query("SELECT id, serie, severidade, estado, valor, esperado, razao, base, causa, inicio, silenciada_ate, tarefa_id, resolvida_em "
+        return Cascata.agrupar(jdbc.query("SELECT id, serie, severidade, estado, valor, esperado, razao, base, causa, inicio, silenciada_ate, tarefa_id, resolvida_em "
                 + "FROM metrica_anomalia " + where + " ORDER BY inicio DESC LIMIT 200", (rs, i) -> {
             Series.Serie s = Series.achar(rs.getString(2)).orElse(new Series.Serie(rs.getString(2), "api", rs.getString(2), "", FaixaNormal.Limites.NENHUM));
             Double esperado = (Double) rs.getObject(6);
@@ -169,8 +189,8 @@ public class AnomaliaService {
             Timestamp res = rs.getTimestamp(13);
             return new Anomalia(rs.getLong(1), s.id(), s.no(), s.rotulo(), s.unidade(), rs.getString(3), rs.getString(4), valor,
                     esperado, razao, rs.getString(8), FaixaNormal.comparacao(a), rs.getString(9), rs.getTimestamp(10).toInstant(),
-                    sil == null ? null : sil.toInstant(), (Long) rs.getObject(12), res == null ? null : res.toInstant());
-        });
+                    sil == null ? null : sil.toInstant(), (Long) rs.getObject(12), res == null ? null : res.toInstant(), null);
+        }));
     }
 
     public int abertas() {

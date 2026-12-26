@@ -17,7 +17,13 @@ type Fluxo = { nos: No[]; anomaliasAbertas: number; aprendendo: boolean; geradoE
 type Anomalia = {
   id: number; serie: string; no: string; rotulo: string; unidade: string; severidade: "info" | "atencao" | "erro";
   estado: "aberta" | "observando" | "resolvida"; valor: number; comparacao: string; causa: string | null; inicio: string;
-  silenciadaAte: string | null; tarefaId: number | null; base: "faixa" | "limite";
+  silenciadaAte: string | null; tarefaId: number | null; base: "faixa" | "limite"; raizId: number | null;
+};
+type Valor = { tokens: number; custoUsd: number };
+type LinhaMedia = { nome: string; hoje: Valor; media7: Valor; media30: Valor; vezes7: number | null };
+type Media = {
+  dias7: number; dias30: number; total: LinhaMedia; mes: Valor; projecaoMes: Valor | null; custoParcial: boolean;
+  provedores: LinhaMedia[]; modelos: LinhaMedia[]; origens: LinhaMedia[];
 };
 type Serie = {
   id: string; rotulo: string; unidade: string; aprendendo: boolean; limiteFixo: number | null; ultimo: number | null;
@@ -273,8 +279,8 @@ function DetalheNo({ id, nome, nos, onBack, onChanged }: { id: string; nome: str
                 <Linha serie={principal} />
                 <p className="mt-2 text-[11px] text-faint">
                   {principal.aprendendo
-                    ? `Faixa normal em aprendizado (menos de 7 dias de histórico): vale só o limite fixo${principal.limiteFixo !== null ? ` de ${nf.format(principal.limiteFixo)} ${principal.unidade}` : " (esta série não tem limite fixo)"}.`
-                    : "Área azul = faixa normal (média ± 3 desvios no mesmo dia da semana e hora)."}
+                    ? `Faixa normal em aprendizado (poucos dias comparáveis): vale só o limite fixo${principal.limiteFixo !== null ? ` de ${nf.format(principal.limiteFixo)} ${principal.unidade}` : " (esta série não tem limite fixo)"}.`
+                    : "Área azul = o que é normal no mesmo dia da semana e hora (feriado conta como domingo)."}
                 </p>
               </Painel>
             )}
@@ -297,10 +303,14 @@ function DetalheNo({ id, nome, nos, onBack, onChanged }: { id: string; nome: str
 function ListaAnomalias({ itens, admin, busy, run, onChanged }: {
   itens: Anomalia[]; admin: boolean; busy: boolean; run: <T>(fn: () => Promise<T>, ok?: string) => Promise<T | undefined>; onChanged: () => void;
 }) {
+  // cascata: o efeito aparece logo abaixo da origem, recuado
+  const presentes = new Set(itens.map((a) => a.id));
+  const efeito = (a: Anomalia) => a.raizId !== null && presentes.has(a.raizId);
+  const ordenados = itens.filter((a) => !efeito(a)).flatMap((r) => [r, ...itens.filter((a) => a.raizId === r.id)]);
   return (
     <ul className="space-y-2.5">
-      {itens.map((a) => (
-        <li key={a.id} className="flex gap-3 rounded-[10px] border border-line bg-panel p-3">
+      {ordenados.map((a) => (
+        <li key={a.id} className={`flex gap-3 rounded-[10px] border border-line bg-panel p-3 ${efeito(a) ? "ml-6" : ""}`}>
           <span aria-hidden className="w-[3px] flex-none rounded-sm" style={{ background: SEV_COR[a.severidade] }} />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -313,6 +323,7 @@ function ListaAnomalias({ itens, admin, busy, run, onChanged }: {
               <span className="font-mono text-ink">{valor(a.valor, a.unidade)}</span> · {a.comparacao}
               <span className="text-faint">{a.base === "limite" ? " (limite fixo: a faixa ainda está sendo aprendida)" : ""}</span>
             </p>
+            {efeito(a) && <p className="mt-0.5 text-xs text-muted">Efeito em cascata de: {itens.find((o) => o.id === a.raizId)?.rotulo}.</p>}
             {a.causa && <p className="mt-0.5 text-xs text-muted">Possível causa: {a.causa}.</p>}
             {a.silenciadaAte && new Date(a.silenciadaAte) > new Date() && <p className="mt-0.5 text-xs text-faint">Avisos silenciados até {hm(a.silenciadaAte)}.</p>}
             {admin && a.estado !== "resolvida" && (
@@ -358,7 +369,7 @@ function AbaAnomalias({ fluxo, nos, onChanged }: { fluxo: Fluxo | null; nos: Rec
 function Aprendendo() {
   return (
     <p className="rounded-xl bg-accent-soft px-3.5 py-2.5 text-xs leading-snug text-ink">
-      Faixa normal em aprendizado: com menos de 7 dias de histórico, só os limites fixos geram anomalia. Depois disso, o sistema passa a comparar cada métrica com o que é normal para o mesmo dia da semana e hora.
+      Faixa normal em aprendizado: enquanto não houver dias suficientes para comparar (padrão: 3 ocorrências do mesmo dia da semana e hora), só os limites fixos geram anomalia. Feriados contam como domingo.
     </p>
   );
 }
@@ -672,6 +683,56 @@ function CartaoClaudeCode() {
   );
 }
 
+const DIMENSOES = [["provedores", "Provedor"], ["modelos", "Modelo"], ["origens", "Origem"]] as const;
+
+/** Média por dia, hoje × média e projeção do mês (REGRAS.md 22.4). Não depende do período escolhido acima. */
+function MediaDiaria({ provedor }: { provedor: string }) {
+  const [m, setM] = useState<Media | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [dim, setDim] = useState<(typeof DIMENSOES)[number][0]>("provedores");
+  useEffect(() => {
+    api<Media>(`metricas/ia/media${provedor ? `?provedor=${provedor}` : ""}`).then((r) => { setM(r); setErro(null); }).catch((e: Error) => setErro(e.message));
+  }, [provedor]);
+  const nome = (n: string) => (dim === "provedores" ? nomeProv(n) : dim === "origens" ? ORIGEM_NOME[n] ?? n : n);
+  const celula = (v: Valor, temDado = true) => (
+    <td className="py-1.5 text-right font-mono text-xs">{temDado ? <><span className="text-ink">{tok(Math.round(v.tokens))}</span>{v.custoUsd > 0 && <span className="text-faint"> · {usd(v.custoUsd)}</span>}</> : "—"}</td>
+  );
+  return (
+    <Painel titulo="Média diária de consumo" direita={<Seg rotulo="Detalhar por" valor={dim} onChange={setDim} opcoes={DIMENSOES} />}>
+      {erro ? <p className="mt-3 text-sm text-danger">{erro}</p> : !m ? <p className="mt-3 text-sm text-faint">Carregando…</p> : m[dim].length === 0 ? (
+        <div className="mt-3"><Empty>Sem uso nos últimos 30 dias.</Empty></div>
+      ) : (
+        <>
+          <p className="mt-3 text-[12.5px] text-muted">
+            Projeção do mês: <b className="font-mono text-ink">{m.projecaoMes ? `${tok(Math.round(m.projecaoMes.tokens))} tokens · ${usd(m.projecaoMes.custoUsd)}` : "—"}</b>
+            {" "}(até agora: {tok(m.mes.tokens)} tokens · {usd(m.mes.custoUsd)})
+          </p>
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full min-w-[600px] text-left text-[12.5px] text-muted">
+              <thead className="text-[10px] uppercase tracking-[0.07em] text-faint">
+                <tr><th className="py-1">{DIMENSOES.find(([k]) => k === dim)![1]}</th><th className="text-right">Hoje</th><th className="text-right">Média 7 dias</th><th className="text-right">Média 30 dias</th><th className="text-right">Hoje × média 7 d</th></tr>
+              </thead>
+              <tbody>
+                {[...m[dim], m.total].map((l, i) => (
+                  <tr key={`${i}-${l.nome}`} className={`border-t border-line ${i === m[dim].length ? "font-semibold" : ""}`}>
+                    <td className="py-1.5 text-ink">{i === m[dim].length ? "Total" : nome(l.nome)}</td>
+                    {celula(l.hoje)}{celula(l.media7, m.dias7 > 0)}{celula(l.media30, m.dias30 > 0)}
+                    <td className="text-right font-mono text-xs text-ink">{l.vezes7 === null ? "—" : `${nf.format(l.vezes7)}×`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-[11px] leading-snug text-faint">
+            Média dos dias completos antes de hoje{m.dias30 < 30 ? ` (há ${m.dias30 === 0 ? "menos de 1 dia" : `${m.dias30} ${m.dias30 === 1 ? "dia" : "dias"}`} de histórico)` : ""}; dias sem uso contam como zero.
+            A projeção usa a média de 7 dias nos dias que faltam.{m.custoParcial ? " Há modelos sem preço: o custo está incompleto." : ""}
+          </p>
+        </>
+      )}
+    </Painel>
+  );
+}
+
 const COLS_TABELA = "grid-cols-[minmax(150px,1fr)_100px_70px_100px_44px_130px]";
 
 function AbaConsumo({ admin }: { admin: boolean }) {
@@ -737,6 +798,7 @@ function AbaConsumo({ admin }: { admin: boolean }) {
             </Painel>
             {admin && <CartaoClaudeCode />}
           </div>
+          <MediaDiaria provedor={provedor} />
           <div className="grid gap-3 lg:grid-cols-[1.75fr_1fr]">
             <Painel titulo="Tokens por hora · por provedor" direita={
               <div className="flex flex-wrap gap-3.5 font-mono text-[11px] leading-none text-faint">{nomes.filter((n) => c.horas.some((h) => h.tokensPorProvedor[n])).map((n) => (
@@ -770,6 +832,7 @@ const PARAMS: { k: string; l: string; d: string }[] = [
   { k: "minutos", l: "Minutos seguidos fora", d: "Tempo mínimo antes de abrir a anomalia (padrão 3)" },
   { k: "dias_minimos", l: "Dias de histórico", d: "Antes disso, só limites fixos (padrão 7)" },
   { k: "semanas", l: "Semanas na faixa normal", d: "Janela usada para média e desvio (padrão 4)" },
+  { k: "amostras_minimas", l: "Ocorrências mínimas na faixa", d: "Dias comparáveis (mesmo dia da semana e hora) antes de usar a faixa (padrão 3)" },
   { k: "intervalo_aviso_min", l: "Intervalo entre avisos (min)", d: "Para não repetir o aviso da mesma anomalia (padrão 30)" },
   { k: "ret_bruto_dias", l: "Retenção: bruto (dias)", d: "Padrão 7" },
   { k: "ret_min_dias", l: "Retenção: por minuto (dias)", d: "Padrão 30" },

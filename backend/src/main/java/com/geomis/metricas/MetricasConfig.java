@@ -19,6 +19,7 @@ public class MetricasConfig {
         NUMERICAS.put("minutos", new double[]{3, 1, 120});
         NUMERICAS.put("dias_minimos", new double[]{7, 1, 60});
         NUMERICAS.put("semanas", new double[]{4, 1, 26});
+        NUMERICAS.put("amostras_minimas", new double[]{3, 1, 26});
         NUMERICAS.put("ret_bruto_dias", new double[]{7, 1, 90});
         NUMERICAS.put("ret_min_dias", new double[]{30, 1, 365});
         NUMERICAS.put("ret_hora_dias", new double[]{365, 7, 1825});

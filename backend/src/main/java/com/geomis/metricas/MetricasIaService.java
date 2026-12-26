@@ -29,12 +29,27 @@ public class MetricasIaService {
                 credenciais.minhas().stream().map(CredencialService.CredencialDto::provedor).collect(Collectors.toSet()));
     }
 
-    ConsumoIa.Resumo resumo(String owner, String periodo, String provedor, Instant agora, ZoneId zona, Set<String> comChave) {
+    public MediaDiaria.Resumo media(String owner, String provedor) {
+        return media(owner, provedor, Instant.now(), config.zona());
+    }
+
+    MediaDiaria.Resumo media(String owner, String provedor, Instant agora, ZoneId zona) {
+        String filtro = filtro(provedor);
+        // 60 dias: cobre a média de 30, o mês corrente e diz se há histórico anterior à janela
+        Instant desde = agora.atZone(zona).toLocalDate().minusDays(60).atStartOfDay(zona).toInstant();
+        return MediaDiaria.calcular(store.horas(owner, desde, filtro), agora, zona);
+    }
+
+    private static String filtro(String provedor) {
         if (provedor != null && !provedor.isBlank() && !CredencialService.PROVEDORES.contains(provedor)) {
             // provedor novo pode não estar na lista fixa: só valida o formato
             if (!provedor.matches("^[a-z0-9-]{1,20}$")) throw new BusinessException("Provedor inválido.");
         }
-        String filtro = provedor == null || provedor.isBlank() ? null : provedor;
+        return provedor == null || provedor.isBlank() ? null : provedor;
+    }
+
+    ConsumoIa.Resumo resumo(String owner, String periodo, String provedor, Instant agora, ZoneId zona, Set<String> comChave) {
+        String filtro = filtro(provedor);
         return ConsumoIa.resumir(store.horas(owner, desde(periodo, agora, zona), null), CredencialService.PROVEDORES, comChave, filtro);
     }
 
