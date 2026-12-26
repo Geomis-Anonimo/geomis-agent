@@ -144,7 +144,7 @@ class MetricasBancoTest {
         assertEquals(1, svc.abertas());
         var a = svc.listar("ativas").get(0);
         assertEquals("limite", a.base());
-        assertEquals("atencao", a.severidade());
+        assertEquals("critico", a.severidade());
         svc.silenciar(a.id());
         assertNotNull(svc.listar("ativas").get(0).silenciadaAte());
         svc.avaliar(t0.plusSeconds(120), java.util.Map.of("servidor.cpu", 10.0));

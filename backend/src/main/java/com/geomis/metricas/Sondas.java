@@ -46,6 +46,11 @@ public class Sondas {
 
     @Scheduled(fixedDelay = INTERVALO_S * 1000, initialDelay = 60_000)
     public void coletar() {
+        // as consultas da própria coleta não entram na série "Consultas por minuto"
+        ContadorConsultas.semContar(this::ciclo);
+    }
+
+    private void ciclo() {
         Instant agora = Instant.now();
         Map<String, Double> v = new LinkedHashMap<>();
         double porMin = 60.0 / INTERVALO_S;
@@ -73,6 +78,8 @@ public class Sondas {
             v.put("ia.erros_min", j.erros() * porMin);
             if (j.chamadas() > 0) v.put("ia.latencia_ms", j.latenciaMediaMs());
         } catch (RuntimeException e) { log.warn("Sonda de IA: {}", e.getClass().getSimpleName()); }
+        v.put("db.queries_min", ContadorConsultas.drenar() * porMin);
+        v.put("whatsapp.recebidas_min", RecebidasWhatsApp.drenar() * porMin);
         contar(v, "whatsapp.mensagens", "SELECT count(*) FROM agent_sent_message WHERE sent_at > now() - interval '5 minutes'");
         contar(v, "whatsapp.falhas_envio", "SELECT count(*) FROM agent_scheduled_message WHERE status = 'failed' AND created_at > now() - interval '24 hours'");
         contar(v, "mcp.chamadas", "SELECT count(*) FROM tool_event WHERE created_at > now() - interval '5 minutes'");

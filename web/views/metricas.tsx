@@ -13,18 +13,26 @@ import { Icon } from "@/components/icons";
 // ---------- tipos (o que o backend devolve) ----------
 type Estado = "saudavel" | "lento" | "erro" | "sem_dados";
 type No = { id: string; rotulo: string; estado: Estado; temValor: boolean; metrica: { rotulo: string; unidade: string; valor: number } };
-type Fluxo = { nos: No[]; anomaliasAbertas: number; aprendendo: boolean; geradoEm: string };
+type Fluxo = { nos: No[]; anomaliasAbertas: number; criticas: number; avisos: number; aprendendo: boolean; geradoEm: string };
 type Anomalia = {
-  id: number; serie: string; no: string; rotulo: string; unidade: string; severidade: "info" | "atencao" | "erro";
+  id: number; serie: string; no: string; rotulo: string; unidade: string; severidade: Gravidade;
   estado: "aberta" | "observando" | "resolvida"; valor: number; comparacao: string; causa: string | null; inicio: string;
   silenciadaAte: string | null; tarefaId: number | null; base: "faixa" | "limite"; raizId: number | null;
+  esperado: number | null; gravidadeIncidente: Gravidade;
+  detalhe: {
+    atual: number | null; faixaMin: number | null; faixaMax: number | null; acima: boolean; datas: number | null;
+    baseFraca: boolean; feriado: boolean; parada: boolean; fim: string | null; duracaoS: number;
+  };
 };
+type Gravidade = "aviso" | "critico";
 type Valor = { tokens: number; custoUsd: number };
 type LinhaMedia = { nome: string; hoje: Valor; media7: Valor; media30: Valor; vezes7: number | null };
 type Media = {
   dias7: number; dias30: number; total: LinhaMedia; mes: Valor; projecaoMes: Valor | null; custoParcial: boolean;
   provedores: LinhaMedia[]; modelos: LinhaMedia[]; origens: LinhaMedia[];
+  dias: Dia[]; opcoesModelo: string[]; opcoesOrigem: string[];
 };
+type Dia = { data: string; tokens: number; custoUsd: number; media7: Valor | null };
 type Serie = {
   id: string; rotulo: string; unidade: string; aprendendo: boolean; limiteFixo: number | null; ultimo: number | null;
   pontos: { ts: string; v: number }[]; banda: { ts: string; min: number; max: number }[];
@@ -54,9 +62,9 @@ const ESTADO_COR: Record<Estado, string> = { saudavel: "var(--color-accent)", le
 const ESTADO_TXT: Record<Estado, string> = { saudavel: "Saudável", lento: "Lento", erro: "Erro", sem_dados: "Sem dados" };
 const estadoSuave = (e: Estado) => (e === "saudavel" ? "var(--color-accent-soft)" : e === "sem_dados" ? "var(--color-raised)" : `color-mix(in srgb, ${ESTADO_COR[e]} 14%, var(--color-panel))`);
 const NO_ICONE: Record<string, string> = { cliente: "user", proxy: "shield", api: "server", ia: "robot", whatsapp: "whatsapp", mcp: "mcps", banco: "database", lembretes: "lembretes", evolucoes: "git" };
-const SEV_COR = { info: "var(--color-accent)", atencao: "var(--color-warn)", erro: "var(--color-danger)" } as const;
-const SEV_TOM = { info: "neutral", atencao: "warn", erro: "danger" } as const;
-const SEV_TXT = { info: "Informação", atencao: "Atenção", erro: "Erro" } as const;
+const SEV_COR = { aviso: "var(--color-warn)", critico: "var(--color-danger)" } as const;
+const SEV_TOM = { aviso: "warn", critico: "danger" } as const;
+const SEV_TXT = { aviso: "Aviso", critico: "Crítico" } as const;
 const EST_TXT = { aberta: "Em aberto", observando: "Observando", resolvida: "Resolvida" } as const;
 
 // ---------- formatação ----------
@@ -80,6 +88,14 @@ function emFaltam(iso?: string): string {
   if (min >= 1440) return `em ${Math.floor(min / 1440)} d ${Math.floor((min % 1440) / 60)} h`;
   return min >= 60 ? `em ${Math.floor(min / 60)} h ${min % 60} min` : `em ${min} min`;
 }
+function duracao(seg: number): string {
+  const min = Math.floor(seg / 60);
+  if (min < 1) return "menos de 1 min";
+  if (min >= 1440) return `${Math.floor(min / 1440)} d ${Math.floor((min % 1440) / 60)} h`;
+  return min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`;
+}
+const contagem = (criticas: number, avisos: number) =>
+  [criticas ? `${criticas} ${criticas === 1 ? "crítica" : "críticas"}` : "", avisos ? `${avisos} ${avisos === 1 ? "aviso" : "avisos"}` : ""].filter(Boolean).join(" · ");
 function amostra(v: number[], n: number): number[] {
   if (v.length <= n) return v;
   return Array.from({ length: n }, (_, i) => v[Math.round((i * (v.length - 1)) / (n - 1))]);
@@ -206,9 +222,9 @@ const AREAS: { nome: string; icone: string; desc: string; no: string }[] = [
   { nome: "Servidor", icone: "server", desc: "CPU · RAM · disco · rede", no: "api" },
   { nome: "Aplicação", icone: "codigo", desc: "req/min · latência · erros 5xx", no: "cliente" },
   { nome: "Provedores de IA", icone: "robot", desc: "tokens · custo · erros por provedor", no: "ia" },
-  { nome: "WhatsApp", icone: "whatsapp", desc: "mensagens do agente · falhas de envio", no: "whatsapp" },
+  { nome: "WhatsApp", icone: "whatsapp", desc: "mensagens enviadas e recebidas · falhas", no: "whatsapp" },
   { nome: "Servidores MCP", icone: "mcps", desc: "chamadas · erros · aprovações", no: "mcp" },
-  { nome: "Banco de dados", icone: "database", desc: "conexões · queries lentas · tamanho", no: "banco" },
+  { nome: "Banco de dados", icone: "database", desc: "conexões · consultas · lentas · tamanho", no: "banco" },
   { nome: "Lembretes e agenda", icone: "lembretes", desc: "disparos · falhas", no: "lembretes" },
   { nome: "Evoluções de código", icone: "git", desc: "pedidos em andamento · falhas", no: "evolucoes" },
 ];
@@ -243,14 +259,15 @@ function DetalheNo({ id, nome, nos, onBack, onChanged }: { id: string; nome: str
   const { busy, msg, setMsg, run } = useAction();
   const load = useCallback(async () => setD(await api<Detalhe>(`metricas/no/${id}?horas=${horas}`)), [id, horas]);
   useEffect(() => { load().catch((e: Error) => setMsg({ kind: "err", text: e.message })); }, [load, setMsg]);
-  const abertas = d?.anomalias.filter((a) => a.estado !== "resolvida").length ?? 0;
+  const emAberto = d?.anomalias.filter((a) => a.estado === "aberta") ?? [];
+  const criticas = emAberto.filter((a) => a.severidade === "critico").length;
   const principal = d ? d.series.find((s) => s.id === serieId) ?? d.series.find((s) => s.banda.length) ?? d.series[0] : undefined;
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" onClick={onBack} className="font-mono text-[11px] text-accent hover:underline">← Fluxo ao vivo</button>
         <h1 className="font-display text-xl font-semibold leading-none">{nome}</h1>
-        {abertas > 0 && <Badge tone="warn">{abertas} {abertas === 1 ? "anomalia" : "anomalias"}</Badge>}
+        {emAberto.length > 0 && <Badge tone={criticas ? "danger" : "warn"}>{contagem(criticas, emAberto.length - criticas)}</Badge>}
         <Seg rotulo="Período" valor={horas} onChange={setHoras} opcoes={[[1, "1 h"], [6, "6 h"], [24, "24 h"], [168, "7 dias"]] as const} />
       </div>
       <Notice msg={msg} onClose={() => setMsg(null)} />
@@ -300,6 +317,35 @@ function DetalheNo({ id, nome, nos, onBack, onChanged }: { id: string; nome: str
 }
 
 // ---------- anomalias ----------
+function DetalheAnomalia({ a }: { a: Anomalia }) {
+  const d = a.detalhe;
+  const esperado = a.base === "limite"
+    ? (a.esperado === null ? "sem volume esperado (base fraca)" : `até ${valor(a.esperado, a.unidade)}`)
+    : d.faixaMin !== null && d.faixaMax !== null ? `de ${valor(d.faixaMin, a.unidade)} a ${valor(d.faixaMax, a.unidade)}`
+      : valor(a.esperado, a.unidade);
+  const itens: [string, string][] = [
+    ["Métrica", a.rotulo],
+    ["Valor atual", a.estado === "resolvida" ? `— (último fora: ${valor(a.valor, a.unidade)})` : valor(d.atual, a.unidade)],
+    ["Faixa esperada", esperado],
+    ["Direção", d.parada ? "abaixo (parada)" : d.acima ? "acima" : "abaixo"],
+    ["Base usada", a.base === "limite" ? "limite fixo" : "estatística do mesmo dia e hora"],
+    ["Datas comparáveis", d.datas === null ? "—" : String(d.datas)],
+    ["Feriado", d.feriado ? "sim" : "não"],
+    ["Gravidade", SEV_TXT[a.severidade] + (a.gravidadeIncidente !== a.severidade ? ` (incidente: ${SEV_TXT[a.gravidadeIncidente]})` : "")],
+    ["Início", fmt(a.inicio)],
+    ["Fim", d.fim ? fmt(d.fim) : "em andamento"],
+    ["Duração", duracao(d.duracaoS)],
+  ];
+  return (
+    <details className="mt-1.5">
+      <summary className="cursor-pointer text-xs text-accent">Detalhes</summary>
+      <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+        {itens.map(([k, v]) => <div key={k} className="contents"><dt className="text-faint">{k}</dt><dd className="min-w-0 text-muted">{v}</dd></div>)}
+      </dl>
+    </details>
+  );
+}
+
 function ListaAnomalias({ itens, admin, busy, run, onChanged }: {
   itens: Anomalia[]; admin: boolean; busy: boolean; run: <T>(fn: () => Promise<T>, ok?: string) => Promise<T | undefined>; onChanged: () => void;
 }) {
@@ -315,15 +361,17 @@ function ListaAnomalias({ itens, admin, busy, run, onChanged }: {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone={SEV_TOM[a.severidade]}>{SEV_TXT[a.severidade]}</Badge>
+              {a.detalhe.baseFraca && <Badge>Base fraca</Badge>}
               <Badge tone={a.estado === "aberta" ? "danger" : a.estado === "observando" ? "warn" : "accent"}>{EST_TXT[a.estado]}</Badge>
               <span className="text-[13px] font-semibold">{a.rotulo}</span>
               <span className="ml-auto font-mono text-[11px] text-faint">desde {fmt(a.inicio)}</span>
             </div>
             <p className="mt-1.5 text-[12.5px] leading-snug text-muted">
               <span className="font-mono text-ink">{valor(a.valor, a.unidade)}</span> · {a.comparacao}
-              <span className="text-faint">{a.base === "limite" ? " (limite fixo: a faixa ainda está sendo aprendida)" : ""}</span>
+              <span className="text-faint">{a.base === "limite" ? " (limite fixo)" : ""} · {duracao(a.detalhe.duracaoS)}</span>
             </p>
             {efeito(a) && <p className="mt-0.5 text-xs text-muted">Efeito em cascata de: {itens.find((o) => o.id === a.raizId)?.rotulo}.</p>}
+            <DetalheAnomalia a={a} />
             {a.causa && <p className="mt-0.5 text-xs text-muted">Possível causa: {a.causa}.</p>}
             {a.silenciadaAte && new Date(a.silenciadaAte) > new Date() && <p className="mt-0.5 text-xs text-faint">Avisos silenciados até {hm(a.silenciadaAte)}.</p>}
             {admin && a.estado !== "resolvida" && (
@@ -369,7 +417,7 @@ function AbaAnomalias({ fluxo, nos, onChanged }: { fluxo: Fluxo | null; nos: Rec
 function Aprendendo() {
   return (
     <p className="rounded-xl bg-accent-soft px-3.5 py-2.5 text-xs leading-snug text-ink">
-      Faixa normal em aprendizado: enquanto não houver dias suficientes para comparar (padrão: 3 ocorrências do mesmo dia da semana e hora), só os limites fixos geram anomalia. Feriados contam como domingo.
+      Faixa normal em aprendizado: enquanto não houver dias suficientes para comparar (padrão: 3 ocorrências do mesmo dia da semana e hora), só valem os limites fixos e a parada (zero por 10 minutos em horário comercial). Feriados contam como domingo.
     </p>
   );
 }
@@ -685,28 +733,116 @@ function CartaoClaudeCode() {
 
 const DIMENSOES = [["provedores", "Provedor"], ["modelos", "Modelo"], ["origens", "Origem"]] as const;
 
-/** Média por dia, hoje × média e projeção do mês (REGRAS.md 22.4). Não depende do período escolhido acima. */
-function MediaDiaria({ provedor }: { provedor: string }) {
+/** Barras por dia com a linha da média dos 7 dias anteriores; um eixo só (tokens ou custo). */
+function GraficoDias({ dias, medida }: { dias: Dia[]; medida: "tokens" | "custo" }) {
+  const [sobre, setSobre] = useState<number | null>(null);
+  const v = (d: { tokens: number; custoUsd: number }) => (medida === "tokens" ? d.tokens : d.custoUsd);
+  const escrever = (n: number) => (medida === "tokens" ? tok(Math.round(n)) : usd(n));
+  const max = Math.max(...dias.flatMap((d) => [v(d), d.media7 ? v(d.media7) : 0]), 0) || 1;
+  const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+  const linha = dias
+    .map((d, i) => (d.media7 ? `${i === 0 || !dias[i - 1].media7 ? "M" : "L"}${i + 0.5} ${(100 - (v(d.media7) / max) * 100).toFixed(2)}` : ""))
+    .join(" ");
+  const d = dias[sobre ?? dias.length - 1];
+  return (
+    <div className="mt-3">
+      <p className="font-mono text-[11px] text-muted" aria-live="polite">
+        {dm(d.data)}: <b className="text-ink">{escrever(v(d))}</b> · média 7 dias anteriores: {d.media7 ? escrever(v(d.media7)) : "—"}
+      </p>
+      <div className="relative mt-2 h-[150px] border-b border-line" onMouseLeave={() => setSobre(null)}
+        role="img" aria-label={`${medida === "tokens" ? "Tokens" : "Custo"} por dia nos últimos ${dias.length} dias, com a média de 7 dias. Máximo ${escrever(max)}. Os valores estão no CSV.`}>
+        <div className="flex h-full items-end">
+          {dias.map((x, i) => (
+            <div key={x.data} className="flex h-full min-w-0 flex-1 items-end px-px" onMouseEnter={() => setSobre(i)} onClick={() => setSobre(i)}>
+              <span className="block w-full rounded-t" style={{ height: `${(v(x) / max) * 100}%`, background: "var(--color-accent)", opacity: sobre === null || sobre === i ? 1 : 0.55 }} />
+            </div>
+          ))}
+        </div>
+        <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" viewBox={`0 0 ${dias.length} 100`} preserveAspectRatio="none" aria-hidden>
+          <path d={linha} fill="none" style={{ stroke: "var(--color-ink)", strokeWidth: 2 }} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        </svg>
+      </div>
+      <div className="mt-2 flex justify-between font-mono text-[11px] leading-none text-faint"><span>{dm(dias[0].data)}</span><span>máx. {escrever(max)}</span><span>hoje</span></div>
+      <div className="mt-2 flex gap-3.5 font-mono text-[11px] leading-none text-faint">
+        <span className="inline-flex items-center gap-1.5"><i className="h-2 w-2 rounded-sm" style={{ background: "var(--color-accent)" }} />{medida === "tokens" ? "tokens do dia" : "custo do dia"}</span>
+        <span className="inline-flex items-center gap-1.5"><i className="h-0.5 w-3" style={{ background: "var(--color-ink)" }} />média de 7 dias</span>
+      </div>
+    </div>
+  );
+}
+
+/** Média por dia, gráfico, hoje × média e projeção do mês (REGRAS.md 22.4). Não depende do período escolhido acima. */
+function MediaDiaria({ provedor, admin }: { provedor: string; admin: boolean }) {
   const [m, setM] = useState<Media | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [dim, setDim] = useState<(typeof DIMENSOES)[number][0]>("provedores");
+  const [medida, setMedida] = useState<"tokens" | "custo">("tokens");
+  const [escopo, setEscopo] = useState<"meu" | "total">("meu");
+  const [modelo, setModelo] = useState("");
+  const [origem, setOrigem] = useState("");
+  const filtros = useMemo(() => {
+    const q = new URLSearchParams();
+    if (provedor) q.set("provedor", provedor);
+    if (modelo) q.set("modelo", modelo);
+    if (origem) q.set("origem", origem);
+    if (escopo === "total") q.set("escopo", escopo);
+    const s = q.toString();
+    return s ? `?${s}` : "";
+  }, [provedor, modelo, origem, escopo]);
   useEffect(() => {
-    api<Media>(`metricas/ia/media${provedor ? `?provedor=${provedor}` : ""}`).then((r) => { setM(r); setErro(null); }).catch((e: Error) => setErro(e.message));
-  }, [provedor]);
+    let vivo = true;
+    api<Media>(`metricas/ia/media${filtros}`)
+      .then((r) => { if (vivo) { setM(r); setErro(null); } })
+      .catch((e: Error) => { if (vivo) setErro(e.message); });
+    return () => { vivo = false; };
+  }, [filtros]);
+  const exportar = async () => {
+    try {
+      const r = await api<{ arquivo: string; conteudo: string }>(`metricas/ia/csv${filtros}`);
+      // o BOM faz a planilha ler os acentos
+      const url = URL.createObjectURL(new Blob(["\ufeff", r.conteudo], { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = r.arquivo;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  };
   const nome = (n: string) => (dim === "provedores" ? nomeProv(n) : dim === "origens" ? ORIGEM_NOME[n] ?? n : n);
   const celula = (v: Valor, temDado = true) => (
     <td className="py-1.5 text-right font-mono text-xs">{temDado ? <><span className="text-ink">{tok(Math.round(v.tokens))}</span>{v.custoUsd > 0 && <span className="text-faint"> · {usd(v.custoUsd)}</span>}</> : "—"}</td>
   );
   return (
-    <Painel titulo="Média diária de consumo" direita={<Seg rotulo="Detalhar por" valor={dim} onChange={setDim} opcoes={DIMENSOES} />}>
-      {erro ? <p className="mt-3 text-sm text-danger">{erro}</p> : !m ? <p className="mt-3 text-sm text-faint">Carregando…</p> : m[dim].length === 0 ? (
+    <Painel titulo={`Média diária de consumo${escopo === "total" ? " · todos os usuários" : ""}`}
+      direita={admin ? <Seg rotulo="Consumo de quem" valor={escopo} onChange={(e) => { setEscopo(e); setModelo(""); setOrigem(""); }} opcoes={[["meu", "Meu consumo"], ["total", "Total"]] as const} /> : undefined}>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <select aria-label="Modelo" className={`${inputCls} !w-auto max-w-full !py-1 text-xs`} value={modelo} onChange={(e) => setModelo(e.target.value)}>
+          <option value="">Todos os modelos</option>
+          {m?.opcoesModelo.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+        <select aria-label="Origem" className={`${inputCls} !w-auto !py-1 text-xs`} value={origem} onChange={(e) => setOrigem(e.target.value)}>
+          <option value="">Todas as origens</option>
+          {m?.opcoesOrigem.map((o) => <option key={o} value={o}>{ORIGEM_NOME[o] ?? o}</option>)}
+        </select>
+        <Seg rotulo="Medida do gráfico" valor={medida} onChange={setMedida} opcoes={[["tokens", "Tokens"], ["custo", "Custo"]] as const} />
+        <span className="flex-1" />
+        <Button size="sm" variant="outline" onClick={exportar}>Exportar CSV (30 dias)</Button>
+      </div>
+      {erro && <p className="mt-3 text-sm text-danger">{erro}</p>}
+      {!m ? (!erro && <p className="mt-3 text-sm text-faint">Carregando…</p>) : m.dias.every((d) => d.tokens === 0) ? (
         <div className="mt-3"><Empty>Sem uso nos últimos 30 dias.</Empty></div>
       ) : (
         <>
-          <p className="mt-3 text-[12.5px] text-muted">
-            Projeção do mês: <b className="font-mono text-ink">{m.projecaoMes ? `${tok(Math.round(m.projecaoMes.tokens))} tokens · ${usd(m.projecaoMes.custoUsd)}` : "—"}</b>
-            {" "}(até agora: {tok(m.mes.tokens)} tokens · {usd(m.mes.custoUsd)})
-          </p>
+          <GraficoDias dias={m.dias} medida={medida} />
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[12.5px] text-muted">
+              Projeção do mês: <b className="font-mono text-ink">{m.projecaoMes ? `${tok(Math.round(m.projecaoMes.tokens))} tokens · ${usd(m.projecaoMes.custoUsd)}` : "—"}</b>
+              {" "}(até agora: {tok(m.mes.tokens)} tokens · {usd(m.mes.custoUsd)})
+            </p>
+            <Seg rotulo="Detalhar por" valor={dim} onChange={setDim} opcoes={DIMENSOES} />
+          </div>
           <div className="mt-2 overflow-x-auto">
             <table className="w-full min-w-[600px] text-left text-[12.5px] text-muted">
               <thead className="text-[10px] uppercase tracking-[0.07em] text-faint">
@@ -798,7 +934,7 @@ function AbaConsumo({ admin }: { admin: boolean }) {
             </Painel>
             {admin && <CartaoClaudeCode />}
           </div>
-          <MediaDiaria provedor={provedor} />
+          <MediaDiaria provedor={provedor} admin={admin} />
           <div className="grid gap-3 lg:grid-cols-[1.75fr_1fr]">
             <Painel titulo="Tokens por hora · por provedor" direita={
               <div className="flex flex-wrap gap-3.5 font-mono text-[11px] leading-none text-faint">{nomes.filter((n) => c.horas.some((h) => h.tokensPorProvedor[n])).map((n) => (
@@ -834,6 +970,16 @@ const PARAMS: { k: string; l: string; d: string }[] = [
   { k: "semanas", l: "Semanas na faixa normal", d: "Janela usada para média e desvio (padrão 4)" },
   { k: "amostras_minimas", l: "Ocorrências mínimas na faixa", d: "Dias comparáveis (mesmo dia da semana e hora) antes de usar a faixa (padrão 3)" },
   { k: "intervalo_aviso_min", l: "Intervalo entre avisos (min)", d: "Para não repetir o aviso da mesma anomalia (padrão 30)" },
+  { k: "fechamento_minutos", l: "Minutos normais para fechar", d: "A anomalia fecha sozinha (padrão 5)" },
+  { k: "resumo_avisos_horas", l: "Resumo de avisos: a cada (horas)", d: "Padrão 6; 0 = avisos só na tela" },
+  { k: "parada_minutos", l: "Parada: minutos em zero", d: "Com base estatística (padrão 3)" },
+  { k: "parada_quase_zero", l: "Parada: quase zero (por minuto)", d: "Até este valor conta como zero (padrão 0)" },
+  { k: "parada_min_requisicoes", l: "Parada: mínimo esperado de requisições/min", d: "Padrão 5; 0 = desliga" },
+  { k: "parada_min_consultas", l: "Parada: mínimo esperado de consultas/min", d: "Padrão 5; 0 = desliga" },
+  { k: "parada_min_whatsapp", l: "Parada: mínimo esperado de mensagens/min", d: "WhatsApp recebidas (padrão 5); 0 = desliga" },
+  { k: "parada_base_fraca_minutos", l: "Parada com base fraca: minutos em zero", d: "Só em horário comercial (padrão 10)" },
+  { k: "comercial_inicio", l: "Horário comercial: início", d: "Hora de 0 a 23, dias úteis (padrão 8)" },
+  { k: "comercial_fim", l: "Horário comercial: fim", d: "Hora de 1 a 24 (padrão 18)" },
   { k: "ret_bruto_dias", l: "Retenção: bruto (dias)", d: "Padrão 7" },
   { k: "ret_min_dias", l: "Retenção: por minuto (dias)", d: "Padrão 30" },
   { k: "ret_hora_dias", l: "Retenção: por hora (dias)", d: "Padrão 365" },
@@ -937,7 +1083,7 @@ export function MetricasView() {
   const abas = (admin
     ? [["fluxo", "Fluxo ao vivo"], ["consumo", "Consumo de IA"], ["anomalias", "Anomalias"], ["ajustes", "Ajustes"]]
     : [["consumo", "Consumo de IA"]]) as readonly (readonly [Aba, string])[];
-  useShareContext("Métricas", fluxo ? `Anomalias abertas: ${fluxo.anomaliasAbertas}. ${fluxo.nos.map((n) => `${n.rotulo}: ${ESTADO_TXT[n.estado]}`).join("; ")}` : "");
+  useShareContext("Métricas", fluxo ? `Anomalias abertas: ${fluxo.criticas} críticas, ${fluxo.avisos} avisos. ${fluxo.nos.map((n) => `${n.rotulo}: ${ESTADO_TXT[n.estado]}`).join("; ")}` : "");
 
   if (admin && aberto) {
     return <DetalheNo id={aberto} nome={nos[aberto]?.rotulo ?? aberto} nos={nos} onBack={() => setAberto(null)} onChanged={carregarFluxo} />;
@@ -960,7 +1106,7 @@ export function MetricasView() {
           style={{ background: "color-mix(in srgb, var(--color-warn) 14%, var(--color-panel))", borderColor: "color-mix(in srgb, var(--color-warn) 40%, transparent)" }}>
           <span style={{ color: "var(--color-warn)" }}><Icon name="alert" className="h-5 w-5" /></span>
           <span className="flex-1">
-            <span className="block text-[13px] font-semibold leading-snug" style={{ color: "var(--color-warn)" }}>{fluxo.anomaliasAbertas} {fluxo.anomaliasAbertas === 1 ? "anomalia em aberto" : "anomalias em aberto"}</span>
+            <span className="block text-[13px] font-semibold leading-snug" style={{ color: fluxo.criticas ? "var(--color-danger)" : "var(--color-warn)" }}>Anomalias abertas: {contagem(fluxo.criticas, fluxo.avisos)}</span>
             <span className="block text-[12.5px] leading-snug text-muted">Toque para ver.</span>
           </span>
           <span className="font-mono text-[11px]" style={{ color: "var(--color-warn)" }}>ver</span>

@@ -9,7 +9,8 @@ import java.util.Set;
 /**
  * Junta a nota de documentação que o agente de código deixa no PR (docs-sistema/&lt;modulo&gt;.md) ao README do módulo
  * (REGRAS.md 15.3). Sem IA e sem chat. "Estado atual" é substituído; "Histórico" ganha uma linha com data e título;
- * as outras seções só ganham linhas que ainda não existem (rodar duas vezes a mesma nota não duplica nada).
+ * "Regras" e "Limitações conhecidas" em texto corrido (sem itens "- ") também são substituídas, para não acumular
+ * parágrafos repetidos; as outras, e essas quando vêm em itens, só ganham linhas que ainda não existem.
  */
 final class DocNotaMesclar {
     private DocNotaMesclar() {}
@@ -18,6 +19,8 @@ final class DocNotaMesclar {
     static final String HISTORICO = "Histórico";
     private static final Set<String> VAZIOS = Set.of("-", "(a descrever)", "- (sem entradas ainda)", "(sem entradas ainda)");
     private static final int MAX_LINHA = 400;
+
+    static final Set<String> CORRIDAS = Set.of("Regras", "Limitações conhecidas");
 
     private record Doc(List<String> inicio, Map<String, List<String>> secoes) {}
 
@@ -39,6 +42,9 @@ final class DocNotaMesclar {
                     atual.removeIf(DocNotaMesclar::vazia);
                     atual.add(linha);
                 }
+            } else if (CORRIDAS.contains(secao) && corrido(novas)) {
+                atual.removeIf(l -> !item(l));
+                atual.addAll(novas);
             } else {
                 for (String l : novas) {
                     if (jaTem(atual, l)) continue;
@@ -48,6 +54,30 @@ final class DocNotaMesclar {
             }
         }
         return escrever(r);
+    }
+
+    private static boolean item(String linha) {
+        return linha.strip().startsWith("- ") || linha.strip().startsWith("* ");
+    }
+
+    private static boolean corrido(List<String> linhas) {
+        return linhas.stream().noneMatch(DocNotaMesclar::item);
+    }
+
+    /**
+     * Conserta o README em que o texto corrido se acumulou: nas seções {@link #CORRIDAS} fica só o último parágrafo
+     * (o mais novo). Devolve o mesmo texto quando não há o que consertar.
+     */
+    static String semParagrafosRepetidos(String readme) {
+        Doc d = ler(readme);
+        boolean mudou = false;
+        for (String secao : CORRIDAS) {
+            List<String> linhas = util(d.secoes().getOrDefault(secao, List.of()));
+            if (linhas.size() < 2 || !corrido(linhas)) continue;
+            d.secoes().put(secao, new ArrayList<>(List.of(linhas.get(linhas.size() - 1))));
+            mudou = true;
+        }
+        return mudou ? escrever(d) : readme;
     }
 
     private static Doc ler(String texto) {

@@ -65,10 +65,29 @@ public class MetricasController {
         return ia.resumo(Atual.email(), periodo, provedor);
     }
 
-    /** Média diária, hoje × média e projeção do mês. De cada usuário, só o dele. */
+    /** Média diária, gráfico por dia e projeção do mês. De cada usuário, só o dele; o total de todos é só do admin. */
     @GetMapping("/ia/media")
-    public MediaDiaria.Resumo media(@RequestParam(required = false) String provedor) {
-        return ia.media(Atual.email(), provedor);
+    public MediaDiaria.Resumo media(Authentication auth, @RequestParam(required = false) String provedor,
+                                    @RequestParam(required = false) String modelo, @RequestParam(required = false) String origem,
+                                    @RequestParam(defaultValue = "meu") String escopo) {
+        return ia.media(dono(auth, escopo), provedor, modelo, origem);
+    }
+
+    @GetMapping("/ia/csv")
+    public Map<String, String> csv(Authentication auth, @RequestParam(required = false) String provedor,
+                                   @RequestParam(required = false) String modelo, @RequestParam(required = false) String origem,
+                                   @RequestParam(defaultValue = "meu") String escopo) {
+        return ia.csv(dono(auth, escopo), provedor, modelo, origem);
+    }
+
+    /** O dono das linhas pedidas: quem está logado, ou null (todos somados), que só o admin pode pedir. */
+    private static String dono(Authentication auth, String escopo) {
+        if ("total".equals(escopo)) {
+            exigirAdmin(auth);
+            return null;
+        }
+        if (!"meu".equals(escopo)) throw new BusinessException("Escopo inválido (meu ou total).");
+        return Atual.email();
     }
 
     @GetMapping("/ia/precos")
@@ -107,13 +126,15 @@ public class MetricasController {
             m.put("metrica", Map.of("rotulo", principal.rotulo(), "unidade", principal.unidade(), "valor", ultimo.map(Ponto::valor).orElse(-1.0)));
             m.put("temValor", ultimo.isPresent());
             List<AnomaliaService.Anomalia> doNo = ativas.stream().filter(a -> a.no().equals(no.id()) && "aberta".equals(a.estado())).toList();
-            m.put("estado", doNo.stream().anyMatch(a -> "erro".equals(a.severidade())) ? "erro" : !doNo.isEmpty() ? "lento" : ultimo.isPresent() ? "saudavel" : "sem_dados");
+            m.put("estado", doNo.stream().anyMatch(a -> Gravidade.CRITICO.equals(a.severidade())) ? "erro" : !doNo.isEmpty() ? "lento" : ultimo.isPresent() ? "saudavel" : "sem_dados");
             nos.add(m);
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("nos", nos);
         // uma cascata (banco → API → cliente) conta como um problema só
         out.put("anomaliasAbertas", Cascata.problemasAbertos(ativas));
+        out.put("criticas", Cascata.problemasAbertos(ativas, Gravidade.CRITICO));
+        out.put("avisos", Cascata.problemasAbertos(ativas, Gravidade.AVISO));
         out.put("aprendendo", anomalias.emAprendizado(agora).size() > 0);
         out.put("geradoEm", agora.toString());
         return out;

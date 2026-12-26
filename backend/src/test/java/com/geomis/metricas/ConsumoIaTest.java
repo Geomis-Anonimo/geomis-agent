@@ -16,6 +16,7 @@ class ConsumoIaTest {
 
     /** Guarda em memória e, como o banco, só devolve as linhas do dono pedido. */
     static class MemoriaStore implements UsoIaStore {
+        @Override public java.util.List<LinhaHora> horasDeTodos(java.time.Instant desde, String provedor) { return java.util.List.of(); }
         final List<UsoIa> brutos = new ArrayList<>();
         Instant brutoAntes, horaAntes;
 

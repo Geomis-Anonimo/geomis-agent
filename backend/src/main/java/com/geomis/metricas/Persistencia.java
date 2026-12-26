@@ -19,7 +19,8 @@ public final class Persistencia {
         return !agora.isBefore(desde.plus(minimo));
     }
 
-    public synchronized boolean emObservacao(String serie) {
-        return foraDesde.containsKey(serie);
+    /** Primeira leitura fora da sequência atual; null se a série está dentro. */
+    public synchronized Instant desde(String serie) {
+        return foraDesde.get(serie);
     }
 }
