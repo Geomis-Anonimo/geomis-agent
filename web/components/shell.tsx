@@ -50,9 +50,9 @@ export function Shell({ children, sitesDomain, sitesScheme }: { children: React.
   const contador = (href: string) => (href === "/noticias" && naoLidas > 0 ? (naoLidas > 99 ? "99+" : String(naoLidas)) : null);
   useEffect(() => setMore(false), [pathname]);
 
-  // Service worker só para push; registrado se o dono já ativou (não pede permissão sozinho)
+  // Service worker só para push; se o aparelho já ativou, busca a versão nova (não pede permissão sozinho)
   useEffect(() => {
-    if ("serviceWorker" in navigator) navigator.serviceWorker.getRegistration("/").catch(() => {});
+    if ("serviceWorker" in navigator) navigator.serviceWorker.getRegistration("/").then((r) => r?.update()).catch(() => {});
   }, []);
 
   function cycleTheme() {

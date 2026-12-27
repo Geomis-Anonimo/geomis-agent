@@ -16,7 +16,8 @@ self.addEventListener("push", (event) => {
       self.registration.showNotification(String(data.title).slice(0, 120), {
         body: String(data.body).slice(0, 1500),
         icon: "/icons/icon-192.png",
-        badge: "/icons/icon-192.png",
+        // Ícone da barra de status: o Android usa só a transparência (silhueta branca)
+        badge: "/icons/badge-96.png",
         data: { url },
       }),
       // Painel aberto: atualiza o sininho na hora
