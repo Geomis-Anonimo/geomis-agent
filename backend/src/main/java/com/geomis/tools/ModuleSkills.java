@@ -8,6 +8,8 @@ import com.geomis.lembretes.Recorrencia;
 import com.geomis.sites.Site;
 import com.geomis.sites.SiteFile;
 import com.geomis.sites.SiteService;
+import com.geomis.sites.SiteTexto;
+import com.geomis.segredos.CofreDeSegredos;
 import com.geomis.tarefas.Tarefa;
 import com.geomis.tarefas.TarefaService;
 import org.springframework.context.annotation.Bean;
@@ -451,20 +453,113 @@ public class ModuleSkills {
     }
 
     @Bean
-    InternalSkill lerArquivoSiteSkill(SiteService svc) {
-        return skill("ler_arquivo_site", "Lê um arquivo de um site.", obj(props("nome", str("Site", 40), "caminho", str("Ex.: index.html", 200)), "nome", "caminho"),
-                ToolPolicy.ALLOW, false, (a, c) -> svc.readFile(s(a, "nome"), s(a, "caminho")).getContent());
+    InternalSkill lerArquivoSiteSkill(SiteService svc, CofreDeSegredos cofre) {
+        return skill("ler_arquivo_site", "Lê um arquivo de um site, em partes de até 18.000 caracteres. Se vier cortado, a resposta diz "
+                        + "o tamanho total e o inicio para continuar.",
+                obj(props("nome", str("Site", 40), "caminho", str("Ex.: index.html", 200),
+                        "inicio", integer("Caractere inicial (padrão 0)"),
+                        "tamanho", integer("Quantos caracteres (padrão e máximo 18000)")), "nome", "caminho"),
+                ToolPolicy.ALLOW, false, (a, c) -> {
+                    SiteFile f = svc.readFile(s(a, "nome"), s(a, "caminho"));
+                    // os segredos são ocultados no arquivo inteiro, antes do corte: um segredo partido não seria reconhecido
+                    var p = SiteTexto.parte(cofre.abrir(c.conversationId()).ocultar(f.getContent()), l(a, "inicio"), l(a, "tamanho"));
+                    if (p.inicio() == 0 && p.fim() == p.total()) return p.texto();
+                    String fim = p.fim() < p.total()
+                            ? "\n[continua: geomis__ler_arquivo_site com inicio=" + p.fim() + "]" : "\n[fim do arquivo]";
+                    return f.getPath() + " · caracteres " + p.inicio() + "–" + p.fim() + " de " + p.total() + "\n\n" + p.texto() + fim;
+                });
+    }
+
+    @Bean
+    InternalSkill buscarNoSiteSkill(SiteService svc, CofreDeSegredos cofre) {
+        return skill("buscar_no_site", "Procura um texto exato (diferencia maiúsculas) em um arquivo ou em todos os arquivos de um site. "
+                        + "Devolve cada ocorrência com a posição e o contexto em volta. Use antes de editar_arquivo_site.",
+                obj(props("nome", str("Site", 40), "texto", str("O que procurar, ex.: class=\"tabs-top\"", 500),
+                        "caminho", str("Só neste arquivo (opcional)", 200)), "nome", "texto"),
+                ToolPolicy.ALLOW, false, (a, c) -> {
+                    String texto = s(a, "texto");
+                    if (texto == null || texto.isEmpty()) return "Informe o texto a procurar.";
+                    String caminho = s(a, "caminho");
+                    List<SiteFile> arquivos = caminho == null || caminho.isBlank()
+                            ? svc.files(s(a, "nome")) : List.of(svc.readFile(s(a, "nome"), caminho));
+                    var mascara = cofre.abrir(c.conversationId());
+                    var busca = new SiteTexto.Busca(texto);
+                    for (SiteFile f : arquivos) busca.arquivo(f.getPath(), mascara.ocultar(f.getContent()));
+                    return busca.resultado();
+                });
     }
 
     @Bean
     InternalSkill salvarArquivoSiteSkill(SiteService svc) {
         return skill("salvar_arquivo_site", "Cria ou substitui um arquivo de um site estático (html, css, js, json, svg, txt, md). "
-                        + "Não há servidor: tudo roda no navegador. Imagens: use SVG ou URLs externas.",
+                        + "Não há servidor: tudo roda no navegador. Imagens: use SVG ou URLs externas. Para mudar parte de um arquivo "
+                        + "que já existe, use editar_arquivo_site em vez de reescrever o arquivo.",
                 obj(props("nome", str("Site", 40), "caminho", str("Ex.: index.html, css/estilo.css", 200),
                         "conteudo", str("Conteúdo completo do arquivo", 524288)), "nome", "caminho", "conteudo"),
                 ToolPolicy.ALLOW, false, (a, c) -> {
-                    SiteFile f = svc.writeFile(s(a, "nome"), s(a, "caminho"), s(a, "conteudo"));
-                    return "Salvo: " + f.getPath() + " no site " + s(a, "nome") + ".";
+                    var g = svc.save(s(a, "nome"), s(a, "caminho"), s(a, "conteudo"));
+                    String resposta = "Salvo: " + g.arquivo().getPath() + " no site " + s(a, "nome") + ".";
+                    // mais de 30% menor: provável reescrita que esqueceu pedaços
+                    if ((g.antes() - g.depois()) * 10L > g.antes() * 3L) {
+                        resposta += "\nATENÇÃO: o arquivo encolheu " + Math.round((g.antes() - g.depois()) * 100.0 / g.antes())
+                                + "% (de " + g.antes() + " para " + g.depois() + " caracteres). Confira se não sumiu conteúdo. "
+                                + "A versão anterior está guardada: versoes_arquivo_site e restaurar_arquivo_site.";
+                    }
+                    return resposta;
+                });
+    }
+
+    @Bean
+    InternalSkill editarArquivoSiteSkill(SiteService svc) {
+        return skill("editar_arquivo_site", "Edita parte de um arquivo de site por busca e substituição exata. As edições são aplicadas "
+                        + "em ordem, tudo ou nada: cada trecho_atual precisa aparecer exatamente uma vez no arquivo (copie como está, "
+                        + "com espaços e quebras de linha).",
+                obj(props("nome", str("Site", 40), "caminho", str("Ex.: index.html", 200),
+                        "edicoes", Map.of("type", "array", "minItems", 1, "maxItems", SiteTexto.MAX_EDICOES,
+                                "items", obj(props("trecho_atual", str("Texto exato que está no arquivo", 524288),
+                                        "trecho_novo", str("Texto que entra no lugar (vazio apaga)", 524288)),
+                                        "trecho_atual", "trecho_novo"))), "nome", "caminho", "edicoes"),
+                ToolPolicy.ALLOW, false, (a, c) -> {
+                    List<SiteTexto.Edicao> edicoes = new ArrayList<>();
+                    if (a.get("edicoes") instanceof List<?> lista) {
+                        for (Object o : lista) {
+                            Map<?, ?> m = o instanceof Map<?, ?> x ? x : Map.of();
+                            edicoes.add(new SiteTexto.Edicao(m.get("trecho_atual") instanceof String v ? v : null,
+                                    m.get("trecho_novo") instanceof String v ? v : null));
+                        }
+                    }
+                    var g = svc.editFile(s(a, "nome"), s(a, "caminho"), edicoes);
+                    return "Editado: " + g.arquivo().getPath() + " no site " + s(a, "nome") + " (" + edicoes.size()
+                            + " edição(ões)). Tamanho antes: " + g.antes() + ", depois: " + g.depois() + " caracteres.";
+                });
+    }
+
+    @Bean
+    InternalSkill versoesArquivoSiteSkill(SiteService svc) {
+        return skill("versoes_arquivo_site", "Lista as versões anteriores guardadas de um arquivo de site (até 20), da mais nova para a mais antiga.",
+                obj(props("nome", str("Site", 40), "caminho", str("Ex.: index.html", 200)), "nome", "caminho"),
+                ToolPolicy.ALLOW, false, (a, c) -> {
+                    var lista = svc.versions(s(a, "nome"), s(a, "caminho"));
+                    if (lista.isEmpty()) return "Sem versões anteriores.";
+                    StringBuilder sb = new StringBuilder();
+                    for (var v : lista) {
+                        sb.append("versão ").append(v.getId()).append(" | substituída em ")
+                                .append(v.getCreatedAt().atZoneSameInstant(Recorrencia.FUSO).format(DT))
+                                .append(" | ").append(v.getSize()).append(" caracteres\n");
+                    }
+                    return sb.toString().trim();
+                });
+    }
+
+    @Bean
+    InternalSkill restaurarArquivoSiteSkill(SiteService svc) {
+        return skill("restaurar_arquivo_site", "Restaura uma versão anterior de um arquivo de site (use versoes_arquivo_site para ver os ids). "
+                        + "O conteúdo atual vira mais uma versão.",
+                obj(props("nome", str("Site", 40), "caminho", str("Ex.: index.html", 200), "versao", integer("Id da versão")),
+                        "nome", "caminho", "versao"),
+                ToolPolicy.ASK, false, (a, c) -> {
+                    var g = svc.restoreVersion(s(a, "nome"), s(a, "caminho"), l(a, "versao"));
+                    return "Restaurado: " + g.arquivo().getPath() + ". Tamanho antes: " + g.antes() + ", depois: " + g.depois() + " caracteres.";
                 });
     }
 

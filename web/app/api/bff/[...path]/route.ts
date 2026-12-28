@@ -103,8 +103,8 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["POST", /^sites$/],
   ["DELETE", new RegExp(`^sites/${SLUG}$`)],
   ["PUT", new RegExp(`^sites/${SLUG}/(titulo|acesso|file)$`)],
-  ["GET", new RegExp(`^sites/${SLUG}/(files|file)$`)],
-  ["POST", new RegExp(`^sites/${SLUG}/(file/delete|versao)$`)],
+  ["GET", new RegExp(`^sites/${SLUG}/(files|file|file/versoes)$`)],
+  ["POST", new RegExp(`^sites/${SLUG}/(file/delete|file/restaurar|versao)$`)],
   // evolução do código (REGRAS.md 18)
   ["GET", /^evolucao$/],
   ["POST", /^evolucao$/],

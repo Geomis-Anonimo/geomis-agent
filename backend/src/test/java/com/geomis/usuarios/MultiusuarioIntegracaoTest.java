@@ -112,6 +112,7 @@ class MultiusuarioIntegracaoTest {
     @Autowired UsuarioService usuarios;
     @Autowired ModeloService modelos;
     @Autowired ToolCatalog catalogo;
+    @Autowired com.geomis.sites.SiteService sites;
     @Autowired AuthSessionRepository sessoes;
     @Autowired JwtEncoder jwt;
     @Autowired CofreDeSegredos cofre;
@@ -478,6 +479,56 @@ class MultiusuarioIntegracaoTest {
         // Outra conversa tem a própria numeração e não revela os segredos desta
         String outra = Atual.como(ADMIN, () -> conversas.webCreate(ADMIN)).getConversationId();
         assertEquals("<secret_1>", cofre.abrir(outra).revelar("<secret_1>"));
+    }
+
+    @Test
+    void arquivosDeSiteComVersoesERestauracao() throws Exception {
+        usuarioAna();
+        String skillsAdmin = token(ADMIN);
+        Atual.como(ADMIN, () -> sites.create("versoes-teste", "Teste"));
+        String original = "<nav>Andamento</nav>" + "x".repeat(30_000);
+        Atual.como(ADMIN, () -> sites.writeFile("versoes-teste", "fluxos.html", original));
+        assertTrue(Atual.como(ADMIN, () -> sites.versions("versoes-teste", "fluxos.html")).isEmpty(), "arquivo novo não tem versão");
+
+        // edição recusada não salva nada nem cria versão
+        assertThrows(BusinessException.class, () -> Atual.como(ADMIN, () -> sites.editFile("versoes-teste", "fluxos.html",
+                List.of(new com.geomis.sites.SiteTexto.Edicao("Andamento", "A"), new com.geomis.sites.SiteTexto.Edicao("não há", "B")))));
+        assertEquals(original, Atual.como(ADMIN, () -> sites.readFile("versoes-teste", "fluxos.html").getContent()));
+        assertTrue(Atual.como(ADMIN, () -> sites.versions("versoes-teste", "fluxos.html")).isEmpty());
+
+        var g = Atual.como(ADMIN, () -> sites.editFile("versoes-teste", "fluxos.html",
+                List.of(new com.geomis.sites.SiteTexto.Edicao("<nav>Andamento</nav>", "<nav></nav>"))));
+        assertEquals(original.length(), g.antes());
+        assertEquals(original.length() - 9, g.depois());
+        Long versao = Atual.como(ADMIN, () -> sites.versions("versoes-teste", "fluxos.html")).get(0).getId();
+
+        // outro usuário não lista nem restaura, e uma versão não vale para outro arquivo
+        assertThrows(BusinessException.class, () -> Atual.como(ANA, () -> sites.versions("versoes-teste", "fluxos.html")));
+        assertThrows(BusinessException.class, () -> Atual.como(ANA, () -> sites.restoreVersion("versoes-teste", "fluxos.html", versao)));
+        assertThrows(BusinessException.class, () -> Atual.como(ADMIN, () -> sites.restoreVersion("versoes-teste", "index.html", versao)));
+
+        // restauração pelo painel
+        HttpResponse<String> r = send("POST", "/api/sites/versoes-teste/file/restaurar", skillsAdmin,
+                "{\"path\":\"fluxos.html\",\"versao\":" + versao + "}");
+        assertEquals(200, r.statusCode(), r.body());
+        assertEquals(original, Atual.como(ADMIN, () -> sites.readFile("versoes-teste", "fluxos.html").getContent()));
+        assertEquals(2, Atual.como(ADMIN, () -> sites.versions("versoes-teste", "fluxos.html")).size(), "o que estava antes virou versão");
+        assertEquals(200, get("/api/sites/versoes-teste/file/versoes?path=fluxos.html", skillsAdmin).statusCode());
+
+        // só as 20 últimas; apagar o arquivo mantém o histórico e dá para recuperar
+        for (int i = 0; i < 25; i++) {
+            String c = "v" + i;
+            Atual.como(ADMIN, () -> sites.writeFile("versoes-teste", "fluxos.html", c));
+        }
+        assertEquals(20, Atual.como(ADMIN, () -> sites.versions("versoes-teste", "fluxos.html")).size());
+        Atual.como(ADMIN, () -> sites.deleteFile("versoes-teste", "fluxos.html"));
+        Long ultima = Atual.como(ADMIN, () -> sites.versions("versoes-teste", "fluxos.html")).get(0).getId();
+        Atual.como(ADMIN, () -> sites.restoreVersion("versoes-teste", "fluxos.html", ultima));
+        assertEquals("v24", Atual.como(ADMIN, () -> sites.readFile("versoes-teste", "fluxos.html").getContent()));
+
+        // apagar o site leva as versões
+        Atual.como(ADMIN, () -> sites.delete("versoes-teste"));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM site_file_versao", Integer.class));
     }
 
     @Test

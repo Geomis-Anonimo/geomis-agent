@@ -2,6 +2,7 @@ package com.geomis.sites;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -22,6 +23,8 @@ public class SiteController {
     public record AccessRequest(@NotBlank String acesso, @Size(max = 200) String senha) {}
     public record WriteRequest(@NotBlank @Size(max = 200) String path, @Size(max = 600_000) String content) {}
     public record PathRequest(@NotBlank @Size(max = 200) String path) {}
+    public record VersaoDto(Long id, int size, OffsetDateTime createdAt) {}
+    public record RestoreRequest(@NotBlank @Size(max = 200) String path, @NotNull Long versao) {}
     public record VersionRequest(@Size(max = 150) String mensagem) {}
     public record CommitDto(String sha) {}
     public record CodeDto(String code) {}
@@ -80,6 +83,18 @@ public class SiteController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteFile(@PathVariable String slug, @Valid @RequestBody PathRequest r) {
         service.deleteFile(slug, r.path());
+    }
+
+    @GetMapping("/{slug}/file/versoes")
+    public List<VersaoDto> versions(@PathVariable String slug, @RequestParam String path) {
+        return service.versions(slug, path).stream().map(v -> new VersaoDto(v.getId(), v.getSize(), v.getCreatedAt())).toList();
+    }
+
+    /** O clique do dono no painel é a própria aprovação. */
+    @PostMapping("/{slug}/file/restaurar")
+    public FileContentDto restore(@PathVariable String slug, @Valid @RequestBody RestoreRequest r) {
+        SiteFile f = service.restoreVersion(slug, r.path(), r.versao()).arquivo();
+        return new FileContentDto(f.getPath(), f.getContent(), f.getUpdatedAt());
     }
 
     @PostMapping("/{slug}/versao")

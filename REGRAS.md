@@ -546,7 +546,8 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 | Notícias: `listar_noticias` (máx. 10 itens, só o que já está no banco), `favoritar_noticia` | Liberada |
 | DevOps (só admin, só leitura): `k8s_listar_clusters`, `k8s_listar_pods`, `k8s_ver_pod`, `k8s_logs_pod`, `k8s_listar_deployments`, `k8s_listar_nos`, `k8s_eventos`, `k8s_listar_statefulsets`, `k8s_listar_daemonsets`, `k8s_listar_jobs`, `k8s_listar_cronjobs`, `k8s_listar_configmaps`, `k8s_listar_secrets` (só nomes, tipos, chaves e tamanhos), `k8s_listar_services`, `k8s_listar_ingresses`, `k8s_listar_pvcs` (seção 24). **Não existe ferramenta que revele valor de Secret** | Liberada |
 | DevOps (só admin): `k8s_propor_reiniciar`, `k8s_propor_escalar`, `k8s_propor_rollback`, `k8s_propor_pausar`, `k8s_propor_imagem`, `k8s_propor_env`, `k8s_propor_resources`, `k8s_propor_configmap` (seção 24). **Só criam a proposta; nenhuma aplica nada e não existe ferramenta de editar Secret** | Liberada |
-| Sites: `listar_sites`, `criar_site`, `listar_arquivos_site`, `ler_arquivo_site`, `salvar_arquivo_site`, `salvar_versao_site` | Liberada |
+| Sites: `listar_sites`, `criar_site`, `listar_arquivos_site`, `ler_arquivo_site`, `buscar_no_site`, `salvar_arquivo_site`, `editar_arquivo_site`, `versoes_arquivo_site`, `salvar_versao_site` | Liberada |
+| Sites: `restaurar_arquivo_site` (seção 15.2) | Perguntar antes |
 | `remover_lembrete`, `remover_tarefa`, `apagar_doc`, `apagar_arquivo_site` | Perguntar antes (destrutiva) |
 | Documentos: `mover_doc` (renomear/mover arquivo ou pasta) | Perguntar antes |
 
@@ -831,6 +832,17 @@ Nenhum endpoint fica aberto, nem na rede interna. Cada salto tem a sua credencia
 - Sites **estáticos** (HTML, CSS, JS, JSON, SVG, texto). Não existe código de servidor: nada que a IA escreve
   roda na VPS. Até 200 arquivos, 512 KB cada, 8 MB por site.
 - Um subdomínio por site: `<nome>.geomistechnologies.tech`. Nomes reservados (`www`, `api`, `geomis-agent`…) recusados.
+- **Leitura em partes**: `ler_arquivo_site` aceita `inicio` e `tamanho` (até 18.000, como o `ler_anexo`); cortado, diz o total e de
+  onde continuar. `buscar_no_site` procura um texto exato em um arquivo ou no site todo, com posição e contexto. Nas duas, os segredos
+  são ocultados no arquivo inteiro **antes** do corte (21), e as posições valem para esse texto ocultado.
+- **Edição parcial**: `editar_arquivo_site` aplica uma lista de trocas exatas em ordem, tudo ou nada. Cada `trecho_atual` precisa
+  aparecer exatamente uma vez; senão nada é salvo e a resposta diz quantas vezes apareceu. A resposta traz o tamanho antes e depois.
+  Para mudar parte de um arquivo, o agente usa esta, não `salvar_arquivo_site`.
+- **Histórico local** (tabela `site_file_versao`, não depende do GitHub): antes de toda mudança de conteúdo (agente ou painel,
+  inclusive apagar o arquivo e restaurar) o conteúdo anterior é guardado, **20 por arquivo**; saem com o site. `versoes_arquivo_site`
+  lista; `restaurar_arquivo_site` **pergunta antes**; no painel, "Versões" → "Restaurar".
+- `salvar_arquivo_site` que deixa o arquivo mais de 30% menor avisa a perda na resposta.
+- Gravações simultâneas no mesmo site entram em fila (trava no site), para uma não desfazer a outra.
 - Fonte da verdade: Postgres. "Salvar versão" faz um commit em `sites/<nome>/` na **branch `sites`** do monorepo
   (nunca na `main`; o backend recusa configurar main/master).
 - Acesso por site, decidido **só pelo dono no painel** (o agente não muda acesso):
