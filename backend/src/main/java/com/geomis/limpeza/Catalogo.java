@@ -62,7 +62,7 @@ public final class Catalogo {
     /** Documentos, dados de negócio, configurações, usuários e o que tem retenção própria: o job recusa. */
     public static final Set<String> PROTEGIDAS = Set.of(
             "doc_node", "doc_versao",
-            "tarefa", "squad", "projeto", "empresa", "lembrete", "site", "site_file", "monitor_rule", "mcp_server",
+            "tarefa", "squad", "projeto", "empresa", "lembrete", "site", "site_file", "site_file_versao", "monitor_rule", "mcp_server",
             "tool_permission", "k8s_cluster", "sugestao", "evolucao_pedido",
             "app_setting", "sistema_config", "metrica_config", "metrica_preco", "limpeza_config", "notification_rule",
             "push_subscription", "agent_write_target", "whatsapp_group", "whatsapp_instancia", "agent_default_model",
@@ -143,6 +143,7 @@ public final class Catalogo {
             t("lembrete", Classe.NEGOCIO, "criado_em", NUNCA),
             t("site", Classe.NEGOCIO, "atualizado_em", NUNCA),
             t("site_file", Classe.NEGOCIO, "updated_at", NUNCA),
+            cresce("site_file_versao", Classe.NEGOCIO, "created_at", NUNCA + " pelo job (20 versões por arquivo)"),
             t("monitor_rule", Classe.NEGOCIO, "created_at", NUNCA),
             t("mcp_server", Classe.NEGOCIO, "created_at", NUNCA),
             t("tool_permission", Classe.NEGOCIO, "updated_at", NUNCA),

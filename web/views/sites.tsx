@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { api, fmt, type Acesso, type Site, type SiteFileInfo } from "@/lib/api";
+import { api, fmt, type Acesso, type Site, type SiteFileInfo, type SiteFileVersion } from "@/lib/api";
 import { siteUrl, useShareContext, useWorkspace } from "@/lib/workspace";
 import { Badge, Button, Empty, Field, Modal, Notice, ViewHeader, inputCls, useAction } from "@/components/ui";
 import { Icon } from "@/components/icons";
@@ -20,6 +20,7 @@ export function SitesView() {
   const [previewKey, setPreviewKey] = useState(0);
   const [creating, setCreating] = useState(false);
   const [access, setAccess] = useState(false);
+  const [history, setHistory] = useState(false);
   const { busy, msg, setMsg, run } = useAction();
 
   const site = sites.find((s) => s.slug === slug) ?? null;
@@ -156,7 +157,8 @@ export function SitesView() {
                 <>
                   <div className="flex items-center gap-2 border-b border-line px-3 py-1.5">
                     <span className="font-mono text-xs text-muted">{file.path}</span>
-                    <Button size="sm" className="ml-auto" disabled={busy || draft === file.content} onClick={saveFile}>Salvar</Button>
+                    <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setHistory(true)}>Versões</Button>
+                    <Button size="sm" disabled={busy || draft === file.content} onClick={saveFile}>Salvar</Button>
                   </div>
                   <textarea
                     value={draft}
@@ -176,6 +178,10 @@ export function SitesView() {
 
       {creating && (
         <CreateSite onClose={() => setCreating(false)} onCreated={async (s) => { setCreating(false); await loadSites(); setSlug(s); setMsg({ kind: "ok", text: "Site criado com acesso “Só eu”. Mude em Acesso quando quiser publicar." }); }} />
+      )}
+      {history && site && file && (
+        <VersionsModal slug={site.slug} path={file.path} dirty={draft !== file.content} onClose={() => setHistory(false)}
+          onRestored={async (f) => { setHistory(false); setFile(f); setDraft(f.content); setPreviewKey((k) => k + 1); await loadFiles(); setMsg({ kind: "ok", text: "Versão restaurada. O conteúdo de antes ficou guardado nas versões." }); }} />
       )}
       {access && site && (
         <AccessModal site={site} onClose={() => setAccess(false)} onSaved={async () => { setAccess(false); await loadSites(); setPreviewKey((k) => k + 1); }} />
@@ -232,6 +238,49 @@ function AccessModal({ site, onClose, onSaved }: { site: Site; onClose: () => vo
         <Notice msg={msg} />
         <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button><Button type="submit" disabled={busy}>Salvar</Button></div>
       </form>
+    </Modal>
+  );
+}
+
+function VersionsModal({ slug, path, dirty, onClose, onRestored }: {
+  slug: string; path: string; dirty: boolean; onClose: () => void; onRestored: (f: { path: string; content: string }) => void;
+}) {
+  const [versions, setVersions] = useState<SiteFileVersion[] | null>(null);
+  const { busy, msg, setMsg, run } = useAction();
+
+  useEffect(() => {
+    api<SiteFileVersion[]>(`sites/${slug}/file/versoes?path=${encodeURIComponent(path)}`)
+      .then(setVersions)
+      .catch((e: Error) => setMsg({ kind: "err", text: e.message }));
+  }, [slug, path, setMsg]);
+
+  function restore(v: SiteFileVersion) {
+    const aviso = dirty ? " A edição que você não salvou será perdida." : "";
+    if (!confirm(`Restaurar ${path} para a versão substituída em ${fmt(v.createdAt, true)}?${aviso}`)) return;
+    run(async () => {
+      onRestored(await api<{ path: string; content: string }>(`sites/${slug}/file/restaurar`, { method: "POST", body: JSON.stringify({ path, versao: v.id }) }));
+    });
+  }
+
+  return (
+    <Modal title={`Versões · ${path}`} onClose={onClose}>
+      <div className="space-y-3">
+        <p className="text-xs text-muted">O conteúdo que o arquivo tinha antes de cada mudança (até 20).</p>
+        <Notice msg={msg} />
+        {versions && (versions.length === 0 ? (
+          <Empty>Nenhuma versão anterior.</Empty>
+        ) : (
+          <ul className="thin-scroll max-h-80 space-y-1 overflow-auto">
+            {versions.map((v) => (
+              <li key={v.id} className="flex items-center gap-2 rounded-lg border border-line px-3 py-1.5 text-xs">
+                <span>Substituída em {fmt(v.createdAt, true)}</span>
+                <span className="text-faint">{v.size.toLocaleString("pt-BR")} caracteres</span>
+                <Button size="sm" variant="outline" className="ml-auto" disabled={busy} onClick={() => restore(v)}>Restaurar</Button>
+              </li>
+            ))}
+          </ul>
+        ))}
+      </div>
     </Modal>
   );
 }

@@ -147,6 +147,7 @@ export type DocHit = { path: string; snippet: string };
 export type Acesso = "publico" | "senha" | "login";
 export type Site = { id: number; slug: string; titulo: string; acesso: Acesso; ultimoCommit: string | null; sincronizadoEm: string | null; atualizadoEm: string; github: boolean };
 export type SiteFileInfo = { path: string; size: number; updatedAt: string };
+export type SiteFileVersion = { id: number; size: number; createdAt: string };
 
 // ---------- notificações ----------
 export type NotifyRule = { event: "LEMBRETE" | "ALERTA" | "APROVACAO" | "EVOLUCAO" | "METRICAS" | "NOTICIAS"; channel: "DISCORD" | "WHATSAPP" | "PUSH"; enabled: boolean };

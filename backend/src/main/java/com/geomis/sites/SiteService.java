@@ -30,22 +30,29 @@ public class SiteService {
     private static final Logger log = LoggerFactory.getLogger(SiteService.class);
     static final Duration VISITOR_TTL = Duration.ofDays(7);
     static final Duration SSO_TTL = Duration.ofSeconds(60);
+    static final int MAX_VERSOES = 20;
 
     public enum Status { OK, NOT_FOUND, NEED_PASSWORD, NEED_LOGIN }
+
+    /** Resultado de uma gravação: tamanhos em caracteres (antes = 0 se o arquivo é novo). */
+    public record Gravacao(SiteFile arquivo, int antes, int depois) {}
 
     public record Resolved(Status status, String titulo, String path, String contentType, String content) {}
 
     private final SiteRepository sites;
     private final SiteFileRepository files;
     private final SiteSsoCodeRepository codes;
+    private final SiteFileVersaoRepository versoes;
     private final SiteTokens tokens;
     private final GitHubSites github;
     private final LoginRateLimiter passwordLimiter = new LoginRateLimiter(10, Duration.ofMinutes(15), Clock.systemUTC());
 
-    public SiteService(SiteRepository sites, SiteFileRepository files, SiteSsoCodeRepository codes, GeomisProperties props) {
+    public SiteService(SiteRepository sites, SiteFileRepository files, SiteSsoCodeRepository codes,
+                       SiteFileVersaoRepository versoes, GeomisProperties props) {
         this.sites = sites;
         this.files = files;
         this.codes = codes;
+        this.versoes = versoes;
         this.tokens = new SiteTokens(props.jwtSecret());
         this.github = new GitHubSites(props.githubToken(), props.githubRepo(), props.githubSitesBranch());
     }
@@ -118,31 +125,86 @@ public class SiteService {
 
     @Transactional
     public SiteFile writeFile(String slug, String path, String content) {
-        Site site = get(slug);
+        return save(slug, path, content).arquivo();
+    }
+
+    @Transactional
+    public Gravacao save(String slug, String path, String content) {
+        Site site = travado(slug);
         String p = wrap(() -> SiteRules.filePath(path));
-        String c = content == null ? "" : content;
+        return gravar(site, p, files.findBySiteIdAndPath(site.getId(), p).orElse(null), content == null ? "" : content);
+    }
+
+    /** Busca e substituição exata, tudo ou nada (REGRAS.md 15.2). */
+    @Transactional
+    public Gravacao editFile(String slug, String path, List<SiteTexto.Edicao> edicoes) {
+        Site site = travado(slug);
+        String p = wrap(() -> SiteRules.filePath(path));
+        SiteFile f = existente(site, p);
+        String novo = wrap(() -> SiteTexto.editar(f.getContent(), edicoes));
+        return gravar(site, p, f, novo);
+    }
+
+    /** Versões anteriores de um arquivo, da mais nova para a mais antiga (vale também para arquivo apagado). */
+    public List<SiteFileVersaoRepository.Resumo> versions(String slug, String path) {
+        Site site = get(slug);
+        return versoes.resumos(site.getId(), wrap(() -> SiteRules.filePath(path)));
+    }
+
+    /** Volta o arquivo ao conteúdo de uma versão; o atual vira mais uma versão. */
+    @Transactional
+    public Gravacao restoreVersion(String slug, String path, Long versao) {
+        Site site = travado(slug);
+        String p = wrap(() -> SiteRules.filePath(path));
+        SiteFileVersao v = versao == null ? null : versoes.findByIdAndSiteIdAndPath(versao, site.getId(), p).orElse(null);
+        if (v == null) throw new BusinessException(HttpStatus.NOT_FOUND, "Essa versão não existe para " + p + ".");
+        return gravar(site, p, files.findBySiteIdAndPath(site.getId(), p).orElse(null), v.getContent());
+    }
+
+    private Gravacao gravar(Site site, String p, SiteFile f, String c) {
         if (c.length() > SiteRules.MAX_FILE_CHARS) throw new BusinessException("Arquivo maior que 512 KB.");
-        SiteFile f = files.findBySiteIdAndPath(site.getId(), p).orElse(null);
-        long total = files.totalChars(site.getId()) - (f == null ? 0 : f.getContent().length()) + c.length();
-        if (total > SiteRules.MAX_SITE_CHARS) throw new BusinessException("O site passaria de 8 MB.");
+        int antes = f == null ? 0 : f.getContent().length();
+        if (files.totalChars(site.getId()) - antes + c.length() > SiteRules.MAX_SITE_CHARS) {
+            throw new BusinessException("O site passaria de 8 MB.");
+        }
         if (f == null) {
             if (files.countBySiteId(site.getId()) >= SiteRules.MAX_FILES) throw new BusinessException("Limite de 200 arquivos por site.");
             f = new SiteFile(site.getId(), p, c);
         } else {
+            if (!f.getContent().equals(c)) guardarVersao(f);
             f.setContent(c);
         }
         site.touch();
-        return files.save(f);
+        return new Gravacao(files.save(f), antes, c.length());
+    }
+
+    private void guardarVersao(SiteFile f) {
+        versoes.save(new SiteFileVersao(f.getSiteId(), f.getPath(), f.getContent()));
+        List<SiteFileVersaoRepository.Resumo> todas = versoes.resumos(f.getSiteId(), f.getPath());
+        if (todas.size() > MAX_VERSOES) {
+            versoes.deleteAllById(todas.subList(MAX_VERSOES, todas.size()).stream().map(SiteFileVersaoRepository.Resumo::getId).toList());
+        }
     }
 
     @Transactional
     public void deleteFile(String slug, String path) {
-        Site site = get(slug);
+        Site site = travado(slug);
         String p = wrap(() -> SiteRules.filePath(path));
-        SiteFile f = files.findBySiteIdAndPath(site.getId(), p)
-                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Arquivo não existe: " + p));
+        SiteFile f = existente(site, p);
+        guardarVersao(f);
         files.delete(f);
         site.touch();
+    }
+
+    private Site travado(String slug) {
+        Site site = get(slug);
+        sites.travar(site.getId());
+        return site;
+    }
+
+    private SiteFile existente(Site site, String p) {
+        return files.findBySiteIdAndPath(site.getId(), p)
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Arquivo não existe: " + p));
     }
 
     public boolean githubConfigured() {
