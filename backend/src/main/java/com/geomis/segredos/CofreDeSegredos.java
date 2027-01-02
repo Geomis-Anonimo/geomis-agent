@@ -65,6 +65,14 @@ public class CofreDeSegredos {
         return m;
     }
 
+    /**
+     * Mesma máscara, sem guardar nada no banco: para cópias que saem do Geomis e nunca voltam a ser reveladas
+     * (arquivos de referência do agente de código, REGRAS.md 18.2). Os números valem só para este objeto.
+     */
+    public Mascara somenteOcultar() {
+        return new Mascara(null);
+    }
+
     /** Argumentos de uma ferramenta: revela só para as skills de {@link #RECEBEM_SEGREDOS}. */
     public Map<String, Object> argumentos(String conversationId, String toolKey, Map<String, Object> args) {
         if (args == null || args.isEmpty() || !RECEBEM_SEGREDOS.contains(toolKey)) return args;
@@ -145,7 +153,7 @@ public class CofreDeSegredos {
         private String marca(String valor) {
             Integer n = porValor.get(valor);
             if (n == null) {
-                n = registrar(conversationId, valor);
+                n = conversationId == null ? Integer.valueOf(porNumero.size() + 1) : registrar(conversationId, valor);
                 if (n == null) return REMOVIDO;
                 lembrar(n, valor);
             }

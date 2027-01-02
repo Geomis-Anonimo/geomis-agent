@@ -6,6 +6,7 @@ import { Markdown } from "@/lib/markdown";
 import { useShareContext } from "@/lib/workspace";
 import { Badge, Button, Empty, Field, Modal, Notice, ViewHeader, inputCls, useAction } from "@/components/ui";
 import { Icon } from "@/components/icons";
+import { ReferenciasDaFala, SitesDeReferencia, selecaoDe, selecaoIncompleta, type Referencia, type SelecaoSite } from "@/components/sites-referencia";
 
 /** Evolução do código pelo painel (REGRAS.md 18). Esta tela é core: o agente só a altera a pedido do admin. */
 
@@ -15,7 +16,7 @@ type Pedido = {
   prNumero: number | null; prUrl: string | null; testadoSha: string | null; mergeSha: string | null;
   criadoEm: string; atualizadoEm: string;
 };
-type Mensagem = { id: number; autor: "admin" | "agente" | "sistema"; texto: string; anexos: { nome: string; tamanho: number }[]; criadoEm: string };
+type Mensagem = { id: number; autor: "admin" | "agente" | "sistema"; texto: string; anexos: { nome: string; tamanho: number }[]; sites: Referencia[]; criadoEm: string };
 type Anexo = { nome: string; conteudo: string };
 type Estado = { configurado: boolean; hml: boolean; pedidos: Pedido[]; maisFeitos: boolean; docPasta: string | null; modulos: string[] };
 type Detalhe = { pedido: Pedido; mensagens: Mensagem[] };
@@ -32,7 +33,10 @@ const STATUS: Record<Status, { label: string; tone: "neutral" | "accent" | "warn
 const quando = (iso: string) =>
   new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
-type Rascunho = { titulo: string; texto: string; modulo?: string };
+type Rascunho = { titulo: string; texto: string; modulo?: string; sites?: SelecaoSite[] };
+
+/** Os sites da última fala do admin: a próxima já vem com eles marcados. */
+const sitesDaUltimaFala = (d: Detalhe) => selecaoDe([...d.mensagens].reverse().find((m) => m.autor === "admin")?.sites);
 
 /** Modelo de pedido novo: com a documentação do agente ativa, a Entrega já pede o README do módulo (REGRAS.md 15.3). */
 const caminhoReadme = (pasta: string, modulo: string) => `${pasta}/projects/${modulo || "<módulo>"}/`;
@@ -138,6 +142,7 @@ function rascunhoContinuacao(d: Detalhe): Rascunho {
       `O que foi pedido:\n${corta(pedido, 3_000)}\n\n` +
       `O que o agente entregou (última resposta):\n${corta(entrega, 4_000)}\n\n` +
       "O que quero agora:\n",
+    sites: sitesDaUltimaFala(d),
   };
 }
 
@@ -148,6 +153,7 @@ export function EvolucoesView() {
   const [novo, setNovo] = useState<Rascunho | null>(null);
   const [texto, setTexto] = useState("");
   const [anexos, setAnexos] = useState<Anexo[]>([]);
+  const [sites, setSites] = useState<SelecaoSite[]>([]);
   const { busy, msg, setMsg, run } = useAction();
   const fim = useRef<HTMLDivElement>(null);
   /** Só no celular: uma coisa por vez, a lista de pedidos ou a conversa do pedido (no desktop aparecem juntas). */
@@ -182,6 +188,11 @@ export function EvolucoesView() {
     return () => clearInterval(t);
   }, [trabalhando, atual, carregar]);
 
+  // Ao trocar de pedido ou enviar uma fala, o seletor volta aos sites da última fala do admin
+  const ultimaDoAdmin = atual ? [...atual.mensagens].reverse().find((m) => m.autor === "admin") : undefined;
+  const chaveDosSites = JSON.stringify(selecaoDe(ultimaDoAdmin?.sites));
+  useEffect(() => { setSites(JSON.parse(chaveDosSites) as SelecaoSite[]); }, [atual?.pedido.id, ultimaDoAdmin?.id, chaveDosSites]);
+
   useEffect(() => { fim.current?.scrollIntoView({ block: "end" }); }, [atual?.mensagens.length]);
 
   // Com um pedido na tela, o Chat ao lado recebe a conversa dele (dá para perguntar "por que decidimos assim?")
@@ -212,8 +223,8 @@ export function EvolucoesView() {
   }
 
   async function enviar() {
-    if (!atual || !texto.trim()) return;
-    const d = await run(() => api<Detalhe>(`evolucao/${atual.pedido.id}/mensagens`, { method: "POST", body: JSON.stringify({ texto, anexos }) }));
+    if (!atual || !texto.trim() || selecaoIncompleta(sites)) return;
+    const d = await run(() => api<Detalhe>(`evolucao/${atual.pedido.id}/mensagens`, { method: "POST", body: JSON.stringify({ texto, anexos, sites }) }));
     if (d) { setAtual(d); setTexto(""); setAnexos([]); await carregar(); }
   }
 
@@ -344,6 +355,7 @@ export function EvolucoesView() {
                             {m.anexos.map((a, i) => <li key={`${a.nome}-${i}`}>📎 {a.nome} ({numero(a.tamanho)} caracteres)</li>)}
                           </ul>
                         )}
+                        {m.sites?.length > 0 && <ReferenciasDaFala referencias={m.sites} />}
                         <span className="mt-1 block text-right text-[10px] opacity-70">{quando(m.criadoEm)}</span>
                       </div>
                     )}
@@ -362,8 +374,9 @@ export function EvolucoesView() {
                     onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) enviar(); }} />
                   <Anexos anexos={anexos} tamanhoTexto={texto.length} onChange={setAnexos} disabled={busy || trabalhando}
                     onAviso={(t) => setMsg(t ? { kind: "err", text: t } : null)} />
+                  <SitesDeReferencia key={p.id} selecao={sites} onChange={setSites} disabled={busy || trabalhando} />
                   <div className="mt-2 flex justify-end">
-                    <Button size="sm" disabled={busy || trabalhando || !texto.trim()} onClick={enviar}><Icon name="send" /> Enviar</Button>
+                    <Button size="sm" disabled={busy || trabalhando || !texto.trim() || selecaoIncompleta(sites)} onClick={enviar}><Icon name="send" /> Enviar</Button>
                   </div>
                 </footer>
               )}
@@ -392,6 +405,7 @@ function NovoPedido({ inicial, docPasta, modulos, onClose, onCriado }: {
   const [texto, setTexto] = useState(inicial.texto);
   const [modulo, setModulo] = useState(inicial.modulo ?? "");
   const [anexos, setAnexos] = useState<Anexo[]>([]);
+  const [sites, setSites] = useState<SelecaoSite[]>(inicial.sites ?? []);
   const { busy, msg, setMsg, run } = useAction();
 
   /** Trocar o módulo acompanha o caminho do README na linha da Entrega, se ela ainda estiver no texto. */
@@ -401,7 +415,7 @@ function NovoPedido({ inicial, docPasta, modulos, onClose, onCriado }: {
   }
 
   async function criar() {
-    const d = await run(() => api<Detalhe>("evolucao", { method: "POST", body: JSON.stringify({ titulo, texto, modulo: modulo || null, anexos }) }));
+    const d = await run(() => api<Detalhe>("evolucao", { method: "POST", body: JSON.stringify({ titulo, texto, modulo: modulo || null, anexos, sites }) }));
     if (d) onCriado(d);
   }
 
@@ -427,6 +441,14 @@ function NovoPedido({ inicial, docPasta, modulos, onClose, onCriado }: {
           <Anexos anexos={anexos} tamanhoTexto={texto.length} onChange={setAnexos} disabled={busy}
             onAviso={(t) => setMsg(t ? { kind: "err", text: t } : null)} />
         </Field>
+        <div>
+          <span className="block text-xs font-medium text-muted">Sites de referência (opcional)</span>
+          <SitesDeReferencia selecao={sites} onChange={setSites} disabled={busy} />
+          <span className="mt-1 block text-[11px] text-faint">
+            O agente lê os arquivos só para consulta, com segredos ocultados; até 8 MB por rodada. Eles passam por uma branch
+            temporária do repositório no GitHub, apagada quando a rodada termina.
+          </span>
+        </div>
         <p className="text-xs text-muted">
           O agente pode mexer em qualquer parte, inclusive no core (login, permissões, pipeline, dependências): se mexer,
           a aprovação lista esses arquivos e pede sua confirmação. O teste é na homologação, com banco vazio; nada vai para
@@ -435,7 +457,7 @@ function NovoPedido({ inicial, docPasta, modulos, onClose, onCriado }: {
         <Notice msg={msg} onClose={() => setMsg(null)} />
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancelar</Button>
-          <Button disabled={busy || titulo.trim().length < 3 || !texto.trim()} onClick={criar}>Pedir ao agente</Button>
+          <Button disabled={busy || titulo.trim().length < 3 || !texto.trim() || selecaoIncompleta(sites)} onClick={criar}>Pedir ao agente</Button>
         </div>
       </div>
     </Modal>

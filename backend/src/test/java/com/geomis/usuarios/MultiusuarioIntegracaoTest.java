@@ -113,6 +113,7 @@ class MultiusuarioIntegracaoTest {
     @Autowired ModeloService modelos;
     @Autowired ToolCatalog catalogo;
     @Autowired com.geomis.sites.SiteService sites;
+    @Autowired com.geomis.evolucao.ReferenciasSites referencias;
     @Autowired AuthSessionRepository sessoes;
     @Autowired JwtEncoder jwt;
     @Autowired CofreDeSegredos cofre;
@@ -479,6 +480,16 @@ class MultiusuarioIntegracaoTest {
         // Outra conversa tem a própria numeração e não revela os segredos desta
         String outra = Atual.como(ADMIN, () -> conversas.webCreate(ADMIN)).getConversationId();
         assertEquals("<secret_1>", cofre.abrir(outra).revelar("<secret_1>"));
+    }
+
+    /** Agente de código (REGRAS.md 18.2): como referência, só entram sites do dono do pedido. */
+    @Test
+    void siteDeReferenciaSoDoDonoDoPedido() {
+        Atual.como(ANA, () -> { sites.create("referencia-da-ana", "Ref"); });
+        var selecao = List.of(new com.geomis.evolucao.ReferenciasSites.Selecao("referencia-da-ana", null));
+        assertThrows(BusinessException.class, () -> Atual.como(ADMIN, () -> referencias.montar(ADMIN, selecao)));
+        assertFalse(Atual.como(ANA, () -> referencias.montar(ANA, selecao)).vazio());
+        Atual.como(ANA, () -> sites.delete("referencia-da-ana"));
     }
 
     @Test

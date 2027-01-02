@@ -11,11 +11,14 @@ import java.util.regex.Pattern;
 /**
  * O core: arquivos sensíveis (REGRAS.md, 18.3). A lista vem de {@code evolucao/core-paths.txt}.
  * Pelo Evoluções o agente pode alterá-los, a pedido do admin: na aprovação o painel lista esses arquivos e o admin
- * confirma ({@link #coreFiles}). O que continua bloqueado é alterar, apagar ou renomear migração existente
- * ({@link #violations}), regra fixa aqui: quebraria o Flyway da produção.
+ * confirma ({@link #coreFiles}). O que continua bloqueado ({@link #violations}, regra
+ * fixa aqui) é alterar, apagar ou renomear migração existente (quebraria o Flyway da produção) e levar arquivo de
+ * .referencias/ no PR.
  */
 public final class CorePaths {
     static final String MIGRATIONS = "backend/src/main/resources/db/migration/";
+    /** Arquivos de sites entregues ao agente só para consulta (REGRAS.md 18.2): nunca entram no repositório. */
+    static final String REFERENCIAS = ".referencias/";
     private static final String RESOURCE = "/evolucao/core-paths.txt";
 
     /** Um arquivo do PR, como a API do GitHub devolve (status: added, modified, removed, renamed…). */
@@ -63,13 +66,17 @@ public final class CorePaths {
         return out;
     }
 
-    /** Os motivos de recusa (só migração existente), um por arquivo; vazio = pode aprovar. */
+    /** Os motivos de recusa (migração existente e .referencias/), um por arquivo; vazio = pode aprovar. */
     public List<String> violations(List<Change> changes) {
         List<String> out = new ArrayList<>();
         for (Change c : changes) {
             String path = normalize(c.path());
             String prev = c.previousPath() == null ? null : normalize(c.previousPath());
             String status = c.status() == null ? "" : c.status().toLowerCase();
+            if (!status.equals("removed") && path.toLowerCase().startsWith(REFERENCIAS)) {
+                out.add(path + ": arquivo de referência não pode entrar no código");
+                continue;
+            }
             if (!status.equals("added") && (path.startsWith(MIGRATIONS) || (prev != null && prev.startsWith(MIGRATIONS)))) {
                 out.add(path + ": migração existente não pode ser alterada, apagada ou renomeada (crie uma nova)");
             }
