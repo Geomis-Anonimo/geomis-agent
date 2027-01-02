@@ -68,6 +68,7 @@ public final class Catalogo {
             "push_subscription", "agent_write_target", "whatsapp_group", "whatsapp_instancia", "agent_default_model",
             "app_user", "user_password", "ai_credential",
             "noticia", "noticia_categoria", "noticia_fonte", "noticia_palavra", "noticia_config", "noticia_estado", "noticia_aviso",
+            "fin_credencial", "fin_conexao", "fin_conta", "fin_transacao", "fin_fatura", "fin_investimento",
             "flyway_schema_history");
 
     /** Trava: só apaga tabela que está nas regras e não está entre as protegidas. */
@@ -167,5 +168,11 @@ public final class Catalogo {
             t("noticia_categoria", Classe.NEGOCIO, "—", NUNCA),
             t("noticia_fonte", Classe.NEGOCIO, "criada_em", NUNCA),
             t("noticia_palavra", Classe.NEGOCIO, "—", NUNCA),
-            t("noticia_config", Classe.NEGOCIO, "—", NUNCA));
+            t("noticia_config", Classe.NEGOCIO, "—", NUNCA),
+            t("fin_credencial", Classe.NEGOCIO, "atualizada_em", NUNCA),
+            t("fin_conexao", Classe.NEGOCIO, "criada_em", NUNCA),
+            t("fin_conta", Classe.NEGOCIO, "atualizada_em", NUNCA),
+            cresce("fin_transacao", Classe.NEGOCIO, "data", NUNCA),
+            t("fin_fatura", Classe.NEGOCIO, "vencimento", NUNCA),
+            t("fin_investimento", Classe.NEGOCIO, "lido_em", NUNCA));
 }

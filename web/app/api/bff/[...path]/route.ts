@@ -153,6 +153,14 @@ const ALLOWED: Array<[Method, RegExp]> = [
   ["PUT", new RegExp(`^noticias/(categorias|fontes|palavras)/${ID}$`)],
   ["DELETE", new RegExp(`^noticias/(categorias|fontes|palavras)/${ID}$`)],
   ["POST", new RegExp(`^noticias/fontes/${ID}/testar$`)],
+  // finanças (REGRAS.md 26): tudo é do próprio usuário (o backend filtra pelo dono); só leitura no banco
+  ["GET", /^financas\/(visao|config|extrato|faturas|fatura|investimentos)$/],
+  ["PUT", /^financas\/credencial$/],
+  ["DELETE", /^financas\/credencial$/],
+  ["POST", /^financas\/(credencial\/testar|conexoes\/validar|conexoes|sincronizar|contas|lancamentos)$/],
+  ["PUT", new RegExp(`^financas/(conexoes|contas|lancamentos)/${ID}$`)],
+  ["DELETE", new RegExp(`^financas/(conexoes|contas|lancamentos)/${ID}$`)],
+  ["PUT", new RegExp(`^financas/transacoes/${ID}/observacao$`)],
   // DevOps (REGRAS.md 24): leitura do cluster e, na fase 3, propostas com aprovação; só do admin (o backend exige ROLE_ADMIN)
   ["GET", /^devops\/clusters$/],
   ["POST", /^devops\/clusters$/],
@@ -209,6 +217,15 @@ const QUERY: Record<string, RegExp> = {
   escopo: /^(meu|total)$/,
   filtro: /^(ativas|resolvidas|todas)$/,
   horas: /^(1|6|24|168)$/,
+  // finanças
+  de: /^\d{4}-\d{2}-\d{2}$/,
+  ate: /^\d{4}-\d{2}-\d{2}$/,
+  conta: /^\d{1,12}$/,
+  fatura: /^\d{1,12}$/,
+  sentido: /^(ENTRADA|SAIDA)$/,
+  situacao: /^(LANCADA|PENDENTE)$/,
+  fonte: /^(pluggy|manual)$/,
+  pagina: /^\d{1,5}$/,
   // notícias
   leitura: /^(todas|nao_lidas|favoritas)$/,
   categoria: /^\d{1,12}$/,
