@@ -32,6 +32,7 @@ public class AreaAgenteService {
         MODULOS_INICIAIS.put("comandos", "Comandos de barra (/) tratados antes da IA no WhatsApp e no chat (REGRAS 5).");
         MODULOS_INICIAIS.put("documentos", "Arquivos de texto do dono em pastas, busca, importação e a área Sistema/Módulos (REGRAS 15.1, 15.3).");
         MODULOS_INICIAIS.put("evolucao-codigo", "Pedidos de mudança no código pelo painel: rodadas, homologação, aprovação e voltar versão (REGRAS 18).");
+        MODULOS_INICIAIS.put("financas", "Contas, extrato, faturas e investimentos pela Pluggy, mais lançamentos manuais (REGRAS 26).");
         MODULOS_INICIAIS.put("monitoramento", "Monitoramento de grupos do WhatsApp com modelos de aviso, tarefa e lembrete (REGRAS 6).");
         MODULOS_INICIAIS.put("notificacoes", "Avisos ao dono pelos canais configurados, por tipo de evento (REGRAS 16).");
         MODULOS_INICIAIS.put("sites", "Sites publicados por subdomínio a partir de repositórios (REGRAS 15.2).");

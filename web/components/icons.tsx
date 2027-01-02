@@ -1,5 +1,6 @@
 /** Ícones de linha (24x24, traço 1.75). Sem biblioteca externa. */
 const P: Record<string, string> = {
+  carteira: "M4 7h15a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h11v3M16 13.5h.01",
   mesa: "M3 4h7v7H3zM14 4h7v4h-7zM14 11h7v9h-7zM3 14h7v6H3z",
   docs: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
   lembretes: "M12 8v4l2.5 2.5M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M5 3 2.5 5.5M19 3l2.5 2.5",

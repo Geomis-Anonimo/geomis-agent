@@ -4,6 +4,7 @@ import { ConfigView } from "@/views/config";
 import { DevopsView } from "@/views/devops";
 import { DocsView } from "@/views/docs";
 import { EvolucoesView } from "@/views/evolucoes";
+import { FinancasView } from "@/views/financas";
 import { LembretesView } from "@/views/lembretes";
 import { McpsView } from "@/views/mcps";
 import { MetricasView } from "@/views/metricas";
@@ -17,6 +18,7 @@ import { WhatsAppView } from "@/views/whatsapp";
 /** Módulos do Geomis: aparecem na barra lateral e podem ser abertos como painéis na Mesa. admin: só para o admin (REGRAS.md 19). */
 export const MODULES = {
   docs: { label: "Documentos", icon: "docs", href: "/docs", View: DocsView },
+  financas: { label: "Finanças", icon: "carteira", href: "/financas", View: FinancasView },
   lembretes: { label: "Lembretes", icon: "lembretes", href: "/lembretes", View: LembretesView },
   tarefas: { label: "Tarefas", icon: "tarefas", href: "/tarefas", View: TarefasView },
   sites: { label: "Sites", icon: "sites", href: "/sites", View: SitesView },

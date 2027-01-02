@@ -227,7 +227,7 @@ Squad e projeto são achados pelo slug ou pelo nome, sem acento. Comandos de rem
   `agent_attachment`, `evolucao_pedido`, `evolucao_mensagem`, `app_user`, `ai_credential`, `sistema_config`,
   `whatsapp_instancia`, `agent_conversation_share`, `agent_conversation_usuario`, `sugestao`, `secret_vault`, `metrica_*` (seção 22),
   `noticia_*` (seção 23: categorias, fontes, notícias, estado por usuário, palavras, avisos e ajustes),
-  `notificacao` (sininho, seção 16), `limpeza_config`, `limpeza_rodada`, `limpeza_execucao` (seção 25). A classificação e a
+  `notificacao` (sininho, seção 16), `fin_*` (Finanças, seção 26), `limpeza_config`, `limpeza_rodada`, `limpeza_execucao` (seção 25). A classificação e a
   retenção de cada tabela ficam em `limpeza/Catalogo.java` (tabela nova precisa entrar lá, há teste).
 - **Dono dos dados**: as tabelas de dados do usuário têm a coluna `owner` (e-mail), preenchida pelo Hibernate (seção 19.2).
 - **Não** guardamos todas as mensagens. Só regras, alertas (trecho da mensagem) e IDs enviados.
@@ -1260,3 +1260,41 @@ Guardar só o necessário. Código em `backend/.../limpeza/**` e `web/views/limp
 8. **Nunca apagado pelo job** (`Catalogo.PROTEGIDAS`, o job recusa): Documentos e versões dos READMEs de Sistema/Módulos, tarefas, squads, projetos, empresas, lembretes, sites, regras de monitoramento, MCPs e permissões, clusters, pedidos de evolução, sugestões, notícias, configurações, usuários, senhas e chaves. Há teste que falha se o job tocar nelas.
 9. **Registro**: só contagens (item, linhas apagadas ou simuladas, duração, tipo do erro). Falha gera aviso ao admin pelo evento **Métricas**. A tela mostra as últimas execuções e o inventário (tabela, classe, linhas, tamanho, coluna de data, retenção e o que cresce sem limite). Só admin (`/api/metricas/limpeza/**`).
 10. **Backups**: a exclusão é definitiva no banco, mas os backups antigos guardam os dados até a rotação deles (30 dias, seção 17).
+
+## 26. Finanças (Open Finance pela Pluggy; parte 1)
+
+Módulo **Finanças** (`/financas`), para **todos os usuários**: cada um conecta a **própria** credencial do Meu Pluggy /
+Pluggy Passport (uso pessoal, gratuito). No banco é **somente leitura**: não há pagamentos nem Pix. Backend em
+`com.geomis.financas`, tabelas `fin_*`.
+
+### 26.1 Isolamento, segredo e privacidade
+- Tudo é do dono (`owner`): o SQL do `FinancasStore` recebe e filtra pelo dono em toda consulta e gravação. O admin não vê os dados dos outros. Remover o usuário apaga tudo.
+- O `clientSecret` é gravado criptografado (AES-GCM com `MCP_ENCRYPTION_KEY`, amarrado ao e-mail) e **nunca** volta para a tela ("configurado em dd/mm"), nem vai para log, agente de IA ou Documentos.
+- A `apiKey` fica só em memória (~2 h) e é renovada quando vence ou dá 401.
+- A tela **não publica contexto para o chat** e não há ferramentas do agente: nada financeiro sai para o provedor de IA nesta parte.
+- Logs de sincronização: só o número da conexão e o tipo do erro, sem corpo de resposta.
+
+### 26.2 Credencial e conexões
+- No acesso pessoal não há listagem de itens: o usuário cola o **itemId** do Passport e dá um apelido. **Até 5 conexões** por usuário, validadas com `GET /accounts?itemId=`.
+- Estados: `ok`, `sem_dados`, `consentimento` ("verificar consentimento no Passport"), `erro`, `aguardando`.
+- **Trocar o itemId** mantém o histórico: as contas são casadas por tipo e final do número, e as transações antigas de mesma data, valor e sentido recebem o id novo (não duplicam). Conta sem par fica guardada como inativa.
+- **Apagar a credencial** apaga conexões e tudo que veio delas (com confirmação); contas e lançamentos **manuais ficam**. Apagar uma conexão apaga o histórico dela.
+
+### 26.3 Sincronização
+- **Primeira carga: sempre os últimos 90 dias** (regra fixa, não configurável). Conta nova numa conexão antiga também.
+- Depois: diária às 04:00 e pelo botão "Sincronizar agora", relendo os **últimos 7 dias** (ou desde a pendente mais antiga), no máximo 90.
+- `GET /v2/transactions` com cursor; upsert pelo id da Pluggy (PENDENTE vira LANÇADA no mesmo registro e a observação fica).
+- Contas por `GET /accounts`, faturas por `GET /bills` (só fechadas), investimentos por `GET /investments`.
+- 429: respeita `Retry-After` com recuo (no máximo 4 tentativas); o cliente não passa de 300 chamadas por minuto (limite da Pluggy: 360).
+- Consentimento expirado vem como **vazio sem erro**: onde havia dados e não veio nada, a conexão pede verificação e **nada é apagado**.
+
+### 26.4 Valores, datas e telas
+- Dinheiro sempre em **centavos (inteiro)**; nunca float. Datas no fuso `America/Sao_Paulo` (meia-noite UTC exata = só a data).
+- Entrada ou saída vem do `type` da Pluggy (no cartão a compra vem positiva).
+- **Saldo total** = contas bancárias + manuais (cartão não entra). Saldo manual = saldo inicial + lançamentos.
+- **Fatura aberta** é estimativa: compras do cartão do período aberto ainda sem fatura.
+- Lançamentos manuais (só em contas manuais) podem ser criados, editados e apagados. Os da Pluggy não se editam: **só a observação**.
+- Logotipos dos bancos são a inicial do nome (a CSP do painel não carrega imagem de fora).
+
+### 26.5 Fora desta parte
+Categorias próprias, regras, divisão, orçamento, avisos e ferramentas do agente (parte 2); importador de NFC-e (parte 3); pagamentos, Pix, OFX/CSV.
