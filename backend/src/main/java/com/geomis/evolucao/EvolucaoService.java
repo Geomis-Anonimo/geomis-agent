@@ -46,7 +46,8 @@ public class EvolucaoService {
         }
     }
     public record AnexoDto(String nome, int tamanho) {}
-    public record MensagemDto(long id, String autor, String texto, List<AnexoDto> anexos, OffsetDateTime criadoEm) {}
+    public record MensagemDto(long id, String autor, String texto, List<AnexoDto> anexos, List<Referencia> sites,
+                             OffsetDateTime criadoEm) {}
     /** pedidos: os abertos (todos) e os feitos (só `feitos`); maisFeitos: há mais pedidos feitos no banco. */
     /** docPasta/modulos: documentação do agente do admin (REGRAS.md 15.3); vazios quando não está ativa. */
     public record Estado(boolean configurado, boolean hml, List<PedidoDto> pedidos, boolean maisFeitos,
@@ -60,12 +61,15 @@ public class EvolucaoService {
     private final GitHubEvolucao github;
     private final DocAgenteService docAgente;
     private final DocAgenteAtualizacao docAtualizacao;
+    private final ReferenciasSites referencias;
     private final CorePaths core = CorePaths.load();
     private final SecureRandom rnd = new SecureRandom();
     private final Clock clock = Clock.systemUTC();
 
     public EvolucaoService(PedidoRepository pedidos, PedidoMensagemRepository mensagens, EvolucaoProperties props,
-                          NotificationService notifications, DocAgenteService docAgente, DocAgenteAtualizacao docAtualizacao) {
+                          NotificationService notifications, DocAgenteService docAgente, DocAgenteAtualizacao docAtualizacao,
+                          ReferenciasSites referencias) {
+        this.referencias = referencias;
         this.notifications = notifications;
         this.docAgente = docAgente;
         this.docAtualizacao = docAtualizacao;
@@ -92,7 +96,8 @@ public class EvolucaoService {
     }
 
     @Transactional
-    public Detalhe criar(String owner, String titulo, String texto, String modulo, List<Anexo> anexos) {
+    public Detalhe criar(String owner, String titulo, String texto, String modulo, List<Anexo> anexos,
+                         List<ReferenciasSites.Selecao> sites) {
         requireConfigured();
         String t = titulo == null ? "" : titulo.strip();
         if (t.length() < 3 || t.length() > 120) throw new BusinessException("Título entre 3 e 120 caracteres.");
@@ -105,24 +110,34 @@ public class EvolucaoService {
         if (pedidos.existsByStatusNotIn(Pedido.FECHADOS)) {
             throw new BusinessException(HttpStatus.CONFLICT, "Já existe um pedido aberto. Aprove ou rejeite antes de começar outro (a homologação é uma só).");
         }
+        ReferenciasSites.Pacote pacote = referencias.montar(owner, sites); // antes de gravar: seleção inválida não cria nada
         Pedido p = new Pedido(owner, t, EvolucaoTexto.branch(t, rnd));
         p.modulo(mod);
         p = pedidos.save(p);
-        mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.ADMIN, msg, arquivos));
-        despachar(p);
+        PedidoMensagem fala = new PedidoMensagem(p.getId(), PedidoMensagem.ADMIN, msg, arquivos);
+        fala.referencias(pacote.referencias());
+        mensagens.save(fala);
+        despachar(p, pacote);
         return detalhe(p);
     }
 
     @Transactional
-    public Detalhe mensagem(UUID id, String texto, List<Anexo> anexos) {
+    public Detalhe mensagem(String quem, UUID id, String texto, List<Anexo> anexos, List<ReferenciasSites.Selecao> sites) {
         requireConfigured();
         Pedido p = pedido(id);
         atualizar(p);
         if (!p.aberto()) throw new BusinessException("Este pedido já foi encerrado.");
         if (Pedido.TRABALHANDO.equals(p.getStatus())) throw new BusinessException(HttpStatus.CONFLICT, "O agente ainda está trabalhando nesta rodada. Aguarde terminar.");
         String msg = texto(texto);
-        mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.ADMIN, msg, EvolucaoTexto.anexos(anexos, msg.length())));
-        despachar(p);
+        // só o dono do pedido anexa sites, e só os dele (a consulta dos sites é filtrada por quem está logado)
+        if (sites != null && !sites.isEmpty() && !p.getOwner().equalsIgnoreCase(quem)) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "Só quem abriu o pedido pode anexar sites a ele.");
+        }
+        PedidoMensagem fala = new PedidoMensagem(p.getId(), PedidoMensagem.ADMIN, msg, EvolucaoTexto.anexos(anexos, msg.length()));
+        ReferenciasSites.Pacote pacote = referencias.montar(p.getOwner(), sites);
+        fala.referencias(pacote.referencias());
+        mensagens.save(fala);
+        despachar(p, pacote);
         return detalhe(p);
     }
 
@@ -158,7 +173,8 @@ public class EvolucaoService {
             if (!bloqueios.isEmpty()) {
                 mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
                         "Aprovação recusada.\n- " + String.join("\n- ", bloqueios)));
-                throw new BusinessException(HttpStatus.FORBIDDEN, "O PR altera migração existente. Veja a conversa.");
+                throw new BusinessException(HttpStatus.FORBIDDEN,
+                        "O PR altera migração existente ou inclui arquivos de referência. Veja a conversa.");
             }
             notas = notasDeDocumentacao(arquivos, p.getTestadoSha());
             List<String> core = this.core.coreFiles(arquivos);
@@ -233,6 +249,7 @@ public class EvolucaoService {
         } catch (IOException e) {
             throw new BusinessException(HttpStatus.BAD_GATEWAY, e.getMessage());
         }
+        apagarReferencias(p);
         p.status(Pedido.REJEITADO);
         mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA, "Rejeitado: o PR foi fechado e nada foi para a produção."));
         encerrarHml(p);
@@ -273,18 +290,46 @@ public class EvolucaoService {
         return "evolucao " + p.getId() + " #" + rodada;
     }
 
-    private void despachar(Pedido p) {
+    private void despachar(Pedido p, ReferenciasSites.Pacote pacote) {
         int rodada = p.getRodada() + 1;
         Map<String, String> inputs = new LinkedHashMap<>();
         inputs.put("pedido", p.getId().toString());
         inputs.put("rodada", String.valueOf(rodada));
         inputs.put("branch", p.getBranch());
         inputs.put("titulo", p.getTitulo());
-        inputs.put("instrucoes", EvolucaoTexto.instrucoes(p.getTitulo(), rodada, mensagens.findByPedidoIdOrderByIdAsc(p.getId())));
+        String branchRef = branchReferencias(p.getId(), rodada);
         try {
+            String aviso = "";
+            if (!pacote.vazio()) {
+                String commit = github.publicarReferencias(branchRef, pacote.arquivos());
+                aviso = EvolucaoTexto.regraReferencias(commit, pacote.referencias());
+            }
+            inputs.put("instrucoes", EvolucaoTexto.instrucoes(p.getTitulo(), rodada,
+                    mensagens.findByPedidoIdOrderByIdAsc(p.getId()), aviso));
             p.despachado(github.dispatch(WF_CODIGO, inputs));
         } catch (IOException e) {
+            if (!pacote.vazio()) apagarReferencias(branchRef, p.getId());
             throw new BusinessException(HttpStatus.BAD_GATEWAY, e.getMessage());
+        }
+    }
+
+    static String branchReferencias(UUID pedido, int rodada) {
+        return "referencias/" + pedido + "-" + rodada;
+    }
+
+    /** Apaga a branch temporária da rodada atual, se a última fala do admin levou sites. */
+    private void apagarReferencias(Pedido p) {
+        boolean comSites = mensagens.findByPedidoIdOrderByIdAsc(p.getId()).stream()
+                .filter(m -> PedidoMensagem.ADMIN.equals(m.getAutor())).reduce((a, b) -> b)
+                .map(m -> !m.referencias().isEmpty()).orElse(false);
+        if (comSites) apagarReferencias(branchReferencias(p.getId(), p.getRodada()), p.getId());
+    }
+
+    private void apagarReferencias(String branch, UUID pedido) {
+        try {
+            github.apagarReferencias(branch);
+        } catch (IOException | RuntimeException e) {
+            log.warn("Evolução {}: não consegui apagar a branch de referências: {}", pedido, e.getMessage());
         }
     }
 
@@ -296,6 +341,7 @@ public class EvolucaoService {
                     : github.findRun(WF_CODIGO, runTitle(p, p.getRodada()));
             if (run == null) {
                 if (p.getDespachadoEm() != null && p.getDespachadoEm().isBefore(OffsetDateTime.now(clock).minusMinutes(10))) {
+                    apagarReferencias(p);
                     p.status(Pedido.FALHOU);
                     avisar(p, "⚠️ Evolução falhou: " + p.getTitulo(), "O workflow não começou. Abra Evoluções para ver.");
                     mensagens.save(new PedidoMensagem(p.getId(), PedidoMensagem.SISTEMA,
@@ -305,6 +351,7 @@ public class EvolucaoService {
             }
             if (p.getRunUrl() == null || !Objects.equals(p.getRunId(), run.id())) p.run(run.id(), run.url());
             if (!run.completed()) return;
+            apagarReferencias(p);
 
             String resposta = github.artifactText(run.id(), "resposta", "resposta.md");
             String bloqueio = github.artifactText(run.id(), "bloqueio", "bloqueio.txt");
@@ -404,7 +451,8 @@ public class EvolucaoService {
     private Detalhe detalhe(Pedido p) {
         return new Detalhe(PedidoDto.of(p), mensagens.findByPedidoIdOrderByIdAsc(p.getId()).stream()
                 .map(m -> new MensagemDto(m.getId(), m.getAutor(), m.getTexto(),
-                        m.anexos().stream().map(a -> new AnexoDto(a.nome(), a.conteudo().length())).toList(), m.getCriadoEm())).toList());
+                        m.anexos().stream().map(a -> new AnexoDto(a.nome(), a.conteudo().length())).toList(),
+                        m.referencias(), m.getCriadoEm())).toList());
     }
 
     private Pedido pedido(UUID id) {

@@ -5,8 +5,10 @@ Ferramentas do agente: listar_sites, criar_site, listar_arquivos_site, ler_arqui
 
 Histórico local: o conteúdo anterior de cada arquivo é guardado antes de toda mudança (agente ou painel, inclusive ao apagar), até 20 versões por arquivo, sem depender do GitHub. No painel de Sites, com o arquivo aberto, o botão "Versões" lista e restaura.
 
+Referência para o agente de código: o dono pode anexar um site (inteiro ou alguns arquivos) a um pedido no Evoluções. É só leitura, com segredos ocultados; o agente de código não cria, altera nem apaga arquivos de site.
+
 ## Histórico
-O agente passou a ler arquivos em partes, buscar e editar trechos, e os sites ganharam histórico local de versões com restauração.
+Arquivos de site podem ser usados como referência em pedidos do Evoluções.
 
 ## Limitações conhecidas
 A busca é exata (diferencia maiúsculas, acentos e espaços), sem expressão regular, e mostra no máximo 50 ocorrências.

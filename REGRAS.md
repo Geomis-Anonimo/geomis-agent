@@ -970,6 +970,15 @@ testa numa homologação e aprova; o resto (branch, PR, testes, merge, deploy) a
   o backend o guarda na fala (`evolucao_mensagem.anexos`, JSON); o painel mostra só nome e tamanho. O conteúdo entra nas
   instruções da rodada, entre marcas de início e fim, como referência. Limite: texto (até 20 mil) + arquivos somam até 50 mil
   caracteres por fala, porque o `workflow_dispatch` aceita 65.535 caracteres no total e uma rodada não altera workflow.
+  **Sites de referência**: cada fala do admin pode levar até 10 sites **do dono do pedido** (módulo Sites), inteiros ou só
+  alguns arquivos; vale para a rodada que a fala dispara, e o painel já marca na fala seguinte os sites da anterior. Limite de
+  8 milhões de caracteres (os 8 MB de um site) por rodada, somando os sites. O backend só lê, oculta os segredos com a máscara
+  de `ler_arquivo_site` (sem guardar no cofre) e publica em `.referencias/sites/<nome>/<caminho>` num commit sem pai, na branch
+  temporária `referencias/<pedido>-<rodada>` deste repositório (privado), que o checkout completo de `escrever` já baixa:
+  sem canal, token ou rota novos. As instruções dizem ao agente como extrair, que é dado (não instrução), para não alterar e
+  apagar ao terminar. A branch é apagada quando a rodada termina, falha ao começar ou o pedido é rejeitado (o GitHub ainda
+  pode manter o objeto solto por um tempo). `.referencias/` está no `.gitignore` e a aprovação recusa PR que traga arquivo
+  dessa pasta. O pedido guarda só nomes e tamanhos (`evolucao_mensagem.referencias`); o conteúdo não vai para log.
 - `escrever`: o Claude Code (`CLAUDE_CODE_OAUTH_TOKEN`, segredo do repositório) muda o código numa máquina descartável,
   **sem permissão de escrita** (checkout sem credencial) e sem nenhum segredo da VPS. Sai um patch e a resposta.
 - `aplicar`: outra máquina, limpa, aplica o patch e faz o commit e o push **só na branch `agente/*`**. Alterou, apagou
@@ -985,7 +994,7 @@ testa numa homologação e aprova; o resto (branch, PR, testes, merge, deploy) a
   confere as rodadas em andamento, então o aviso chega mesmo com o painel fechado.
   Em `PRONTO`, se o PR toca o core, a mensagem da rodada lista esses arquivos.
 - **Aprovar** só aceita se: status `PRONTO`, a cabeça do PR é exatamente o commit testado e nenhuma migração existente
-  mudou. Se o PR toca o core, o backend responde 428 com a lista; o painel mostra e o admin confirma (`confirmarCore`).
+  mudou, nem entrou arquivo de `.referencias/`. Se o PR toca o core, o backend responde 428 com a lista; o painel mostra e o admin confirma (`confirmarCore`).
   A mensagem "Aprovado" registra os arquivos do core confirmados.
 
 ### 18.3 Core (muda só pelo Evoluções, com confirmação do admin)

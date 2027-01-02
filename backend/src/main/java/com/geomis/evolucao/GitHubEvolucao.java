@@ -24,6 +24,7 @@ import java.util.zip.ZipInputStream;
 public class GitHubEvolucao {
     private static final Pattern REPO = Pattern.compile("^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$");
     static final Pattern BRANCH = Pattern.compile("^agente/[a-z0-9][a-z0-9-]{2,70}$");
+    static final Pattern BRANCH_REFERENCIAS = Pattern.compile("^referencias/[0-9a-f-]{36}-[0-9]{1,4}$");
     private static final String API = "https://api.github.com";
     private static final int MAX_ARTIFACT_BYTES = 2_000_000;
 
@@ -159,6 +160,33 @@ public class GitHubEvolucao {
         if (r.statusCode() != 204 && r.statusCode() != 404 && r.statusCode() != 422) check(r, "apagar a branch");
     }
 
+    // ---------- referências de sites (branch temporária) ----------
+
+    /**
+     * Commit sem pai, só com os arquivos dados, numa branch referencias/* (REGRAS.md 18.2). Devolve o sha.
+     * Não tem código nem histórico, e nenhum workflow dispara com ela.
+     */
+    public String publicarReferencias(String branch, Map<String, String> arquivos) throws IOException {
+        apagarReferencias(branch); // sobra de uma tentativa anterior da mesma rodada
+        List<Map<String, Object>> tree = new ArrayList<>();
+        arquivos.forEach((path, content) -> {
+            if (!path.startsWith(CorePaths.REFERENCIAS) || path.contains("..")) throw new IllegalArgumentException("Caminho fora de .referencias/");
+            tree.add(Map.of("path", path, "mode", "100644", "type", "blob", "content", content));
+        });
+        Object treeSha = post("/repos/" + repo + "/git/trees", Map.of("tree", tree), "POST").get("sha");
+        Object commit = post("/repos/" + repo + "/git/commits",
+                Map.of("message", "referencias do pedido (temporario)", "tree", treeSha, "parents", List.of()), "POST").get("sha");
+        if (!(commit instanceof String sha) || !sha.matches("^[0-9a-f]{40}$")) throw new IOException("GitHub não devolveu o commit das referências.");
+        post("/repos/" + repo + "/git/refs", Map.of("ref", "refs/heads/" + branch, "sha", sha), "POST");
+        return sha;
+    }
+
+    public void apagarReferencias(String branch) throws IOException {
+        if (branch == null || !BRANCH_REFERENCIAS.matcher(branch).matches()) throw new IllegalArgumentException("Branch fora de referencias/*");
+        HttpResponse<String> r = send("DELETE", "/repos/" + repo + "/git/refs/heads/" + branch, null);
+        if (r.statusCode() != 204 && r.statusCode() != 404 && r.statusCode() != 422) check(r, "apagar as referências");
+    }
+
     public Pr findOpenPr(String branch) throws IOException {
         requireBranch(branch);
         String owner = repo.substring(0, repo.indexOf('/'));
@@ -266,7 +294,7 @@ public class GitHubEvolucao {
     private HttpResponse<String> send(String method, String path, String json) throws IOException {
         if (token.isEmpty() || repo.isEmpty()) throw new IOException("Evolução de código não configurada (EVOLUCAO_GITHUB_TOKEN/GITHUB_REPO).");
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(API + path))
-                .timeout(Duration.ofSeconds(30))
+                .timeout(Duration.ofSeconds(path.endsWith("/git/trees") ? 180 : 30)) // até 8 MB de referências
                 .header("Authorization", "Bearer " + token)
                 .header("Accept", "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")

@@ -6,3 +6,5 @@ target/
 *.log
 .idea/
 .vscode/
+# Arquivos de sites entregues ao agente de código só para consulta (REGRAS.md 18.2)
+.referencias/

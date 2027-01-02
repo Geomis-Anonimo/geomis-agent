@@ -20,6 +20,8 @@ public class PedidoMensagem {
     @Column(nullable = false, columnDefinition = "text") private String texto;
     /** Arquivos de texto anexados à fala (JSON [{nome, conteudo}]); null quando não há. */
     @Column(columnDefinition = "text") private String anexos;
+    /** Sites de referência escolhidos na fala (JSON; só nomes e tamanhos, nunca o conteúdo); null quando não há. */
+    @Column(columnDefinition = "text") private String referencias;
     @Column(name = "criado_em", nullable = false) private OffsetDateTime criadoEm;
 
     protected PedidoMensagem() {}
@@ -36,6 +38,11 @@ public class PedidoMensagem {
         this.anexos = anexos == null || anexos.isEmpty() ? null : Anexo.toJson(anexos);
     }
 
+    void referencias(List<Referencia> l) {
+        this.referencias = l == null || l.isEmpty() ? null : Referencia.toJson(l);
+    }
+
+    public List<Referencia> referencias() { return Referencia.fromJson(referencias); }
     public List<Anexo> anexos() { return Anexo.fromJson(anexos); }
 
     public Long getId() { return id; }
